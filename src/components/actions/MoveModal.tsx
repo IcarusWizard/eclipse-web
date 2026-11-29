@@ -85,6 +85,73 @@ export interface MoveModalProps {
   onToggleJotunnDnTarget?: (next: JotunnDreadNoughtTarget) => void;
 }
 
+export interface MoveFleetSelectorGroup {
+  key: string;
+  representative: { ship: SectorShip; initialSector: SectorTile };
+  simSector: SectorTile | undefined;
+  subsector: number | undefined;
+  count: number;
+}
+
+/**
+ * Deduplicates ships of the same type within the same simulated sector (and Nebula subsector)
+ * so the Move selector shows one entry per identical ship stack.
+ * Prefers the currently selected ship when it belongs to the group, otherwise an unmoved ship.
+ */
+export function deduplicateMoveFleetSelector(
+  playerShips: { ship: SectorShip; initialSector: SectorTile }[],
+  simulatedShipSector: Map<string, SectorTile>,
+  plannedMoves: Pick<PlannedMove, 'shipId' | 'toSectorId' | 'targetSubsector'>[],
+  selectedShipId: string
+): MoveFleetSelectorGroup[] {
+  const movedShipIds = new Set(plannedMoves.map((m) => m.shipId));
+  const resolveSub = (item: { ship: SectorShip }, simSec: SectorTile | undefined): number | undefined => {
+    if (!simSec?.isNebula) return undefined;
+    for (let i = plannedMoves.length - 1; i >= 0; i--) {
+      const m = plannedMoves[i]!;
+      if (m.shipId === item.ship.id) {
+        if (m.toSectorId === simSec.id && m.targetSubsector) return m.targetSubsector;
+        break;
+      }
+    }
+    return (item.ship.subsector ?? 1) as 1 | 2 | 3;
+  };
+
+  const groups: MoveFleetSelectorGroup[] = [];
+  const byKey = new Map<string, MoveFleetSelectorGroup>();
+
+  for (const item of playerShips) {
+    const sim = simulatedShipSector.get(item.ship.id) || item.initialSector;
+    const sub = resolveSub(item, sim);
+    const key = `${sim?.id ?? 'unknown'}:${item.ship.type}:${sub ?? 0}`;
+    const existing = byKey.get(key);
+    if (!existing) {
+      const grp: MoveFleetSelectorGroup = {
+        key,
+        representative: item,
+        simSector: sim,
+        subsector: sub,
+        count: 1,
+      };
+      byKey.set(key, grp);
+      groups.push(grp);
+    } else {
+      existing.count += 1;
+      if (item.ship.id === selectedShipId) {
+        existing.representative = item;
+      } else if (
+        existing.representative.ship.id !== selectedShipId &&
+        movedShipIds.has(existing.representative.ship.id) &&
+        !movedShipIds.has(item.ship.id)
+      ) {
+        existing.representative = item;
+      }
+    }
+  }
+
+  return groups;
+}
+
 export const MoveModal: React.FC<MoveModalProps> = ({
   player,
   sectors,
@@ -301,6 +368,17 @@ export const MoveModal: React.FC<MoveModalProps> = ({
     }
     return (currentShipObj.subsector ?? 1) as 1 | 2 | 3;
   }, [selectedShipId, currentShipObj, currentSimSector, plannedMoves]);
+
+  const dedupedFleetGroups = useMemo(
+    () =>
+      deduplicateMoveFleetSelector(
+        playerShips,
+        simulatedShipSector,
+        plannedMoves,
+        selectedShipId
+      ),
+    [playerShips, simulatedShipSector, plannedMoves, selectedShipId]
+  );
 
   const getShipSubsector = (shipId: string, initialSub?: number, simSec?: SectorTile): number | undefined => {
     if (!simSec?.isNebula) return undefined;
@@ -556,9 +634,10 @@ export const MoveModal: React.FC<MoveModalProps> = ({
                     <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">
                       {l('Fleet:', '舰队：')}
                     </span>
-                    {playerShips.map((item) => {
+                    {dedupedFleetGroups.map((group) => {
+                      const item = group.representative;
                       const isSel = item.ship.id === selectedShipId;
-                      const sim = simulatedShipSector.get(item.ship.id);
+                      const sim = group.simSector;
                       const shipBp = player.blueprints[item.ship.type];
                       const shipStats = shipBp ? calculateBlueprintStats(shipBp) : null;
                       const shipSpeed = shipStats ? shipStats.totalDriveSpeed : 0;
@@ -573,8 +652,9 @@ export const MoveModal: React.FC<MoveModalProps> = ({
 
                       return (
                         <button
-                          key={item.ship.id}
+                          key={group.key}
                           type="button"
+                          data-testid="move-fleet-selector-btn"
                           disabled={pinned || isImmobile || lockedToMovingShip || lockedToDreadnought || lockedToSentinelStarbase}
                           onClick={() => onSelectShipId(item.ship.id)}
                           className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all flex items-center gap-1 ${
@@ -608,8 +688,18 @@ export const MoveModal: React.FC<MoveModalProps> = ({
                           />
                           <span>
                             {language === 'zh' ? translateShipType(item.ship.type, language) : item.ship.type.slice(0, 3).toUpperCase()} ({l(`Sector ${sim?.sectorNumber}`, `星区 ${sim?.sectorNumber}`)}
-                            {sim?.isNebula ? ` ${l(`Sub ${getShipSubsector(item.ship.id, item.ship.subsector, sim)}`, `子区 ${getShipSubsector(item.ship.id, item.ship.subsector, sim)}`)}` : ''})
+                            {sim?.isNebula ? ` ${l(`Sub ${group.subsector ?? 1}`, `子区 ${group.subsector ?? 1}`)}` : ''})
                           </span>
+                          {group.count > 1 && (
+                            <span
+                              data-testid={`move-fleet-count-${item.ship.type}`}
+                              className={`px-1 rounded text-[9px] font-mono font-black ${
+                                isSel ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-cyan-300'
+                              }`}
+                            >
+                              ×{group.count}
+                            </span>
+                          )}
                           {pinned && <span className="text-[8px] text-rose-400 font-bold">{l('PINNED', '牵制')}</span>}
                           {isImmobile && <span className="text-[8px] text-slate-400">{l('0 DRIVE', '无引擎')}</span>}
                         </button>

@@ -44,7 +44,7 @@ import { ShipBlueprintEditor } from './components/blueprints/ShipBlueprintEditor
 import { TechMarketModal } from './components/tech/TechMarketModal';
 import { ExploreModal } from './components/actions/ExploreModal';
 import { BuildModal, BuildItemPayload } from './components/actions/BuildModal';
-import { MoveModal, MoveStepPayload, PlannedMove } from './components/actions/MoveModal';
+import { MoveModal, MoveStepPayload, PlannedMove, deduplicateMoveFleetSelector } from './components/actions/MoveModal';
 import { InfluenceModal } from './components/actions/InfluenceModal';
 import { TradeModal } from './components/actions/TradeModal';
 import { CombatModal } from './components/combat/CombatModal';
@@ -2494,14 +2494,16 @@ const AppContent: React.FC = () => {
   };
 
   const handleSelectMoveShipSector = (sectorId: string) => {
-    const shipsInSector = playerShips.filter((p) => {
-      const sim = simulatedShipSector.get(p.ship.id);
-      return sim?.id === sectorId;
-    });
-    if (shipsInSector.length > 0) {
-      const currentIdx = shipsInSector.findIndex((p) => p.ship.id === selectedMoveShipId);
-      const nextShip = shipsInSector[(currentIdx + 1) % shipsInSector.length];
-      handleSelectMoveShipId(nextShip.ship.id);
+    const dedupedInSector = deduplicateMoveFleetSelector(
+      playerShips,
+      simulatedShipSector,
+      plannedMoves,
+      selectedMoveShipId
+    ).filter((g) => g.simSector?.id === sectorId);
+    if (dedupedInSector.length > 0) {
+      const currentIdx = dedupedInSector.findIndex((g) => g.representative.ship.id === selectedMoveShipId);
+      const nextGroup = dedupedInSector[(currentIdx + 1) % dedupedInSector.length]!;
+      handleSelectMoveShipId(nextGroup.representative.ship.id);
     }
   };
 

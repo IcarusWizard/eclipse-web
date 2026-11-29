@@ -36027,6 +36027,123 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       );
       expect(combatPreFireHtml).toContain('data-testid="sentinel-auto-assign-reroll-reminder"');
     });
+
+    it('314. deduplicates identical ship types within the same sector in the MoveModal fleet selector while allowing sequential movement of remaining ships', async () => {
+      const { MoveModal, deduplicateMoveFleetSelector } = await import('../../components/actions/MoveModal');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      const sHome = game.sectors.find((s) => s.id === `home_sector_${p1.id}`)!;
+      const sDest = game.sectors.find((s) => s.id !== sHome.id && !s.isNebula && !s.isBlackHole)!;
+      const sNeb = game.sectors.find((s) => s.isNebula) || sDest;
+
+      const playerShips = [
+        { ship: { id: 'int_1', ownerId: p1.id, type: 'interceptor' as const, damage: 0 }, initialSector: sHome },
+        { ship: { id: 'int_2', ownerId: p1.id, type: 'interceptor' as const, damage: 0 }, initialSector: sHome },
+        { ship: { id: 'int_3', ownerId: p1.id, type: 'interceptor' as const, damage: 0 }, initialSector: sHome },
+        { ship: { id: 'cru_1', ownerId: p1.id, type: 'cruiser' as const, damage: 0 }, initialSector: sHome },
+        { ship: { id: 'cru_2', ownerId: p1.id, type: 'cruiser' as const, damage: 0 }, initialSector: sHome },
+      ];
+
+      // 1. Before any moves: 3 Interceptors + 2 Cruisers in home sector collapse into 2 buttons (×3 and ×2)
+      const simMapInitial = new Map(playerShips.map((ps) => [ps.ship.id, ps.initialSector]));
+      const groupsInitial = deduplicateMoveFleetSelector(playerShips, simMapInitial, [], 'int_1');
+      expect(groupsInitial).toHaveLength(2);
+      expect(groupsInitial[0]!.representative.ship.id).toBe('int_1');
+      expect(groupsInitial[0]!.count).toBe(3);
+      expect(groupsInitial[1]!.representative.ship.id).toBe('cru_1');
+      expect(groupsInitial[1]!.count).toBe(2);
+
+      const htmlInitial = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(MoveModal, {
+            player: p1,
+            sectors: game.sectors,
+            playerShips,
+            simulatedShipSector: simMapInitial,
+            connectedDestinations: [sDest],
+            plannedMoves: [],
+            activeActivationIndex: 0,
+            currentShipDriveSpeed: 1,
+            movePointsUsedInCurrentActivation: 0,
+            isShipPinned: () => false,
+            onAddMove: () => {},
+            onRemoveMove: () => {},
+            onClearMoves: () => {},
+            selectedShipId: 'int_1',
+            onSelectShipId: () => {},
+            onFinishActivation: () => {},
+            onMove: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(htmlInitial.match(/data-testid="move-fleet-selector-btn"/g)?.length).toBe(2);
+      expect(htmlInitial).toContain('×3');
+      expect(htmlInitial).toContain('×2');
+
+      // 2. After moving int_1 to sDest: home sector shows INT ×2 (representing unmoved int_2) and sDest shows INT (int_1)
+      const planned1 = [
+        {
+          id: 'pm_1',
+          shipId: 'int_1',
+          shipType: 'interceptor' as const,
+          fromSectorId: sHome.id,
+          fromSectorNumber: sHome.sectorNumber,
+          toSectorId: sDest.id,
+          toSectorNumber: sDest.sectorNumber,
+          activationIndex: 0,
+          driveSpeed: 1,
+        },
+      ];
+      const simMapAfterOne = new Map(simMapInitial);
+      simMapAfterOne.set('int_1', sDest);
+
+      const groupsAfterOne = deduplicateMoveFleetSelector(playerShips, simMapAfterOne, planned1, 'int_2');
+      expect(groupsAfterOne).toHaveLength(3);
+      const homeIntGrp = groupsAfterOne.find((g) => g.simSector?.id === sHome.id && g.representative.ship.type === 'interceptor')!;
+      const destIntGrp = groupsAfterOne.find((g) => g.simSector?.id === sDest.id && g.representative.ship.type === 'interceptor')!;
+      expect(homeIntGrp.count).toBe(2);
+      expect(homeIntGrp.representative.ship.id).toBe('int_2'); // Allows immediately moving 2nd Interceptor
+      expect(destIntGrp.count).toBe(1);
+      expect(destIntGrp.representative.ship.id).toBe('int_1');
+
+      // Also verify even when a moved ship returns to a sector with an unmoved ship, the selector prefers the unmoved ship
+      const mixedDestShips = [
+        ...playerShips.slice(0, 2),
+        { ship: { id: 'int_existing_dest', ownerId: p1.id, type: 'interceptor' as const, damage: 0 }, initialSector: sDest },
+      ];
+      const simMixed = new Map([
+        ['int_1', sDest],
+        ['int_2', sHome],
+        ['int_existing_dest', sDest],
+      ]);
+      const groupsPreferUnmoved = deduplicateMoveFleetSelector(mixedDestShips, simMixed, planned1, 'int_2');
+      const mixedDestGrp = groupsPreferUnmoved.find((g) => g.simSector?.id === sDest.id)!;
+      expect(mixedDestGrp.count).toBe(2);
+      expect(mixedDestGrp.representative.ship.id).toBe('int_existing_dest');
+
+      // 3. Nebula sector ships in distinct subsectors stay distinct; same subsector collapse to 1
+      if (sNeb.isNebula) {
+        const nebShips = [
+          { ship: { id: 'neb_1a', ownerId: p1.id, type: 'interceptor' as const, subsector: 1 as const, damage: 0 }, initialSector: sNeb },
+          { ship: { id: 'neb_1b', ownerId: p1.id, type: 'interceptor' as const, subsector: 1 as const, damage: 0 }, initialSector: sNeb },
+          { ship: { id: 'neb_2', ownerId: p1.id, type: 'interceptor' as const, subsector: 2 as const, damage: 0 }, initialSector: sNeb },
+        ];
+        const simNeb = new Map(nebShips.map((ps) => [ps.ship.id, sNeb]));
+        const nebGroups = deduplicateMoveFleetSelector(nebShips, simNeb, [], 'neb_1a');
+        expect(nebGroups).toHaveLength(2);
+        expect(nebGroups[0]!.count).toBe(2);
+        expect(nebGroups[0]!.subsector).toBe(1);
+        expect(nebGroups[1]!.count).toBe(1);
+        expect(nebGroups[1]!.subsector).toBe(2);
+      }
+    });
   });
 });
 
