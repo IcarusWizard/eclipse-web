@@ -16,7 +16,7 @@ import {
   InitiativeBadge,
   getPartTooltip,
 } from '../common/PhysicalTileIconography';
-import { Lock, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Plus, RotateCcw, Trash2 } from 'lucide-react';
 
 export interface SlotCoordinate {
   col: number;
@@ -538,23 +538,20 @@ export const ShipBlueprintSlotsLayout: React.FC<ShipBlueprintSlotsLayoutProps> =
         return (
           <div
             key={`preprinted_${shipType}`}
+            data-testid="fixed-chassis-box"
             title={chassisTooltip}
-            className="absolute rounded-lg border-2 border-emerald-500/70 bg-emerald-950/40 text-emerald-300 ring-1 ring-emerald-500/30 shadow-md select-none flex flex-col items-center justify-center overflow-hidden aspect-square"
+            className="absolute rounded-lg border-2 border-slate-500/75 bg-slate-900/80 text-slate-200 ring-1 ring-slate-400/25 shadow-md select-none flex flex-col items-center justify-center overflow-hidden aspect-square"
             style={{
               left,
               top,
               width: cubeSize,
               height: cubeSize,
+              backgroundImage:
+                'repeating-linear-gradient(-45deg, rgba(148, 163, 184, 0.16) 0px, rgba(148, 163, 184, 0.16) 4px, transparent 4px, transparent 9px)',
             }}
           >
-            {/* Lock / Fixed Indicator */}
-            <div className="absolute top-0.5 left-0.5 flex items-center gap-0.5 text-emerald-400 bg-slate-950/80 px-1 py-0.2 rounded-full border border-emerald-500/50">
-              <Lock className="w-2 h-2" />
-              <span className="text-[7px] font-mono font-bold leading-none uppercase">FIXED</span>
-            </div>
-
-            {/* Innate Power / Computer / Shield / Hull Display */}
-            <div className="flex flex-col items-center justify-center mt-1">
+            {/* Innate Power / Computer / Shield / Hull / Drive Display */}
+            <div className="flex flex-col items-center justify-center relative z-10">
               {preprintedPower && preprintedPower > 0 && (
                 <div className="flex items-center gap-0.5">
                   <span className="font-display font-black text-amber-300 text-xs sm:text-sm leading-none drop-shadow">

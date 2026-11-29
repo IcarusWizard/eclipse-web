@@ -6444,8 +6444,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
               // Winner continues to fight the next player WITHOUT repairing ship damage!
               // Do not carry over autoResolvePlayerIds to the next duel stage so the surviving commander can re-evaluate (e.g. retreat).
               cleanupTechnoMagicUpgrades(newState, sector.id);
+              const victorLabel = getCombatParticipantFactionLabel(winnerId, newState.players, 'Unknown');
               addLog(
-                `⚔️ Duel in Sector ${sector.sectorNumber}${activeSub ? ` (Subsector ${activeSub})` : ''} resolved. Victor ${winnerId || 'Unknown'} advances to fight the next opponent without repairing ship damage!`,
+                `⚔️ Duel in Sector ${sector.sectorNumber}${activeSub ? ` (Subsector ${activeSub})` : ''} resolved. Victor ${victorLabel} advances to fight the next opponent without repairing ship damage!`,
                 'combat'
               );
               newState.activeCombat = null;
@@ -6454,7 +6455,8 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
             }
 
             // All combats in this subsector (or sector) are complete!
-            addLog(`Combat in Sector ${sector.sectorNumber}${activeSub ? ` (Subsector ${activeSub})` : ''} has concluded! Winner: ${winnerId || 'None'}.`, 'combat');
+            const winnerLabel = getCombatParticipantFactionLabel(winnerId, newState.players, 'None');
+            addLog(`Combat in Sector ${sector.sectorNumber}${activeSub ? ` (Subsector ${activeSub})` : ''} has concluded! Winner: ${winnerLabel}.`, 'combat');
 
             if (!newState.resolvedCombatSectorIds) {
               newState.resolvedCombatSectorIds = [];
@@ -6783,8 +6785,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
             // If lethal rolls were rolled and concludeCombat was not requested, pause in 'resolved' stage so players see the final roll!
             if (combatRes.rolls.length > 0 && !action.concludeCombat) {
               newState.activeCombat.stage = 'resolved';
+              const victorLabel = getCombatParticipantFactionLabel(combatRes.winnerOwnerId, newState.players, 'None');
               addLog(
-                `🏁 Engagement resolved in Sector ${sector.sectorNumber}! Victor: ${combatRes.winnerOwnerId || 'None'}. Review salvo and conclude to continue.`,
+                `🏁 Engagement resolved in Sector ${sector.sectorNumber}! Victor: ${victorLabel}. Review salvo and conclude to continue.`,
                 'combat'
               );
               return { success: true, newState };
@@ -10660,6 +10663,23 @@ export function getMaxInfluenceActivations(player: PlayerState, useMidasTouch?: 
 
 export function getInfluenceColonyShipRefreshes(player: PlayerState): number {
   return player.faction.influenceColonyShipRefreshes ?? (player.faction.id === 'wardens_of_magellan' ? 1 : 2);
+}
+
+/**
+ * Formats a combat participant's owner ID into their faction display name (never raw player_N IDs).
+ */
+export function getCombatParticipantFactionLabel(
+  ownerId: string | undefined,
+  players: Pick<PlayerState, 'id' | 'name' | 'faction'>[],
+  emptyFallback: string = 'None'
+): string {
+  if (!ownerId) return emptyFallback;
+  const matched = players.find((pl) => pl.id === ownerId);
+  if (matched) return matched.faction?.name || matched.name;
+  if (ownerId === 'ancient') return 'Ancient';
+  if (ownerId === 'guardian') return 'Guardian';
+  if (ownerId === 'gcds') return 'GCDS';
+  return ownerId;
 }
 
 /**

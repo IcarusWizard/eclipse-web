@@ -685,7 +685,7 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^🏁 Engagement resolved in Sector (\d+)! Victor: (.+?)\. Review salvo and conclude to continue\.$/);
   if (m) return `🏁 星区 ${m[1]} 交战分出胜负！胜方：${trEntity(m[2])}。请查看齐射结果后点击结束战斗继续。`;
 
-  m = message.match(/^⚔️ Duel in Sector (\d+)(?: \(Subsector (\d+)\))? resolved\. Victor (.+?) advances to fight the next opponent without repairing\.$/);
+  m = message.match(/^⚔️ Duel in Sector (\d+)(?: \(Subsector (\d+)\))? resolved\. Victor (.+?) advances to fight the next opponent without repairing(?: ship damage)?\.$/);
   if (m) {
     const sub = m[2] ? `（子星区 ${m[2]}）` : '';
     return `⚔️ 星区 ${m[1]}${sub} 对决结束。胜方 ${trEntity(m[3])} 在不修复损伤的情况下迎战下一位对手。`;

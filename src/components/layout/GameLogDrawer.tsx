@@ -1,11 +1,14 @@
 import React, { useState, useMemo } from 'react';
 import { GameLogEntry } from '../../engine/types/state';
+import { PlayerState } from '../../engine/types/player';
 import { ScrollText, ChevronDown, ChevronUp, Maximize2, Minimize2, Swords, Coins, Sparkles, Activity } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { translateChronicleMessage, maskHiddenReputationVpInChronicle } from '../../i18n/chronicleTranslator';
+import { formatEntryFullDateTime, formatEntryTimestamp, spansMultipleDays } from '../../i18n/timeFormat';
 
 interface GameLogDrawerProps {
   logs: GameLogEntry[];
+  players?: PlayerState[];
   initialOpen?: boolean;
   initialLastCheckedCount?: number;
   viewerPlayerId?: string;
@@ -16,8 +19,17 @@ interface GameLogDrawerProps {
 
 type FilterType = 'all' | 'action' | 'combat' | 'economy' | 'system';
 
+export function formatChronicleTime(
+  ts?: number,
+  includeDate: boolean = false,
+  language: 'en' | 'zh' = 'en'
+): string {
+  return formatEntryTimestamp(ts, includeDate, language);
+}
+
 export const GameLogDrawer: React.FC<GameLogDrawerProps> = ({
   logs,
+  players,
   initialOpen = false,
   initialLastCheckedCount,
   viewerPlayerId,
@@ -73,6 +85,8 @@ export const GameLogDrawer: React.FC<GameLogDrawerProps> = ({
     if (activeFilter === 'all') return logs;
     return logs.filter((l) => l.type === activeFilter);
   }, [logs, activeFilter]);
+
+  const showDates = useMemo(() => spansMultipleDays(logs.map((log) => log.timestamp)), [logs]);
 
   const counts = useMemo(() => {
     const c = { all: logs.length, action: 0, combat: 0, economy: 0, system: 0 };
@@ -206,6 +220,7 @@ export const GameLogDrawer: React.FC<GameLogDrawerProps> = ({
             ) : (
               filteredLogs.map((log) => {
                 const isNew = highlightedLogIds.has(log.id);
+                const formattedTime = formatChronicleTime(log.timestamp, showDates, language);
                 return (
                   <div
                     key={log.id}
@@ -227,6 +242,15 @@ export const GameLogDrawer: React.FC<GameLogDrawerProps> = ({
                         <span className="bg-slate-800/80 px-1.5 py-0.5 rounded font-bold text-slate-300">
                           {l(`RND ${log.round}`, `第 ${log.round} 轮`)}
                         </span>
+                        {formattedTime && (
+                          <span
+                            data-testid="chronicle-log-time"
+                            className="text-slate-500 font-mono"
+                            title={formatEntryFullDateTime(log.timestamp, language)}
+                          >
+                            {formattedTime}
+                          </span>
+                        )}
                         {isNew && (
                           <span
                             data-testid="chronicle-new-tag"
@@ -267,9 +291,29 @@ export const GameLogDrawer: React.FC<GameLogDrawerProps> = ({
                           (!viewerPlayerId ||
                             log.playerId !== viewerPlayerId ||
                             Boolean(log.playerId && hiddenReputationPlayerIds?.includes(log.playerId)));
+                        const rawWithFaction =
+                          players && players.length > 0 && log.type === 'combat'
+                            ? log.message.replace(
+                                /\b(Winner:\s+|Victor:?\s+)(player_\d+|ancient|guardian|gcds)\b/gi,
+                                (_, prefix: string, ownerId: string) => {
+                                  const lower = ownerId.toLowerCase();
+                                  const matched = players.find((p) => p.id.toLowerCase() === lower);
+                                  const label = matched
+                                    ? matched.faction?.name || matched.name
+                                    : lower === 'ancient'
+                                    ? 'Ancient'
+                                    : lower === 'guardian'
+                                    ? 'Guardian'
+                                    : lower === 'gcds'
+                                    ? 'GCDS'
+                                    : ownerId;
+                                  return `${prefix}${label}`;
+                                }
+                              )
+                            : log.message;
                         const rawMsg = shouldHideRepVp
-                          ? maskHiddenReputationVpInChronicle(log.message)
-                          : log.message;
+                          ? maskHiddenReputationVpInChronicle(rawWithFaction)
+                          : rawWithFaction;
                         return translateChronicleMessage(rawMsg, language);
                       })()}
                     </div>

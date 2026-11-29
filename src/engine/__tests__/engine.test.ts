@@ -22670,8 +22670,10 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         );
         // Has square slots
         expect(orionInterceptorHtml).toContain('aspect-square');
-        // Additional square for Orion's Martial Reactor (+1 Power) with FIXED label
-        expect(orionInterceptorHtml).toContain('FIXED');
+        // Additional square for Orion's Martial Reactor (+1 Power) with grey diagonal stripe fixed background (no FIXED pill overlay)
+        expect(orionInterceptorHtml).toContain('data-testid="fixed-chassis-box"');
+        expect(orionInterceptorHtml).toContain('repeating-linear-gradient');
+        expect(orionInterceptorHtml).not.toContain('>FIXED<');
         expect(orionInterceptorHtml).toContain('+1');
         expect(orionInterceptorHtml).toContain('Orion Martial Reactor');
         // No top bar slot numbers on slots
@@ -22691,7 +22693,8 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           })
         );
         expect(boardHtml).toContain('aspect-square');
-        expect(boardHtml).toContain('FIXED');
+        expect(boardHtml).toContain('data-testid="fixed-chassis-box"');
+        expect(boardHtml).toContain('repeating-linear-gradient');
         expect(boardHtml).toContain('Orion Martial Reactor');
         expect(boardHtml).toContain('Ship Stats');
         expect(boardHtml).toContain('w-full sm:w-36 lg:w-40');
@@ -22706,7 +22709,8 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           })
         );
         expect(editorHtml).toContain('aspect-square');
-        expect(editorHtml).toContain('FIXED');
+        expect(editorHtml).toContain('data-testid="fixed-chassis-box"');
+        expect(editorHtml).toContain('repeating-linear-gradient');
         expect(editorHtml).toContain('+2');
         expect(editorHtml).toContain('Orion Martial Reactor');
         expect(editorHtml).not.toContain('Slot 1');
@@ -24966,7 +24970,9 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           })
         );
         expect(orionPreviewHtml).toContain('Muon Source');
-        expect(orionPreviewHtml).toContain('FIXED');
+        expect(orionPreviewHtml).toContain('data-testid="fixed-chassis-box"');
+        expect(orionPreviewHtml).toContain('repeating-linear-gradient');
+        expect(orionPreviewHtml).not.toContain('>FIXED<');
 
         // 2. NPC ship blueprint box preview (respects state.neutralShipBlueprints variant)
         const ancientPreviewHtml = renderToString(
@@ -36143,6 +36149,221 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         expect(nebGroups[1]!.count).toBe(1);
         expect(nebGroups[1]!.subsector).toBe(2);
       }
+    });
+
+    it('315. renders GameChatDrawer directly at the last unread message without top-to-bottom smooth scroll animation', async () => {
+      const fs = await import('fs');
+      const path = await import('path');
+      const { findLastUnreadMessageIndex } = await import('../../components/layout/GameChatDrawer');
+
+      // 1. Verify last unread message index resolution across caught-up and unread scenarios
+      const msgs = [
+        { senderPlayerId: 'player_1' },
+        { senderPlayerId: 'player_2' },
+        { senderPlayerId: 'player_1' },
+        { senderPlayerId: 'player_2' }, // last unread from opponent at index 3
+        { senderPlayerId: 'player_1' }, // own message at index 4
+      ];
+      expect(findLastUnreadMessageIndex([], 0, 'player_1')).toBe(-1);
+      // Read 2 messages -> unread slice [2..4], last non-self unread is index 3
+      expect(findLastUnreadMessageIndex(msgs, 2, 'player_1')).toBe(3);
+      // Read 4 messages -> unread slice [4..4] only has own message -> lands at latest message (index 4)
+      expect(findLastUnreadMessageIndex(msgs, 4, 'player_1')).toBe(4);
+      // Read all 5 messages -> lands at bottom (index 4)
+      expect(findLastUnreadMessageIndex(msgs, 5, 'player_1')).toBe(4);
+      // Spectator (no senderId) with 2 read -> lands at index 4
+      expect(findLastUnreadMessageIndex(msgs, 2, undefined)).toBe(4);
+
+      // 2. Verify GameChatDrawer positions scrollTop directly before paint instead of smooth scrolling from top
+      const chatSrc = fs.readFileSync(
+        path.join(process.cwd(), 'src', 'components', 'layout', 'GameChatDrawer.tsx'),
+        'utf-8'
+      );
+      expect(chatSrc).not.toContain("behavior: 'smooth'");
+      expect(chatSrc).toContain('useLayoutEffect');
+      expect(chatSrc).toContain('scrollDirectlyToTargetIndex');
+    });
+
+    it('316. displays formatted timestamp on each recorded action in GameLogDrawer (Galaxy Chronicle)', async () => {
+      const { GameLogDrawer, formatChronicleTime } = await import('../../components/layout/GameLogDrawer');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+
+      const ts1 = new Date('2026-11-29T19:45:12Z').getTime();
+      const ts2 = new Date('2026-11-29T19:48:30Z').getTime();
+      expect(formatChronicleTime(ts1)).not.toBe('');
+      expect(formatChronicleTime(undefined)).toBe('');
+      expect(formatChronicleTime(0)).toBe('');
+
+      const html = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(GameLogDrawer, {
+            logs: [
+              {
+                id: 'log_2',
+                timestamp: ts2,
+                round: 1,
+                phase: 'ACTION_PHASE',
+                playerId: 'player_1',
+                message: 'Player 1 explored Sector 201.',
+                type: 'action',
+              },
+              {
+                id: 'log_1',
+                timestamp: ts1,
+                round: 1,
+                phase: 'ACTION_PHASE',
+                playerId: 'player_1',
+                message: 'Galaxy setup complete.',
+                type: 'system',
+              },
+            ],
+            initialOpen: true,
+          })
+        )
+      );
+
+      expect(html.match(/data-testid="chronicle-log-time"/g)?.length).toBe(2);
+      expect(html).toContain(formatChronicleTime(ts1));
+      expect(html).toContain(formatChronicleTime(ts2));
+      // Same-day logs omit the calendar date prefix
+      expect(formatChronicleTime(ts1, false, 'en')).not.toBe(formatChronicleTime(ts1, true, 'en'));
+
+      // Multi-day spans include the calendar date in both Chronicle and Table Chat
+      const prevDayTs = new Date(2026, 10, 28, 14, 15).getTime();
+      const nextDayTs = new Date(2026, 10, 29, 19, 48).getTime();
+      const { GameChatDrawer } = await import('../../components/layout/GameChatDrawer');
+      const { spansMultipleDays, formatEntryTimestamp } = await import('../../i18n/timeFormat');
+      expect(spansMultipleDays([ts1, ts2])).toBe(false);
+      expect(spansMultipleDays([prevDayTs, nextDayTs])).toBe(true);
+
+      const multiDayLogHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(GameLogDrawer, {
+            logs: [
+              { id: 'ml2', timestamp: nextDayTs, round: 2, phase: 'ACTION_PHASE', playerId: 'player_1', message: 'Moved fleet.', type: 'action' },
+              { id: 'ml1', timestamp: prevDayTs, round: 1, phase: 'ACTION_PHASE', playerId: 'player_1', message: 'Explored hex.', type: 'action' },
+            ],
+            initialOpen: true,
+          })
+        )
+      );
+      expect(multiDayLogHtml).toContain(formatEntryTimestamp(prevDayTs, true, 'en'));
+      expect(multiDayLogHtml).toContain(formatEntryTimestamp(nextDayTs, true, 'en'));
+
+      const multiDayChatHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(GameChatDrawer, {
+            messages: [
+              { id: 'mc1', senderPlayerId: 'player_1', senderName: 'Alice', text: 'Day 1', timestamp: prevDayTs },
+              { id: 'mc2', senderPlayerId: 'player_2', senderName: 'Bob', text: 'Day 2', timestamp: nextDayTs },
+            ],
+            onSendMessage: () => {},
+            currentSenderLabel: 'Alice',
+            initialOpen: true,
+          })
+        )
+      );
+      expect(multiDayChatHtml).toContain(formatEntryTimestamp(prevDayTs, true, 'en'));
+      expect(multiDayChatHtml).toContain(formatEntryTimestamp(nextDayTs, true, 'en'));
+      expect(formatEntryTimestamp(prevDayTs, true, 'en')).toContain('Nov 28');
+      expect(formatEntryTimestamp(prevDayTs, true, 'en')).not.toMatch(/[\u4e00-\u9fff]/);
+    });
+
+    it('317. reports combat winner using faction name instead of raw player_<N> ID in Chronicle logs and GameLogDrawer', async () => {
+      const { getCombatParticipantFactionLabel } = await import('../rules/gameReducer');
+      const { translateChronicleMessage } = await import('../../i18n/chronicleTranslator');
+      const { GameLogDrawer } = await import('../../components/layout/GameLogDrawer');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+      // Even when seat/player name differs from faction name, winner label uses faction name
+      p1.name = 'Alice';
+      p2.name = 'Bob';
+
+      expect(getCombatParticipantFactionLabel(p1.id, game.players)).toBe('Terran Federation');
+      expect(getCombatParticipantFactionLabel('ancient', game.players)).toBe('Ancient');
+      expect(getCombatParticipantFactionLabel('gcds', game.players)).toBe('GCDS');
+
+      // Run a real combat conclusion in a sector (p1 surviving ships remain) and verify Chronicle logs faction name, not player_1
+      const cSec = game.sectors.find((s) => s.id === `home_sector_${p2.id}`)!;
+      cSec.ships = [
+        { id: 't_d1', ownerId: p1.id, type: 'dreadnought', damage: 0 },
+        { id: 't_d2', ownerId: p1.id, type: 'dreadnought', damage: 0 },
+        { id: 't_d3', ownerId: p1.id, type: 'dreadnought', damage: 0 },
+      ];
+      game.phase = 'COMBAT_PHASE';
+      game.pendingCombatSectorIds = [cSec.id];
+      game.activeCombat = {
+        sectorId: cSec.id,
+        attackerOwnerId: p1.id,
+        defenderOwnerId: p2.id,
+        roundNumber: 1,
+        stage: 'resolved',
+        initiativeOrder: [],
+        currentTurnIndex: 0,
+        lastRolls: [],
+        retreatDeclared: {},
+        participatingPlayerIds: [p1.id, p2.id],
+        winnerOwnerId: p1.id,
+      } as any;
+
+      const finishRes = executeAction(game, {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: p1.id,
+        concludeCombat: true,
+      });
+      expect(finishRes.success).toBe(true);
+      const conclusionLog = finishRes.newState.log.find((l) => l.message.includes('has concluded! Winner:'));
+      expect(conclusionLog).toBeDefined();
+      expect(conclusionLog!.message).toContain('Winner: Terran Federation.');
+      expect(conclusionLog!.message).not.toContain(p1.id);
+      expect(translateChronicleMessage(conclusionLog!.message, 'zh')).toContain('胜方：地球联邦 (人族)');
+
+      // Legacy saved log with raw player_1 / player_2 is also resolved to faction name by GameLogDrawer
+      const drawerHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(GameLogDrawer, {
+            players: game.players,
+            logs: [
+              {
+                id: 'legacy_win',
+                timestamp: Date.now(),
+                round: 2,
+                phase: 'COMBAT_PHASE',
+                message: `Combat in Sector ${cSec.sectorNumber} has concluded! Winner: ${p1.id}.`,
+                type: 'combat',
+              },
+              {
+                id: 'legacy_victor',
+                timestamp: Date.now(),
+                round: 2,
+                phase: 'COMBAT_PHASE',
+                message: `🏁 Engagement resolved in Sector ${cSec.sectorNumber}! Victor: ${p2.id}. Review salvo and conclude to continue.`,
+                type: 'combat',
+              },
+            ],
+            initialOpen: true,
+          })
+        )
+      );
+      expect(drawerHtml).toContain('Winner: Terran Federation.');
+      expect(drawerHtml).toContain('Victor: Orion Hegemony.');
+      expect(drawerHtml).not.toContain(p1.id);
+      expect(drawerHtml).not.toContain(p2.id);
     });
   });
 });

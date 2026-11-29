@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import { ChatMessage } from '../../engine/types/state';
 import { PlayerState } from '../../engine/types/player';
 import {
@@ -9,6 +9,28 @@ import {
 } from '../../engine/rules/gameReducer';
 import { MessageSquare, Send, ChevronDown, ChevronUp, Maximize2, Minimize2, X } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { formatEntryFullDateTime, formatEntryTimestamp, spansMultipleDays } from '../../i18n/timeFormat';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' && typeof document !== 'undefined' ? useLayoutEffect : useEffect;
+
+export function findLastUnreadMessageIndex(
+  messages: Pick<ChatMessage, 'senderPlayerId'>[],
+  lastReadCount: number,
+  currentSenderId?: string
+): number {
+  if (messages.length === 0) return -1;
+  const effectiveRead = Math.max(0, Math.min(lastReadCount, messages.length));
+  if (effectiveRead < messages.length) {
+    for (let i = messages.length - 1; i >= effectiveRead; i--) {
+      const msg = messages[i]!;
+      if (!currentSenderId || msg.senderPlayerId !== currentSenderId) {
+        return i;
+      }
+    }
+  }
+  return messages.length - 1;
+}
 
 interface GameChatDrawerProps {
   messages?: ChatMessage[];
@@ -70,7 +92,7 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
   initialOpen = false,
   embedded = false,
 }) => {
-  const { l } = useLanguage();
+  const { language, l } = useLanguage();
   const [isOpen, setIsOpen] = useState<boolean>(initialOpen);
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [inputText, setInputText] = useState<string>('');
@@ -82,18 +104,32 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
     initialOpen ? messages.length : loadPersistedReadCount(getChatReadStorageKey(tableId, tableNumber, currentSenderId))
   );
 
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const messageRowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const wasOpenRef = useRef<boolean>(false);
+  const justSentRef = useRef<boolean>(false);
+  const pendingOpenScrollIdxRef = useRef<number | null>(
+    initialOpen
+      ? findLastUnreadMessageIndex(
+          messages,
+          loadPersistedReadCount(getChatReadStorageKey(tableId, tableNumber, currentSenderId)),
+          currentSenderId
+        )
+      : null
+  );
+
   // Sync read cursor when switching tables or seats
   useEffect(() => {
+    const persisted = loadPersistedReadCount(storageKey);
     if (isOpen) {
+      pendingOpenScrollIdxRef.current = findLastUnreadMessageIndex(messages, persisted, currentSenderId);
       setLastReadCount(messages.length);
       savePersistedReadCount(storageKey, messages.length);
     } else {
-      setLastReadCount(loadPersistedReadCount(storageKey));
+      setLastReadCount(persisted);
     }
   }, [storageKey]);
-
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const unreadCount = useMemo(() => {
     if (isOpen) return 0;
@@ -109,47 +145,84 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
     savePersistedReadCount(storageKey, count);
   };
 
+  const scrollDirectlyToTargetIndex = (targetIdx: number) => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    const targetEl = targetIdx >= 0 ? messageRowRefs.current[targetIdx] : null;
+    if (targetEl && targetIdx < messages.length - 1) {
+      container.scrollTop = Math.max(
+        0,
+        targetEl.offsetTop + targetEl.offsetHeight - container.clientHeight
+      );
+    } else {
+      container.scrollTop = container.scrollHeight;
+    }
+  };
+
   const handleToggle = () => {
     if (!isOpen) {
+      pendingOpenScrollIdxRef.current = findLastUnreadMessageIndex(messages, lastReadCount, currentSenderId);
       markAllRead(messages.length);
       setIsOpen(true);
       setTimeout(() => {
-        inputRef.current?.focus();
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      }, 50);
+        inputRef.current?.focus({ preventScroll: true });
+      }, 0);
     } else {
       markAllRead(messages.length);
       setIsOpen(false);
     }
   };
 
-  useEffect(() => {
-    if (isOpen) {
-      markAllRead(messages.length);
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  // Position scroll synchronously before browser paint when opening (no top-to-bottom smooth scroll animation)
+  useIsomorphicLayoutEffect(() => {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
     }
-  }, [messages.length, isOpen, storageKey]);
+
+    const justOpened = !wasOpenRef.current || pendingOpenScrollIdxRef.current !== null;
+    wasOpenRef.current = true;
+
+    if (justOpened) {
+      const targetIdx =
+        pendingOpenScrollIdxRef.current !== null
+          ? pendingOpenScrollIdxRef.current
+          : messages.length - 1;
+      pendingOpenScrollIdxRef.current = null;
+      scrollDirectlyToTargetIndex(targetIdx);
+      markAllRead(messages.length);
+    }
+  }, [isOpen, storageKey, messages.length]);
+
+  // Keep read cursor updated and stay pinned when already near bottom or sending while open
+  useEffect(() => {
+    if (!isOpen) return;
+    markAllRead(messages.length);
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (justSentRef.current || distanceFromBottom < 120) {
+      justSentRef.current = false;
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [messages.length, isOpen]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = inputText.trim();
     if (!trimmed) return;
+    justSentRef.current = true;
     onSendMessage(trimmed);
     setInputText('');
     setTimeout(() => {
-      inputRef.current?.focus();
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, 20);
+      inputRef.current?.focus({ preventScroll: true });
+      if (messagesContainerRef.current) {
+        messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+      }
+    }, 0);
   };
 
-  const formatTime = (ts: number) => {
-    try {
-      const d = new Date(ts);
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch {
-      return '';
-    }
-  };
+  const showDates = useMemo(() => spansMultipleDays(messages.map((m) => m.timestamp)), [messages]);
 
   return (
     <div
@@ -196,7 +269,7 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setLastReadCount(messages.length);
+                  markAllRead(messages.length);
                   setIsOpen(false);
                 }}
                 className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition cursor-pointer"
@@ -208,7 +281,11 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
           </div>
 
           {/* Messages Container */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 p-2 rounded-lg bg-slate-900/40 border border-slate-900/80 scrollbar-thin">
+          <div
+            ref={messagesContainerRef}
+            data-testid="chat-messages-container"
+            className="flex-1 min-h-0 overflow-y-auto space-y-1.5 p-2 rounded-lg bg-slate-900/40 border border-slate-900/80 scrollbar-thin"
+          >
             {messages.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center p-4 text-slate-500 text-xs italic">
                 <MessageSquare className="w-6 h-6 mb-2 opacity-30 text-cyan-400" />
@@ -218,7 +295,7 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
                 </p>
               </div>
             ) : (
-              messages.map((msg) => {
+              messages.map((msg, idx) => {
                 const isBlack = isBlackFaction(msg.senderFactionName, msg.senderFactionColor);
                 const displayColor = getFactionDisplayColor(msg.senderFactionColor, msg.senderFactionName);
 
@@ -249,6 +326,9 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
                 return (
                   <div
                     key={msg.id}
+                    ref={(el) => {
+                      messageRowRefs.current[idx] = el;
+                    }}
                     data-testid="chat-message-row"
                     className="text-xs leading-relaxed break-words hover:bg-slate-800/40 p-1 rounded-md transition-colors"
                   >
@@ -278,8 +358,12 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
                         </span>
                       </div>
                       {msg.timestamp && (
-                        <span className="text-[10px] text-slate-500 font-mono shrink-0 select-none ml-1">
-                          {formatTime(msg.timestamp)}
+                        <span
+                          data-testid="chat-message-time"
+                          className="text-[10px] text-slate-500 font-mono shrink-0 select-none ml-1"
+                          title={formatEntryFullDateTime(msg.timestamp, language)}
+                        >
+                          {formatEntryTimestamp(msg.timestamp, showDates, language)}
                         </span>
                       )}
                     </div>
@@ -287,7 +371,6 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
                 );
               })
             )}
-            <div ref={messagesEndRef} />
           </div>
 
           {/* Text Input Area */}
