@@ -213,15 +213,20 @@ export function translateActionDescription(description: string, language: AppLan
 export function maskHiddenReputationVpInChronicle(message: string): string {
   if (!message) return message;
   let masked = message.replace(
-    /^(.+?) placed a \d+ VP Reputation Tile on their track \(replaced \d+ VP\)\.$/,
+    /^(?:🎲 )?(.+?) drew (\d+) Reputation Tiles?: \[[^\]]+\]\.$/,
+    (_, actor: string, count: string) =>
+      `🎲 ${actor} drew ${count} secret ${count === '1' ? 'Reputation Tile' : 'Reputation Tiles'}.`
+  );
+  masked = masked.replace(
+    /^(.+?) placed a \d+ VP Reputation Tile on their track(?: \([^)]*\))? \(replaced \d+ VP\)\.$/,
     '$1 placed a secret Reputation Tile on their track (replaced a previous tile).'
   );
   masked = masked.replace(
-    /^(.+?) placed a \d+ VP Reputation Tile on their track\.$/,
+    /^(.+?) placed a \d+ VP Reputation Tile on their track(?: \([^)]*\))?\.$/,
     '$1 placed a secret Reputation Tile on their track.'
   );
   masked = masked.replace(
-    /^(.+?) returned the drawn \d+ VP Reputation Tile to the bag \(track is full\)\.$/,
+    /^(.+?) returned the drawn \d+ VP Reputation Tile to the bag(?: \([^)]*\))? \(track is full\)\.$/,
     '$1 returned the drawn Reputation Tile to the bag (track is full).'
   );
   return masked;
@@ -700,14 +705,29 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^💰 Rho Indi Syndicate gained (\d+) Money from drawing (\d+) Reputation Tiles!$/);
   if (m) return `💰 印第安座 Rho 辛迪加通过抽取 ${m[2]} 枚声望板块获得了 ${m[1]} 信用！`;
 
-  m = message.match(/^(.+?) placed a (\d+) VP Reputation Tile on their track \(replaced (\d+) VP\)\.$/);
-  if (m) return `${m[1]} 将 1 枚 ${m[2]} VP 的声望板块放入了声望轨（替换了原有的 ${m[3]} VP 板块）。`;
+  m = message.match(/^(?:🎲 )?(.+?) drew (\d+) Reputation Tiles?: \[(.+)\]\.$/);
+  if (m) return `🎲 ${m[1]} 抽取了 ${m[2]} 枚声望板块：[${m[3]}]。`;
+
+  m = message.match(/^(?:🎲 )?(.+?) drew (\d+) secret Reputation Tiles?\.$/);
+  if (m) return `🎲 ${m[1]} 抽取了 ${m[2]} 枚保密声望板块。`;
+
+  const translateHonourSuffix = (tag?: string): string => {
+    if (!tag) return '';
+    const winM = tag.match(/^\s*\(\+1 Honour Win Dmg Cube = (-?\d+) VP\)$/);
+    if (winM) return `（+1 荣誉胜场伤害方块 = ${winM[1]} VP）`;
+    const lossM = tag.match(/^\s*\(-1 Honour Loss = (-?\d+) VP\)$/);
+    if (lossM) return `（-1 荣誉败场 = ${lossM[1]} VP）`;
+    return tag;
+  };
+
+  m = message.match(/^(.+?) placed a (\d+) VP Reputation Tile on their track( \([^)]*\))? \(replaced (\d+) VP\)\.$/);
+  if (m) return `${m[1]} 将 1 枚 ${m[2]} VP 的声望板块放入了声望轨${translateHonourSuffix(m[3])}（替换了原有的 ${m[4]} VP 板块）。`;
 
   m = message.match(/^(.+?) placed a secret Reputation Tile on their track \(replaced a previous tile\)\.$/);
   if (m) return `${m[1]} 将 1 枚保密声望板块放入了声望轨（替换了原有板块）。`;
 
-  m = message.match(/^(.+?) placed a (\d+) VP Reputation Tile on their track\.$/);
-  if (m) return `${m[1]} 将 1 枚 ${m[2]} VP 的声望板块放入了声望轨。`;
+  m = message.match(/^(.+?) placed a (\d+) VP Reputation Tile on their track( \([^)]*\))?\.$/);
+  if (m) return `${m[1]} 将 1 枚 ${m[2]} VP 的声望板块放入了声望轨${translateHonourSuffix(m[3])}。`;
 
   m = message.match(/^(.+?) placed a secret Reputation Tile on their track\.$/);
   if (m) return `${m[1]} 将 1 枚保密声望板块放入了声望轨。`;

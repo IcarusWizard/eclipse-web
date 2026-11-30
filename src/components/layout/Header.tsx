@@ -11,6 +11,7 @@ import {
   isPlayerTurnAtTable,
   SavedTableSummary,
 } from '../../engine/rules/persistence';
+import { getEffectiveDecisionSeat } from '../../engine/rules/turnCheckpoints';
 import {
   getCurrentUser,
   subscribeToUserSession,
@@ -260,8 +261,11 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="flex items-center gap-2 sm:gap-3">
           {/* Hotseat View: Players Tab Switcher */}
           <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-lg border border-slate-800">
-            {state.players.map((p, idx) => {
-              const isTurn = state.activePlayerIndex === idx;
+            {(() => {
+              const effectiveSeat = getEffectiveDecisionSeat(state);
+              const effectiveTurnIdx = effectiveSeat >= 0 ? effectiveSeat : state.activePlayerIndex;
+              return state.players.map((p, idx) => {
+              const isTurn = effectiveTurnIdx === idx;
               const isViewed = selectedViewIndex === idx;
               const b = scores[p.id];
               const viewerPlayerId =
@@ -370,11 +374,15 @@ export const Header: React.FC<HeaderProps> = ({
                     </span>
                   ) : null}
                   {isTurn && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
+                    <span
+                      data-testid={`header-turn-dot-${p.id}`}
+                      className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping"
+                    />
                   )}
                 </button>
               );
-            })}
+            });
+            })()}
           </div>
 
           {/* Quick Access: Player Board (Key: P) */}

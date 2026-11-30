@@ -36365,6 +36365,293 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(drawerHtml).not.toContain(p1.id);
       expect(drawerHtml).not.toContain(p2.id);
     });
+
+    it('318. attributes COMBAT_PHASE turn marker and Lobby active player to the active combatant (e.g. Planta) rather than stale action-phase activePlayerIndex (e.g. Draco)', async () => {
+      const { saveGameState, listSavedTables, mergeTableSummaries, isPlayerTurnAtTable } = await import('../rules/persistence');
+      const { Header } = await import('../../components/layout/Header');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+
+      const game = createInitialGame(4, [
+        'descendants_of_draco',
+        'enlightened_of_lyra',
+        'planta',
+        'orion_hegemony',
+      ]);
+      game.id = 'galaxy-combat-turn-test-318';
+      const draco = game.players[0]!; // seat 0
+      const planta = game.players[2]!; // seat 2
+      const orion = game.players[3]!; // seat 3
+
+      // Equip Planta Interceptor with a Missile so Planta acts first in Stage 1 (missile stage)
+      planta.blueprints.interceptor!.slots[0] = SHIP_PARTS.flux_missile;
+      // Put Sector 102 combat between Orion (attacker) and Planta (defender) while Action Phase activePlayerIndex is still 0 (Draco)
+      const sec102 = game.sectors.find((s) => s.id === `home_sector_${planta.id}`)!;
+      sec102.discOwner = planta.id;
+      sec102.ships = [
+        { id: 'pl_int_1', ownerId: planta.id, type: 'interceptor', damage: 0 },
+        { id: 'or_cru_1', ownerId: orion.id, type: 'cruiser', damage: 0 },
+      ];
+      game.phase = 'COMBAT_PHASE';
+      game.round = 6;
+      game.activePlayerIndex = 0; // Left over from Action Phase (Draco)
+      game.activeCombat = {
+        sectorId: sec102.id,
+        attackerOwnerId: orion.id,
+        defenderOwnerId: planta.id,
+        participatingPlayerIds: [orion.id, planta.id],
+        roundNumber: 1,
+        stage: 'missile',
+        initiativeOrder: [],
+        currentTurnIndex: 0,
+        lastRolls: [],
+        retreatDeclared: {},
+        missileFiredShipIds: [],
+        roundActedGroupKeys: [],
+      };
+
+      const members = [
+        { userId: 'u_draco', name: 'xyz', username: 'xyz', role: 'user' as const, seat: 0, joinedAt: 1 },
+        { userId: 'u_lyra', name: 'Alpharius', username: 'Alpharius', role: 'user' as const, seat: 1, joinedAt: 2 },
+        { userId: 'u_planta', name: 'NoNotCar', username: 'NoNotCar', role: 'user' as const, seat: 2, joinedAt: 3 },
+        { userId: 'u_orion', name: 'Hard2Find1Name', username: 'Hard2Find1Name', role: 'user' as const, seat: 3, joinedAt: 4 },
+      ];
+      game.members = members;
+
+      saveGameState(game, 318);
+      const savedSummary = listSavedTables().find((t) => t.id === game.id)!;
+      expect(savedSummary).toBeDefined();
+      expect(savedSummary.activePlayerIndex).toBe(2);
+      expect(savedSummary.activePlayerName).toBe('Planta');
+
+      const dracoUser = { id: 'u_draco', name: 'xyz', username: 'xyz', role: 'user' as const };
+      const plantaUser = { id: 'u_planta', name: 'NoNotCar', username: 'NoNotCar', role: 'user' as const };
+      expect(isPlayerTurnAtTable(savedSummary, dracoUser)).toBe(false);
+      expect(isPlayerTurnAtTable(savedSummary, plantaUser)).toBe(true);
+
+      // Even if an older cached summary had stale activePlayerIndex: 0 alongside full COMBAT_PHASE stateJson,
+      // both mergeTableSummaries and isPlayerTurnAtTable resolve to Planta (seat 2), not Draco (seat 0).
+      const staleSummary = {
+        ...savedSummary,
+        activePlayerIndex: 0,
+        activePlayerName: 'Descendants of Draco',
+      };
+      expect(isPlayerTurnAtTable(staleSummary, dracoUser)).toBe(false);
+      expect(isPlayerTurnAtTable(staleSummary, plantaUser)).toBe(true);
+
+      const merged = mergeTableSummaries([staleSummary], []);
+      expect(merged[0]!.activePlayerIndex).toBe(2);
+      expect(merged[0]!.activePlayerName).toBe('Planta');
+
+      // In-game Header turn dot highlights Planta, NOT Draco
+      const headerHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(Header, {
+            state: game,
+            selectedViewIndex: 0,
+            currentSeat: 0,
+            onSelectActiveViewPlayer: () => {},
+            onOpenTechMarket: () => {},
+            onOpenDashboard: () => {},
+            onOpenRules: () => {},
+            onOpenGallery: () => {},
+            onOpenSimulator: () => {},
+            onBackToLobby: () => {},
+          })
+        )
+      );
+      expect(headerHtml).toContain(`data-testid="header-turn-dot-${planta.id}"`);
+      expect(headerHtml).not.toContain(`data-testid="header-turn-dot-${draco.id}"`);
+    });
+
+    it('319. records drawn Reputation Tiles per player in Chronicle, visible only to the drawing player until GAME_OVER (while Discovery Tiles remain public)', async () => {
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { GameLogDrawer } = await import('../../components/layout/GameLogDrawer');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+
+      // 1. Eridani starting draw is recorded with Eridani's playerId and masked for opponent & spectator
+      const setupGame = createInitialGame(2, ['terran_federation', 'eridani_empire']);
+      const terran = setupGame.players[0]!;
+      const eridani = setupGame.players[1]!;
+      expect(eridani.reputationTiles.length).toBe(2);
+      const startRepLog = setupGame.log.find(
+        (l) => l.playerId === eridani.id && l.message.includes('Reputation Tiles:')
+      );
+      expect(startRepLog).toBeDefined();
+      expect(startRepLog!.message).toContain(`${eridani.reputationTiles[0]} VP, ${eridani.reputationTiles[1]} VP`);
+      const eridaniSelfHtml = renderToStaticMarkup(
+        React.createElement(GameLogDrawer, {
+          logs: setupGame.log,
+          players: setupGame.players,
+          initialOpen: true,
+          viewerPlayerId: eridani.id,
+          gamePhase: 'ACTION_PHASE',
+        })
+      );
+      expect(eridaniSelfHtml).toContain(`${eridani.reputationTiles[0]} VP, ${eridani.reputationTiles[1]} VP`);
+      const eridaniOppHtml = renderToStaticMarkup(
+        React.createElement(GameLogDrawer, {
+          logs: setupGame.log,
+          players: setupGame.players,
+          initialOpen: true,
+          viewerPlayerId: terran.id,
+          gamePhase: 'ACTION_PHASE',
+        })
+      );
+      expect(eridaniOppHtml).toContain('drew 2 secret Reputation Tiles.');
+      expect(eridaniOppHtml).not.toContain(`[${eridani.reputationTiles[0]} VP, ${eridani.reputationTiles[1]} VP]`);
+
+      // 2. Combat draw records exact drawn tiles for each drawing participant under THEIR own playerId (even when another player concludes combat)
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+      // Deterministic bag (pop() takes from end; defender P2 draws first -> [3], then invader P1 draws -> [4, 2, 1])
+      game.phase = 'COMBAT_PHASE';
+      game.reputationBag = [1, 2, 4, 3];
+
+      const sector = game.sectors[0]!;
+      sector.ships = [{ id: 's_p1', type: 'cruiser', ownerId: p1.id, damage: 0 }];
+      game.activeCombat = {
+        sectorId: sector.id,
+        defenderOwnerId: p2.id,
+        invaderOwnerIds: [p1.id],
+        participatingPlayerIds: [p1.id, p2.id],
+        stage: 'resolved',
+        winnerOwnerId: p1.id,
+        currentRound: 1,
+        combatUnits: [
+          {
+            id: 's_p1',
+            ownerId: p1.id,
+            shipType: 'cruiser',
+            initiative: 1,
+            hp: 2,
+            maxHp: 2,
+            shields: 0,
+            computers: 0,
+            cannons: [],
+            missiles: [],
+            drives: 1,
+            hasRetreated: false,
+            canRetreat: false,
+          },
+        ],
+        destroyedShips: [
+          { shipId: 's_p2_1', type: 'interceptor', ownerId: p2.id, killerId: p1.id },
+          { shipId: 's_p2_2', type: 'interceptor', ownerId: p2.id, killerId: p1.id },
+        ],
+      } as any;
+
+      const concludeRes = executeAction(game, {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: p1.id,
+        sectorId: sector.id,
+        concludeCombat: true,
+      });
+      expect(concludeRes.success).toBe(true);
+
+      const postCombatState = concludeRes.newState;
+      const p1DrawLog = postCombatState.log.find(
+        (l) => l.playerId === p1.id && l.message.includes('drew 3 Reputation Tiles: [4 VP, 2 VP, 1 VP].')
+      );
+      const p2DrawLog = postCombatState.log.find(
+        (l) => l.playerId === p2.id && l.message.includes('drew 1 Reputation Tile: [3 VP].')
+      );
+      expect(p1DrawLog).toBeDefined();
+      expect(p2DrawLog).toBeDefined();
+
+      // Add a public Discovery Tile log alongside to ensure Discovery Tiles remain completely visible to everyone
+      postCombatState.log.unshift({
+        id: 'pub_disc_1',
+        timestamp: Date.now(),
+        round: 1,
+        phase: 'EXPLORATION_PHASE',
+        playerId: p1.id,
+        message: `${p1.name} kept Discovery Tile "Ancient Cruiser" and deployed its ship in Sector 203!`,
+        type: 'action',
+      });
+
+      const allLogs = postCombatState.log;
+
+      // P1 viewer sees P1's exact drawn [4 VP, 2 VP, 1 VP], sees public Discovery Tile, but CANNOT see P2's [3 VP]
+      const p1En = renderToStaticMarkup(
+        React.createElement(GameLogDrawer, {
+          logs: allLogs,
+          players: [p1, p2],
+          initialOpen: true,
+          viewerPlayerId: p1.id,
+          gamePhase: 'COMBAT_PHASE',
+        })
+      );
+      expect(p1En).toContain('drew 3 Reputation Tiles: [4 VP, 2 VP, 1 VP].');
+      expect(p1En).toContain('kept Discovery Tile &quot;Ancient Cruiser&quot;');
+      expect(p1En).toContain(`drew 1 secret Reputation Tile.`);
+      expect(p1En).not.toContain('[3 VP]');
+
+      // P2 viewer sees P2's own [3 VP], sees public Discovery Tile, but CANNOT see P1's [4 VP, 2 VP, 1 VP]
+      const p2En = renderToStaticMarkup(
+        React.createElement(GameLogDrawer, {
+          logs: allLogs,
+          players: [p1, p2, eridani, terran],
+          initialOpen: true,
+          viewerPlayerId: p2.id,
+          gamePhase: 'COMBAT_PHASE',
+        })
+      );
+      expect(p2En).toContain('drew 1 Reputation Tile: [3 VP].');
+      expect(p2En).toContain('drew 3 secret Reputation Tiles.');
+      expect(p2En).not.toContain('[4 VP, 2 VP, 1 VP]');
+      expect(p2En).toContain('kept Discovery Tile &quot;Ancient Cruiser&quot;');
+
+      // ZH mode: owner sees Chinese drawn list, opponent/spectator sees masked Chinese secret copy
+      const p1Zh = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(GameLogDrawer, {
+            logs: allLogs,
+            players: [p1, p2, eridani, terran],
+            initialOpen: true,
+            viewerPlayerId: p1.id,
+            gamePhase: 'COMBAT_PHASE',
+          })
+        )
+      );
+      expect(p1Zh).toContain('抽取了 3 枚声望板块：[4 VP, 2 VP, 1 VP]。');
+      expect(p1Zh).toContain('抽取了 1 枚保密声望板块。');
+      expect(p1Zh).not.toContain('[3 VP]');
+
+      // Spectator sees all Reputation Tile draws masked, Discovery Tile public
+      const specEn = renderToStaticMarkup(
+        React.createElement(GameLogDrawer, {
+          logs: allLogs,
+          players: [p1, p2, eridani, terran],
+          initialOpen: true,
+          viewerPlayerId: undefined,
+          gamePhase: 'COMBAT_PHASE',
+        })
+      );
+      expect(specEn).not.toContain('[4 VP, 2 VP, 1 VP]');
+      expect(specEn).not.toContain('[3 VP]');
+      expect(specEn).toContain('kept Discovery Tile &quot;Ancient Cruiser&quot;');
+
+      // At GAME_OVER, all drawn Reputation Tiles become public to everyone
+      const gameOverEn = renderToStaticMarkup(
+        React.createElement(GameLogDrawer, {
+          logs: allLogs,
+          players: [p1, p2, eridani, terran],
+          initialOpen: true,
+          viewerPlayerId: undefined,
+          gamePhase: 'GAME_OVER',
+        })
+      );
+      expect(gameOverEn).toContain('[4 VP, 2 VP, 1 VP]');
+      expect(gameOverEn).toContain('[3 VP]');
+    });
   });
 });
 

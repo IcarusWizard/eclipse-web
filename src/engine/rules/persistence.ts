@@ -2,7 +2,7 @@ import { GameState, ChatMessage } from '../types/state';
 import { TableMember, UserSession } from '../types/user';
 import { isReplayAvailable, compactReplaySteps } from './replay';
 import { createChildrenAncientBlueprint } from './shipValidation';
-import { compareGameStateProgress, isIncomingStateStale } from './turnCheckpoints';
+import { compareGameStateProgress, getEffectiveDecisionSeat, isIncomingStateStale } from './turnCheckpoints';
 import type { AdminTurnCheckpointInfo } from './turnCheckpoints';
 export type { AdminTurnCheckpointInfo };
 import type { AppVersionInfo } from './appVersion';
@@ -405,15 +405,21 @@ export function saveGameState(state: GameState, skipBroadcast: boolean = false):
     const storageStateJson = JSON.stringify(storageState);
 
     safeSetStorageItem(storage, ACTIVE_GAME_KEY, storageStateJson);
-    const activePlayer = state.players[state.activePlayerIndex];
-    let effectiveActiveIndex = typeof state.activePlayerIndex === 'number' ? state.activePlayerIndex : 0;
+    const resolvedDecisionSeat = getEffectiveDecisionSeat(state);
+    let effectiveActiveIndex =
+      resolvedDecisionSeat >= 0
+        ? resolvedDecisionSeat
+        : typeof state.activePlayerIndex === 'number'
+        ? state.activePlayerIndex
+        : 0;
     if (state.pendingDiplomacyProposal?.targetId) {
       const dIdx = state.players.findIndex((p) => p.id === state.pendingDiplomacyProposal!.targetId);
       if (dIdx >= 0) effectiveActiveIndex = dIdx;
-    } else if (state.phase === 'COMBAT_PHASE' && (state as any).combat?.activePlayerId) {
+    } else if (state.phase === 'COMBAT_PHASE' && !(state as any).activeCombat && (state as any).combat?.activePlayerId) {
       const cIdx = state.players.findIndex((p) => p.id === (state as any).combat.activePlayerId);
       if (cIdx >= 0) effectiveActiveIndex = cIdx;
     }
+    const activePlayer = state.players[effectiveActiveIndex] || state.players[state.activePlayerIndex];
 
     const hasReplay = isReplayAvailable(state);
     const replayStepsCount = state.replaySteps?.length || (state as any).replayStepsCount || 0;
@@ -836,6 +842,61 @@ export async function fetchSavedTablesFromServer(): Promise<SavedTableSummary[]>
   return res.tables;
 }
 
+function hasAuthoritativeStateTurnOverride(parsedState: any): boolean {
+  if (!parsedState || !Array.isArray(parsedState.players)) return false;
+  return Boolean(
+    parsedState.activeCombat ||
+      parsedState.pendingCombatConquest ||
+      parsedState.pendingReputationDraw ||
+      parsedState.pendingDiscovery ||
+      parsedState.pendingExplore ||
+      parsedState.pendingExploreControl ||
+      parsedState.pendingBankruptcy ||
+      parsedState.pendingHolyCommunion ||
+      parsedState.pendingArtifactReward ||
+      parsedState.pendingActionConfirmation ||
+      parsedState.pendingDiplomacyProposal ||
+      (Array.isArray(parsedState.pendingPopulationReturnChoices) && parsedState.pendingPopulationReturnChoices.length > 0) ||
+      (Array.isArray(parsedState.pendingAmbassadorCubeReturns) && parsedState.pendingAmbassadorCubeReturns.length > 0) ||
+      parsedState.phase === 'DRAFT_PHASE' ||
+      parsedState.phase === 'COMBAT_PHASE' ||
+      parsedState.phase === 'UPKEEP_PHASE'
+  );
+}
+
+/**
+ * Reconciles activePlayerIndex/activePlayerName on a SavedTableSummary when its embedded stateJson
+ * matches the same round & phase and carries an authoritative combat/prompt/phase turn seat.
+ */
+function reconcileSummaryTurnFromStateJson(summary: SavedTableSummary): SavedTableSummary {
+  if (!summary.stateJson) return summary;
+  try {
+    const parsedState = JSON.parse(summary.stateJson);
+    if (
+      !parsedState ||
+      !Array.isArray(parsedState.players) ||
+      (summary.round && (Number(parsedState.round) || 1) !== summary.round) ||
+      (summary.phase && parsedState.phase !== summary.phase)
+    ) {
+      return summary;
+    }
+    if (!hasAuthoritativeStateTurnOverride(parsedState)) return summary;
+    const effSeat = getEffectiveDecisionSeat(parsedState);
+    if (effSeat < 0) return summary;
+    const effName = parsedState.players[effSeat]?.name || summary.activePlayerName;
+    if (summary.activePlayerIndex === effSeat && summary.activePlayerName === effName) {
+      return summary;
+    }
+    return {
+      ...summary,
+      activePlayerIndex: effSeat,
+      activePlayerName: effName,
+    };
+  } catch {
+    return summary;
+  }
+}
+
 /**
  * Merges local and remote table summaries, giving precedence to whichever has the newer savedAt timestamp,
  * while preserving vital local properties (e.g. stateJson, isGameStarted) and updating localStorage.
@@ -946,6 +1007,14 @@ export function mergeTableSummaries(
         ? base.activePlayerIndex
         : 0;
 
+    // Avoid grafting an outdated local stateJson onto a newer remote summary unless round/phase/turn still align
+    const canKeepBaseStateJson =
+      Boolean(base.stateJson) &&
+      (Number(base.round) || 1) === round &&
+      (base.phase || phase) === phase &&
+      (winner.activePlayerIndex === undefined || base.activePlayerIndex === activePlayerIndex);
+    const mergedStateJson = winner.stateJson || (canKeepBaseStateJson ? base.stateJson : undefined);
+
     const hasReplay = Boolean(remote.hasReplay || local.hasReplay);
     const replayStepsCount = Math.max(
       Number(remote.replayStepsCount) || 0,
@@ -981,11 +1050,13 @@ export function mergeTableSummaries(
       hasReplay,
       replayStepsCount,
       expansions,
-      stateJson: winner.stateJson || base.stateJson || local.stateJson || remote.stateJson,
+      stateJson: mergedStateJson,
     });
   }
 
-  const merged = Array.from(map.values()).sort((a, b) => (Number(b.savedAt) || 0) - (Number(a.savedAt) || 0));
+  const merged = Array.from(map.values())
+    .map(reconcileSummaryTurnFromStateJson)
+    .sort((a, b) => (Number(b.savedAt) || 0) - (Number(a.savedAt) || 0));
 
   // Sync merged summaries back into localStorage so local cache is never stale
   try {
@@ -1578,6 +1649,8 @@ export async function registerTableMember(
       }
     } else {
       const loaded = loadTable(tableId);
+      const effLoadedSeat = loaded ? getEffectiveDecisionSeat(loaded) : -1;
+      const effLoadedIndex = effLoadedSeat >= 0 ? effLoadedSeat : loaded?.activePlayerIndex ?? 0;
       tables[tableId] = {
         id: tableId,
         tableNumber: parseInt(tableId.replace(/\D/g, ''), 10) || 101,
@@ -1587,8 +1660,8 @@ export async function registerTableMember(
         phase: loaded?.phase || 'ACTION_PHASE',
         playerCount: loaded?.players?.length || 2,
         playerNames: loaded?.players?.map((p) => `${p.name} (${p.faction?.name || ''})`) || [],
-        activePlayerName: loaded?.players?.[loaded?.activePlayerIndex]?.name || 'Unknown',
-        activePlayerIndex: loaded?.activePlayerIndex ?? 0,
+        activePlayerName: loaded?.players?.[effLoadedIndex]?.name || 'Unknown',
+        activePlayerIndex: effLoadedIndex,
         isGameStarted: loaded ? (loaded as any).isGameStarted : undefined,
         isLocalGame: Boolean(isLocal || loaded?.isLocalGame || tableId.startsWith('local-') || tableId.startsWith('local_')),
         members: [{ ...member, joinedAt: Date.now() }],
@@ -2181,7 +2254,7 @@ export function isPlayerTurnAtTable(
     return false; // Spectator or unassigned seat
   }
 
-  // 1. If a diplomatic proposal or combat decision is pending in stateJson, that target player must act first
+  // 1. If a diplomatic proposal or combat/phase decision is pending in stateJson, that target player must act first
   if (table.stateJson) {
     try {
       const parsed = JSON.parse(table.stateJson);
@@ -2197,6 +2270,15 @@ export function isPlayerTurnAtTable(
           return cIdx === mySeat;
         }
       }
+      const sameTimeline =
+        (!table.phase || parsed.phase === table.phase) &&
+        (!table.round || (Number(parsed.round) || 1) === table.round);
+      if (sameTimeline && hasAuthoritativeStateTurnOverride(parsed)) {
+        const effectiveSeat = getEffectiveDecisionSeat(parsed);
+        if (effectiveSeat >= 0) {
+          return effectiveSeat === mySeat;
+        }
+      }
     } catch {}
   }
 
@@ -2209,7 +2291,8 @@ export function isPlayerTurnAtTable(
   if (table.stateJson) {
     try {
       const parsed = JSON.parse(table.stateJson);
-      let effectiveSeat = parsed.activePlayerIndex;
+      const effectiveFromState = getEffectiveDecisionSeat(parsed);
+      let effectiveSeat = effectiveFromState >= 0 ? effectiveFromState : parsed.activePlayerIndex;
       if (parsed.phase === 'COMBAT_PHASE' && parsed.combat?.activePlayerId) {
         const cIdx = parsed.players?.findIndex((p: any) => p.id === parsed.combat.activePlayerId);
         if (typeof cIdx === 'number' && cIdx >= 0) effectiveSeat = cIdx;

@@ -1106,6 +1106,16 @@ export function createInitialShrineBoard(): ShrineBoardState {
 }
 
 /**
+ * Formats the private Chronicle log entry recording which Reputation Tile VP values
+ * a player drew (masked automatically for other players and spectators until GAME_OVER).
+ */
+export function formatReputationDrawLog(actorName: string, drawnTiles: number[]): string {
+  const noun = drawnTiles.length === 1 ? 'Reputation Tile' : 'Reputation Tiles';
+  const tileList = drawnTiles.map((v) => `${v} VP`).join(', ');
+  return `🎲 ${actorName} drew ${drawnTiles.length} ${noun}: [${tileList}].`;
+}
+
+/**
  * Builds full PlayerState and home SectorTile for a given faction.
  */
 export function buildPlayerAndHomeSector(
@@ -1900,6 +1910,22 @@ export function createInitialGame(
     ],
     chatMessages: [],
   };
+
+  if (!isDraftMode) {
+    for (const p of players) {
+      if (p.reputationTiles.length > 0) {
+        initialState.log.push({
+          id: `log_${Date.now()}_rep_${p.id}`,
+          timestamp: Date.now(),
+          round: 1,
+          phase: initialState.phase,
+          playerId: p.id,
+          message: formatReputationDrawLog(p.name, p.reputationTiles),
+          type: 'system',
+        });
+      }
+    }
+  }
 
   triggerPendingAtlantiansStartingLabsDiscovery(initialState);
 

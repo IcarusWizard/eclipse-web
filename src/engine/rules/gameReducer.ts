@@ -75,6 +75,7 @@ import {
   buildPendingDiscoveryForPlayer,
   triggerPendingAtlantiansStartingLabsDiscovery,
   assignUnusedTerranHomeworldForMegaWar,
+  formatReputationDrawLog,
 } from './setup';
 import { DISCOVERY_TILES } from './sectorData';
 import {
@@ -4905,13 +4906,13 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
     newState.consecutivePasses = 0;
   }
 
-  const addLog = (message: string, type: GameLogEntry['type'] = 'action') => {
+  const addLog = (message: string, type: GameLogEntry['type'] = 'action', playerIdOverride?: string) => {
     newState.log.unshift({
       id: `log_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
       timestamp: Date.now(),
       round: newState.round,
       phase: newState.phase,
-      playerId: action.playerId,
+      playerId: playerIdOverride ?? action.playerId,
       message,
       type,
     });
@@ -6574,6 +6575,8 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
                   }
                 }
                 if (drawn.length > 0) {
+                  const drawerName = participant?.name || newState.players.find((p) => p.id === pId)?.name || pId;
+                  addLog(formatReputationDrawLog(drawerName, drawn), 'combat', pId);
                   repDrawQueue.push({
                     playerId: pId,
                     drawnTiles: drawn,
@@ -6584,7 +6587,7 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
                     const bountyMoney = Math.max(0, drawn.length - 1);
                     if (bountyMoney > 0) {
                       participant.resources.money += bountyMoney;
-                      addLog(`💰 Rho Indi Syndicate gained ${bountyMoney} Money from drawing ${drawn.length} Reputation Tiles!`, 'economy');
+                      addLog(`💰 Rho Indi Syndicate gained ${bountyMoney} Money from drawing ${drawn.length} Reputation Tiles!`, 'economy', pId);
                     }
                   }
                 }
@@ -7758,6 +7761,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         `🏛️ ${builtPlayer.name} drafted ${faction.name}! (Seated at Ring 2 Position ${pos + 1})`,
         'action'
       );
+      if (builtPlayer.reputationTiles.length > 0) {
+        addLog(formatReputationDrawLog(builtPlayer.name, builtPlayer.reputationTiles), 'system', action.playerId);
+      }
 
       if (draft.currentDraftIndex >= draft.draftOrder.length) {
         newState.phase = 'ACTION_PHASE';
