@@ -94,6 +94,7 @@ interface HexGalaxyMapProps {
     onSelectSector?: (sectorId: string) => void;
   } | null;
   initialShowGrid?: boolean;
+  hoveredHighlightSectorId?: string | null;
   effectivePlayerId?: string;
   currentSeat?: number | 'all' | 'spectator';
 }
@@ -184,6 +185,7 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
   stagedAbandonedSectorIds = [],
   blackHoleReturnMode = null,
   initialShowGrid = false,
+  hoveredHighlightSectorId = null,
   effectivePlayerId,
   currentSeat,
 }) => {
@@ -1252,6 +1254,17 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                     stroke="#fbbf24"
                     strokeWidth="2.5"
                     strokeDasharray="4 2"
+                    className="animate-pulse pointer-events-none"
+                  />
+                )}
+                {hoveredHighlightSectorId === sector.id && (
+                  <polygon
+                    data-testid={`hovered-sector-highlight-${sector.id}`}
+                    points={getHexCornerPoints(x, y, HEX_RADIUS + 6)}
+                    fill="rgba(251, 146, 60, 0.18)"
+                    stroke="#fb923c"
+                    strokeWidth="4"
+                    strokeDasharray="7 3"
                     className="animate-pulse pointer-events-none"
                   />
                 )}

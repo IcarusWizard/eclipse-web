@@ -240,6 +240,12 @@ export interface PendingActionConfirmation {
   betrayalAllyIds?: string[]; // Allied player IDs whose alliances will break upon confirming a Move ending in their space
 }
 
+export interface CombatPlanSetting {
+  autoResolve?: boolean;
+  autoReputation?: boolean;
+  updatedAt?: number;
+}
+
 export interface PendingAmbassadorCubeReturn {
   playerId: string;
   formerAllyId: string;
@@ -337,6 +343,8 @@ export interface GameState {
   pendingHolyCommunion?: PendingHolyCommunion | null;
   pendingHolyCommunionQueue?: PendingHolyCommunion[];
   lastConfirmedAction?: ConfirmedActionHighlight | null;
+  combatPlans?: Record<string, Record<string, CombatPlanSetting>>; // playerId -> sectorId -> private combat plan
+  combatPlanDefaults?: Record<string, CombatPlanSetting>; // playerId -> private default settings for new combats
   resolvedCombatSectorIds?: string[];
   sectorCombatRecords?: Record<string, {
     participatingPlayerIds: string[];

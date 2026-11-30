@@ -15,6 +15,8 @@ import {
   revertToTurnCheckpoint,
   getEffectiveDecisionSeat,
   isIncomingStateStale,
+  mergeCombatPlans,
+  mergeCombatPlanDefaults,
   TurnCheckpointEntry,
 } from './src/engine/rules/turnCheckpoints.ts';
 
@@ -1842,6 +1844,10 @@ function tableStoragePlugin(): Plugin {
 
                 // Always merge chatMessages monotonically so concurrent turn saves never erase recent chat messages
                 data.chatMessages = mergeChatMessageLists(existing.chatMessages, data.chatMessages);
+                if ((Number(existing.round) || 1) === (Number(data.round) || 1) && data.phase !== 'CLEANUP_PHASE') {
+                  data.combatPlans = mergeCombatPlans(existing.combatPlans, data.combatPlans);
+                }
+                data.combatPlanDefaults = mergeCombatPlanDefaults(existing.combatPlanDefaults, data.combatPlanDefaults);
 
                 if (Array.isArray(data.members)) {
                   data.members = [...data.members];

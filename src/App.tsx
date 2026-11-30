@@ -23,6 +23,7 @@ import {
   isRegroupFaction,
   getTraitorTilePenalty,
   shouldHideReputationTiles,
+  getPlayerUpcomingCombatCount,
 } from './engine/rules/gameReducer';
 import { playTurnNotificationSound } from './engine/rules/soundUtils';
 import { SHIP_PARTS } from './engine/rules/partData';
@@ -86,6 +87,7 @@ import {
 } from './components/diplomacy/BetrayalResolutionModals';
 import { TurnOrderTrackModal } from './components/turnOrder/TurnOrderTrackModal';
 import { MinorSpeciesModal } from './components/minorSpecies/MinorSpeciesModal';
+import { CombatPlannerDrawer } from './components/combat/CombatPlannerDrawer';
 import { MinorSpeciesId } from './engine/rules/minorSpecies';
 import { AdminManageSeatsModal } from './components/admin/AdminManageSeatsModal';
 import { compareGameStateProgress } from './engine/rules/turnCheckpoints';
@@ -228,6 +230,8 @@ const AppContent: React.FC = () => {
   const [isBugReportOpen, setIsBugReportOpen] = useState<boolean>(false);
   const [isTurnOrderOpen, setIsTurnOrderOpen] = useState<boolean>(false);
   const [isMinorSpeciesOpen, setIsMinorSpeciesOpen] = useState<boolean>(false);
+  const [isCombatPlannerOpen, setIsCombatPlannerOpen] = useState<boolean>(false);
+  const [hoveredCombatPlannerSectorId, setHoveredCombatPlannerSectorId] = useState<string | null>(null);
   const [diplomacyTargetPlayerId, setDiplomacyTargetPlayerId] = useState<string | null>(null);
   const [pulsarSectorIdForModal, setPulsarSectorIdForModal] = useState<string | null>(null);
   const [activePulsarSectorId, setActivePulsarSectorId] = useState<string | null>(null);
@@ -3825,6 +3829,37 @@ const AppContent: React.FC = () => {
     }
   };
 
+  const isHotseatMode = Boolean(state.isLocalGame || currentSeat === 'all');
+
+  const handleUpdateCombatPlan = (
+    targetPlayerId: string,
+    sectorId: string | undefined,
+    updates: { autoResolve?: boolean; autoReputation?: boolean; isDefault?: boolean }
+  ) => {
+    if (isHotseatMode) {
+      showToast(l('Combat Planner is disabled in Hotseat mode.', '热座模式下已禁用战斗规划器。'));
+      return;
+    }
+    if (!canActForPlayer(targetPlayerId)) {
+      showToast(l('Cannot edit Combat Planner settings for this player.', '无法修改该玩家的战斗规划设置。'));
+      return;
+    }
+    const res = executeAction(state, {
+      type: 'SET_COMBAT_PLAN',
+      playerId: targetPlayerId,
+      sectorId,
+      isDefault: updates.isDefault,
+      autoResolve: updates.autoResolve,
+      autoReputation: updates.autoReputation,
+    });
+    if (res.success) {
+      setState(res.newState);
+      saveGameState(res.newState);
+    } else if (res.error) {
+      showToast(res.error);
+    }
+  };
+
   // Auto-Resolve Combat (per-player opt-in; finishes full battle when PvE or when all human combatants enable it)
   const handleAutoResolveCombat = (targetPlayerId?: string) => {
     if (isSpectator) {
@@ -4398,6 +4433,7 @@ const AppContent: React.FC = () => {
           isExploreMode={effectiveExploreMode}
           onExploreTarget={handleExploreTarget}
           onColonizePlanet={!isActionsLocked && !state.pendingBankruptcy ? handleColonizePlanet : undefined}
+          hoveredHighlightSectorId={!isHotseatMode && isCombatPlannerOpen ? hoveredCombatPlannerSectorId : null}
           effectivePlayerId={effectiveColonizingPlayer.id}
           currentSeat={currentSeat}
           pendingExplore={
@@ -4504,6 +4540,12 @@ const AppContent: React.FC = () => {
             onOpenTechMarket={() => setIsTechMarketOpen(true)}
             onOpenTrade={() => setIsTradeOpen(true)}
             onOpenPhysicalBoard={() => setIsPhysicalBoardOpen(true)}
+            onOpenCombatPlanner={!isHotseatMode ? () => setIsCombatPlannerOpen((prev) => !prev) : undefined}
+            upcomingCombatCount={
+              !isHotseatMode && currentSeat !== 'spectator'
+                ? getPlayerUpcomingCombatCount(state, myPlayerId)
+                : 0
+            }
             onOpenCombatSimulator={() => setIsCombatSimulatorOpen(true)}
             onConvertColonyShip={!isActionsLocked && canActForPlayer(viewedPlayer.id) ? handleConvertColonyShip : undefined}
             hideOpponentReputation={hideOpponentReputation}
@@ -5600,6 +5642,33 @@ const AppContent: React.FC = () => {
           onClose={() => setIsMinorSpeciesOpen(false)}
         />
       )}
+
+      {isCombatPlannerOpen && !isHotseatMode && (() => {
+        const plannerViewerId =
+          currentSeat === 'spectator'
+            ? undefined
+            : typeof currentSeat === 'number'
+            ? myPlayerId
+            : viewedPlayer?.id || myPlayerId;
+        return (
+          <CombatPlannerDrawer
+            state={state}
+            viewerPlayerId={plannerViewerId}
+            currentSeat={currentSeat}
+            readOnly={currentSeat === 'spectator' || (plannerViewerId ? !canActForPlayer(plannerViewerId) : true)}
+            onUpdateCombatPlan={handleUpdateCombatPlan}
+            onHoverSector={(sid) => setHoveredCombatPlannerSectorId(sid)}
+            onSelectSectorById={(sid) => {
+              const sec = state.sectors.find((s) => s.id === sid);
+              if (sec) setSelectedSector(sec);
+            }}
+            onClose={() => {
+              setHoveredCombatPlannerSectorId(null);
+              setIsCombatPlannerOpen(false);
+            }}
+          />
+        );
+      })()}
 
       <BugReportModal
         isOpen={isBugReportOpen}

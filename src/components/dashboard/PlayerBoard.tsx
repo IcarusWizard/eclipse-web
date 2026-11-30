@@ -29,9 +29,9 @@ import { ALL_MINOR_SPECIES_TILES, MinorSpeciesTile } from '../../engine/rules/mi
 import { useLanguage } from '../../i18n/LanguageContext';
 import { ShipTypeIcon } from '../common/ShipTypeIcon';
 import { PlayerPresenceIcon, isPlayerSeatOnline } from '../common/PlayerPresenceIcon';
+import { HoloCombatPlanIcon } from '../common/HoloCombatPlanIcon';
 import {
   translateFactionName,
-  translateFactionTrait,
   translateMinorSpeciesName,
   translateShipType,
   translateTechCategory,
@@ -47,6 +47,8 @@ interface PlayerBoardProps {
   onOpenTechMarket: () => void;
   onOpenTrade: () => void;
   onOpenPhysicalBoard?: () => void;
+  onOpenCombatPlanner?: () => void;
+  upcomingCombatCount?: number;
   onConvertColonyShip?: (resource: 'money' | 'science' | 'materials') => void;
   onOpenCombatSimulator?: () => void;
   hideOpponentReputation?: boolean;
@@ -74,6 +76,8 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
   onOpenTechMarket,
   onOpenTrade,
   onOpenPhysicalBoard,
+  onOpenCombatPlanner,
+  upcomingCombatCount = 0,
   onConvertColonyShip,
   onOpenCombatSimulator,
   hideOpponentReputation = false,
@@ -134,6 +138,138 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
     onlineByUserId,
   });
 
+  const renderBoardHeader = (compact: boolean) => {
+    const padClass = compact ? 'p-1' : 'p-1.5';
+    const iconClass = compact ? 'w-3.5 h-3.5' : 'w-4 h-4';
+    const badgeClass = compact
+      ? 'absolute -top-1 -right-1 min-w-[13px] h-[13px] px-0.5 rounded-full bg-rose-500 text-white text-[8px] font-black flex items-center justify-center leading-none'
+      : 'absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center leading-none';
+
+    return (
+      <div className={compact ? 'flex flex-col gap-1.5' : 'flex flex-col gap-2 border-b border-slate-800 pb-2.5 mb-2.5'}>
+        {/* Row 1: Only Faction Color & Name (+ status chips), no flavor text */}
+        <div data-testid="playerboard-header-row-1" className="flex items-center gap-2 min-w-0">
+          <PlayerPresenceIcon
+            color={player.color}
+            isOnline={isBoardPlayerOnline}
+            size={compact ? 12 : 14}
+            title={isBoardPlayerOnline ? l('Online', '在线') : l('Offline (Eclipse)', '离线（蚀）')}
+            testId={`board-presence-${player.id}`}
+          />
+          <div className={`font-bold ${compact ? 'text-xs' : 'text-xs sm:text-sm'} text-slate-100 flex items-center gap-1.5 font-display min-w-0 truncate`}>
+            <span className="truncate" title={getPlayerDisplayName(player)}>
+              {getPlayerDisplayName(player)}
+            </span>
+            {!compact && player.isBot && (
+              <span
+                className="text-[9px] bg-emerald-950 text-emerald-300 border border-emerald-600/70 px-1.5 py-0.2 rounded uppercase font-sans shrink-0"
+                title={l('Controlled by Terran AI', '由人族 AI 自动控制')}
+              >
+                {l('🤖 AI', '🤖 AI')}
+              </span>
+            )}
+            {player.hasPassed && (
+              <span className="text-[9px] bg-slate-800 text-amber-400 px-1 py-0.2 rounded uppercase font-sans shrink-0">
+                {compact ? l('Pass', '已过') : l('Passed', '已过')}
+              </span>
+            )}
+            {player.isFirstPasser && (
+              <span
+                className="text-[9px] font-bold bg-amber-950/90 text-amber-300 border border-amber-500/70 px-1 py-0.2 rounded font-sans shrink-0"
+                title={l('Passed first — Starting Player next round', '本轮首位跳过 — 下回合起始玩家')}
+              >
+                {compact ? l('👑 1st', '👑 首家') : l('👑 1st', '👑 下轮起始')}
+              </span>
+            )}
+            {isSelfTraitor && (
+              <span
+                className="text-[9px] font-bold bg-rose-950/90 text-rose-300 border border-rose-600 px-1.5 py-0.2 rounded uppercase font-sans shrink-0 animate-pulse"
+                title={traitorSelfTooltip}
+              >
+                {traitorSelfBadgeText}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: All Clickable Module Icons + Expand/Minimize */}
+        <div data-testid="playerboard-header-row-2" className="flex items-center justify-between gap-1">
+          <div className="flex items-center gap-1 flex-wrap">
+            {onOpenPhysicalBoard && (
+              <button
+                data-testid="playerboard-physical-board-btn"
+                onClick={onOpenPhysicalBoard}
+                className={`${padClass} hover:bg-slate-800 rounded text-slate-400 hover:text-cyan-400 transition-colors cursor-pointer`}
+                title={l('Full Physical Player Board (Key: P)', '完整实体玩家面板 (快捷键: P)')}
+              >
+                <LayoutDashboard className={iconClass} />
+              </button>
+            )}
+            {onOpenCombatPlanner && (
+              <button
+                type="button"
+                data-testid="playerboard-combat-planner-btn"
+                onClick={onOpenCombatPlanner}
+                className={`relative ${padClass} hover:bg-slate-800 rounded text-slate-400 hover:text-cyan-400 transition-colors cursor-pointer`}
+                title={l('Combat Planner (upcoming round-end battles & automation)', '战斗规划器（本轮末战斗顺序及自动化设置）')}
+              >
+                <HoloCombatPlanIcon className={iconClass} hasConflict={upcomingCombatCount > 0} />
+                {upcomingCombatCount > 0 && (
+                  <span data-testid="playerboard-combat-planner-badge" className={badgeClass}>
+                    {upcomingCombatCount}
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              onClick={onOpenTrade}
+              className={`${padClass} hover:bg-slate-800 rounded text-slate-400 hover:text-amber-400 transition-colors cursor-pointer`}
+              title={
+                player.faction.id === 'the_spiral'
+                  ? l('Trade (2:1 Sci • 3:1 Mat/Money)', '交易 (2:1 科研 • 3:1 材料/金钱)')
+                  : l(`Trade (${player.faction.tradeRatio ?? 2}:1 for Credits)`, `交易 (${player.faction.tradeRatio ?? 2}:1 兑换信用点)`)
+              }
+            >
+              <ArrowRightLeft className={iconClass} />
+            </button>
+            <button
+              onClick={onOpenTechMarket}
+              className={`${padClass} hover:bg-slate-800 rounded text-slate-400 hover:text-pink-400 transition-colors cursor-pointer`}
+              title={l('Tech Research Display', '科技研究展板')}
+            >
+              <Cpu className={iconClass} />
+            </button>
+            <button
+              onClick={onOpenBlueprints}
+              className={`${padClass} hover:bg-slate-800 rounded text-slate-400 hover:text-cyan-400 transition-colors cursor-pointer`}
+              title={l('Ship Blueprints Designer', '飞船蓝图设计器')}
+            >
+              <Settings className={iconClass} />
+            </button>
+            {onOpenCombatSimulator && (
+              <button
+                onClick={onOpenCombatSimulator}
+                className={`${padClass} hover:bg-slate-800 rounded text-slate-400 hover:text-red-400 transition-colors cursor-pointer`}
+                /* title="Combat Simulator" */
+                title={l('Combat Simulator', '战斗模拟器')}
+              >
+                <Swords className={iconClass} />
+              </button>
+            )}
+          </div>
+
+          <button
+            onClick={() => setIsCollapsed(!compact)}
+            className={`${padClass} ${compact ? 'bg-slate-800 hover:bg-slate-700 text-cyan-400' : 'hover:bg-slate-800 text-slate-400 hover:text-white'} rounded transition-colors shrink-0 cursor-pointer`}
+            title={compact ? l('Expand Commander Dashboard', '展开指挥官面板') : l('Minimize Dashboard', '收起面板')}
+          >
+            {compact ? <ChevronDown className={iconClass} /> : <ChevronUp className={iconClass} />}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   // Collapsed compact mini-HUD
   if (isCollapsed) {
     return (
@@ -144,99 +280,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
             : 'bg-slate-900/80 border-slate-800'
         }`}
       >
-        <div className="flex items-center justify-between gap-2">
-          {/* Faction dot & Player Name */}
-          <div className="flex items-center gap-2 min-w-0">
-            <PlayerPresenceIcon
-              color={player.color}
-              isOnline={isBoardPlayerOnline}
-              size={12}
-              title={isBoardPlayerOnline ? l('Online', '在线') : l('Offline (Eclipse)', '离线（蚀）')}
-              testId={`board-presence-${player.id}`}
-            />
-            <span
-              className="font-bold text-xs text-slate-100 font-display truncate"
-              title={getPlayerDisplayName(player)}
-            >
-              {getPlayerDisplayName(player)}
-            </span>
-            {player.hasPassed && (
-              <span className="text-[9px] bg-slate-800 text-amber-400 px-1 py-0.2 rounded uppercase">
-                {l('Pass', '已过')}
-              </span>
-            )}
-            {player.isFirstPasser && (
-              <span
-                className="text-[9px] font-bold bg-amber-950/90 text-amber-300 border border-amber-500/70 px-1 py-0.2 rounded shrink-0"
-                title={l('Passed first — Starting Player next round', '本轮首位跳过 — 下回合起始玩家')}
-              >
-                {l('👑 1st', '👑 首家')}
-              </span>
-            )}
-            {isSelfTraitor && (
-              <span
-                className="text-[9px] font-bold bg-rose-950 text-rose-300 border border-rose-600 px-1 py-0.2 rounded uppercase shrink-0 animate-pulse"
-                title={traitorSelfTooltip}
-              >
-                {traitorSelfBadgeText}
-              </span>
-            )}
-          </div>
-
-          {/* Quick buttons & Expand */}
-          <div className="flex items-center gap-1 shrink-0">
-            {onOpenPhysicalBoard && (
-              <button
-                onClick={onOpenPhysicalBoard}
-                className="p-1 hover:bg-slate-800 rounded text-slate-400 hover:text-cyan-400 transition-colors"
-                title={l('Full Physical Board (P)', '完整实体面板 (P)')}
-              >
-                <LayoutDashboard className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <button
-              onClick={onOpenTrade}
-              className="p-1 hover:bg-slate-800 rounded text-slate-400 hover:text-amber-400 transition-colors"
-              title={
-                player.faction.id === 'the_spiral'
-                  ? l('Trade (2:1 Sci • 3:1 Mat/Money)', '交易 (2:1 科研 • 3:1 材料/金钱)')
-                  : l(`Trade (${player.faction.tradeRatio ?? 2}:1)`, `交易 (${player.faction.tradeRatio ?? 2}:1)`)
-              }
-            >
-              <ArrowRightLeft className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={onOpenTechMarket}
-              className="p-1 hover:bg-slate-800 rounded text-slate-400 hover:text-pink-400 transition-colors"
-              title={l('Tech Market', '科技市场')}
-            >
-              <Cpu className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={onOpenBlueprints}
-              className="p-1 hover:bg-slate-800 rounded text-slate-400 hover:text-cyan-400 transition-colors"
-              title={l('Ship Designer', '飞船蓝图设计')}
-            >
-              <Settings className="w-3.5 h-3.5" />
-            </button>
-            {onOpenCombatSimulator && (
-              <button
-                onClick={onOpenCombatSimulator}
-                className="p-1 hover:bg-slate-800 rounded text-slate-400 hover:text-red-400 transition-colors"
-                title={l('Combat Simulator', '战斗模拟器')}
-              >
-                <Swords className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <button
-              onClick={() => setIsCollapsed(false)}
-              className="p-1 bg-slate-800 hover:bg-slate-700 text-cyan-400 rounded transition-colors ml-0.5"
-              title={l('Expand Commander Dashboard', '展开指挥官面板')}
-            >
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
+        {renderBoardHeader(true)}
 
         {/* Compact Resource & Status Badges Strip */}
         <div className="flex items-center gap-1.5 mt-2 pt-2 border-t border-slate-800/80 text-[10px] font-mono overflow-x-auto">
@@ -398,109 +442,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
       }`}
     >
       {/* Player Header */}
-      <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 mb-2.5">
-        <div className="flex items-center gap-2 min-w-0">
-          <PlayerPresenceIcon
-            color={player.color}
-            isOnline={isBoardPlayerOnline}
-            size={14}
-            title={isBoardPlayerOnline ? l('Online', '在线') : l('Offline (Eclipse)', '离线（蚀）')}
-            testId={`board-presence-${player.id}`}
-          />
-          <div className="min-w-0">
-            <div className="font-bold text-xs sm:text-sm text-slate-100 flex items-center gap-1.5 font-display truncate">
-              <span title={getPlayerDisplayName(player)}>{getPlayerDisplayName(player)}</span>
-              {player.isBot && (
-                <span
-                  className="text-[9px] bg-emerald-950 text-emerald-300 border border-emerald-600/70 px-1.5 py-0.2 rounded uppercase font-sans shrink-0"
-                  title={l('Controlled by Terran AI', '由人族 AI 自动控制')}
-                >
-                  {l('🤖 AI', '🤖 AI')}
-                </span>
-              )}
-              {player.hasPassed && (
-                <span className="text-[9px] bg-slate-800 text-amber-400 px-1 py-0.2 rounded uppercase font-sans">
-                  {l('Passed', '已过')}
-                </span>
-              )}
-              {player.isFirstPasser && (
-                <span
-                  className="text-[9px] font-bold bg-amber-950/90 text-amber-300 border border-amber-500/70 px-1.5 py-0.2 rounded font-sans shrink-0"
-                  title={l('Passed first — Starting Player next round', '本轮首位跳过 — 下回合起始玩家')}
-                >
-                  {l('👑 1st', '👑 下轮起始')}
-                </span>
-              )}
-              {isSelfTraitor && (
-                <span
-                  className="text-[10px] font-bold bg-rose-950/90 text-rose-300 border border-rose-600 px-1.5 py-0.5 rounded flex items-center gap-1 shadow animate-pulse font-sans"
-                  title={traitorSelfTooltip}
-                >
-                  {traitorSelfBadgeText}
-                </span>
-              )}
-            </div>
-            <div className="text-[10px] text-slate-400 truncate">
-              {translateFactionTrait(player.faction.id, player.faction.traitDescription, language)}
-            </div>
-          </div>
-        </div>
-
-        {/* Action buttons + Minimize */}
-        <div className="flex items-center gap-1 shrink-0">
-          {onOpenPhysicalBoard && (
-            <button
-              onClick={onOpenPhysicalBoard}
-              className="p-1.5 hover:bg-slate-800 rounded text-slate-400 hover:text-cyan-400 transition-colors"
-              title={l('Full Physical Player Board (Key: P)', '完整实体玩家面板 (快捷键: P)')}
-            >
-              <LayoutDashboard className="w-4 h-4" />
-            </button>
-          )}
-          <button
-            onClick={onOpenTrade}
-            className="p-1.5 hover:bg-slate-800 rounded text-slate-400 hover:text-amber-400 transition-colors"
-            title={
-              player.faction.id === 'the_spiral'
-                ? l('Trade (2:1 Sci • 3:1 Mat/Money)', '交易 (2:1 科研 • 3:1 材料/金钱)')
-                : l(`Trade (${player.faction.tradeRatio ?? 2}:1 for Credits)`, `交易 (${player.faction.tradeRatio ?? 2}:1 兑换信用点)`)
-            }
-          >
-            <ArrowRightLeft className="w-4 h-4" />
-          </button>
-          <button
-            onClick={onOpenTechMarket}
-            className="p-1.5 hover:bg-slate-800 rounded text-slate-400 hover:text-pink-400 transition-colors"
-            title={l('Tech Research Display', '科技研究展板')}
-          >
-            <Cpu className="w-4 h-4" />
-          </button>
-          <button
-            onClick={onOpenBlueprints}
-            className="p-1.5 hover:bg-slate-800 rounded text-slate-400 hover:text-cyan-400 transition-colors"
-            title={l('Ship Blueprints Designer', '飞船蓝图设计器')}
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-          {onOpenCombatSimulator && (
-            <button
-              onClick={onOpenCombatSimulator}
-              className="p-1.5 hover:bg-slate-800 rounded text-slate-400 hover:text-red-400 transition-colors"
-              /* title="Combat Simulator" */
-              title={l('Combat Simulator', '战斗模拟器')}
-            >
-              <Swords className="w-4 h-4" />
-            </button>
-          )}
-          <button
-            onClick={() => setIsCollapsed(true)}
-            className="p-1.5 hover:bg-slate-800 rounded text-slate-400 hover:text-white transition-colors"
-            title={l('Minimize Dashboard', '收起面板')}
-          >
-            <ChevronUp className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
+      {renderBoardHeader(false)}
 
       {/* 3 Primary Resources Cards */}
       <div className="grid grid-cols-3 gap-2 mb-2.5">

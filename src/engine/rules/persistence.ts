@@ -2,7 +2,7 @@ import { GameState, ChatMessage } from '../types/state';
 import { TableMember, UserSession } from '../types/user';
 import { isReplayAvailable, compactReplaySteps } from './replay';
 import { createChildrenAncientBlueprint } from './shipValidation';
-import { compareGameStateProgress, getEffectiveDecisionSeat, isIncomingStateStale } from './turnCheckpoints';
+import { compareGameStateProgress, getEffectiveDecisionSeat, isIncomingStateStale, mergeCombatPlans, mergeCombatPlanDefaults } from './turnCheckpoints';
 import type { AdminTurnCheckpointInfo } from './turnCheckpoints';
 export type { AdminTurnCheckpointInfo };
 import type { AppVersionInfo } from './appVersion';
@@ -1234,8 +1234,18 @@ export function subscribeToGameSync(
     } else if (!isAdminForceRestore && localTime > remoteTime && compareGameStateProgress(currentLocal, remote) >= 0) {
       if (currentLocal) {
         const merged = mergeChatMessages(currentLocal.chatMessages, remote.chatMessages);
-        if (merged.length !== (currentLocal.chatMessages?.length || 0)) {
+        const sameRound = (Number(currentLocal.round) || 1) === (Number(remote.round) || 1);
+        const mergedPlans = sameRound
+          ? mergeCombatPlans(currentLocal.combatPlans, remote.combatPlans)
+          : currentLocal.combatPlans;
+        const mergedDefaults = mergeCombatPlanDefaults(currentLocal.combatPlanDefaults, remote.combatPlanDefaults);
+        const plansChanged =
+          JSON.stringify(mergedPlans || null) !== JSON.stringify(currentLocal.combatPlans || null) ||
+          JSON.stringify(mergedDefaults || null) !== JSON.stringify(currentLocal.combatPlanDefaults || null);
+        if (merged.length !== (currentLocal.chatMessages?.length || 0) || plansChanged) {
           currentLocal.chatMessages = merged;
+          currentLocal.combatPlans = mergedPlans;
+          currentLocal.combatPlanDefaults = mergedDefaults;
           saveGameState(currentLocal, true);
           callback(currentLocal);
         }
@@ -1255,6 +1265,12 @@ export function subscribeToGameSync(
 
     if (remote.savedAt) lastKnownSavedAt = remote.savedAt;
     remote.chatMessages = mergeChatMessages(currentLocal?.chatMessages, remote.chatMessages);
+    if (!isAdminForceRestore && currentLocal && (Number(currentLocal.round) || 1) === (Number(remote.round) || 1)) {
+      remote.combatPlans = mergeCombatPlans(currentLocal.combatPlans, remote.combatPlans);
+    }
+    if (!isAdminForceRestore && currentLocal) {
+      remote.combatPlanDefaults = mergeCombatPlanDefaults(currentLocal.combatPlanDefaults, remote.combatPlanDefaults);
+    }
     if (
       !isAdminForceRestore &&
       (!remote.replaySteps || remote.replaySteps.length === 0) &&

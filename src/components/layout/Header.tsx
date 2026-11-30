@@ -385,18 +385,6 @@ export const Header: React.FC<HeaderProps> = ({
             })()}
           </div>
 
-          {/* Quick Access: Player Board (Key: P) */}
-          {onOpenPlayerBoard && (
-            <button
-              onClick={onOpenPlayerBoard}
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-cyan-400 hover:text-cyan-300 text-xs font-bold transition-all shadow"
-              title={l('Inspect Physical Player Board (Key: P)', '查看玩家面板 (快捷键: P)')}
-            >
-              <LayoutDashboard className="w-3.5 h-3.5 text-cyan-400" />
-              <span className="hidden md:inline">{l('Player Board', '玩家面板')}</span>
-            </button>
-          )}
-
           {/* Language Switcher Pill */}
           <LanguageSwitcher compact className="hidden sm:inline-flex" />
 

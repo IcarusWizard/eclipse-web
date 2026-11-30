@@ -419,6 +419,14 @@ export interface SetCombatAutoResolveAction extends BaseAction {
   sectorId?: string;
 }
 
+export interface SetCombatPlanAction extends BaseAction {
+  type: 'SET_COMBAT_PLAN';
+  sectorId?: string;
+  isDefault?: boolean;
+  autoResolve?: boolean;
+  autoReputation?: boolean;
+}
+
 export interface ChooseSpiralStartingTechAction extends BaseAction {
   type: 'CHOOSE_SPIRAL_STARTING_TECH';
   techId: string;
@@ -513,6 +521,7 @@ export type GameAction =
   | SetAutoPassAction
   | SetPassInAdvanceAction
   | SetCombatAutoResolveAction
+  | SetCombatPlanAction
   | SetDivineInspirationAction
   | ResolveHolyCommunionAction
   | ChooseTechnoMagesStartingTechAction

@@ -476,3 +476,58 @@ export function isIncomingStateStale(existing: any, incoming: any): boolean {
   if (incomingAdmin > existingAdmin) return false;
   return compareGameStateProgress(incoming, existing) < 0;
 }
+
+function pickNewerPlanSetting<T extends { updatedAt?: number }>(eItem?: T, iItem?: T): T | undefined {
+  if (!eItem) return iItem;
+  if (!iItem) return eItem;
+  return Number(iItem.updatedAt || 0) >= Number(eItem.updatedAt || 0) ? iItem : eItem;
+}
+
+/**
+ * Merges private per-player default Combat Planner preferences across concurrent saves.
+ */
+export function mergeCombatPlanDefaults<
+  T extends Record<string, { autoResolve?: boolean; autoReputation?: boolean; updatedAt?: number }>
+>(existingDefaults?: T, incomingDefaults?: T): T | undefined {
+  if (!existingDefaults && !incomingDefaults) return undefined;
+  const merged: Record<string, any> = {};
+  const playerIds = new Set([
+    ...(existingDefaults ? Object.keys(existingDefaults) : []),
+    ...(incomingDefaults ? Object.keys(incomingDefaults) : []),
+  ]);
+  for (const pid of playerIds) {
+    const picked = pickNewerPlanSetting(existingDefaults?.[pid], incomingDefaults?.[pid]);
+    if (picked) merged[pid] = picked;
+  }
+  return Object.keys(merged).length > 0 ? (merged as T) : undefined;
+}
+
+/**
+ * Merges private per-player per-sector Combat Planner decisions within the same round
+ * by keeping the newest `updatedAt` setting per (playerId, sectorId), so concurrent edits
+ * by off-turn commanders never get overwritten by the active player's turn save.
+ */
+export function mergeCombatPlans<
+  T extends Record<string, Record<string, { autoResolve?: boolean; autoReputation?: boolean; updatedAt?: number }>>
+>(existingPlans?: T, incomingPlans?: T): T | undefined {
+  if (!existingPlans && !incomingPlans) return undefined;
+  const merged: Record<string, Record<string, any>> = {};
+  const playerIds = new Set([
+    ...(existingPlans ? Object.keys(existingPlans) : []),
+    ...(incomingPlans ? Object.keys(incomingPlans) : []),
+  ]);
+  for (const pid of playerIds) {
+    const eMap = existingPlans?.[pid] || {};
+    const iMap = incomingPlans?.[pid] || {};
+    const sectorIds = new Set([...Object.keys(eMap), ...Object.keys(iMap)]);
+    const playerMerged: Record<string, any> = {};
+    for (const sid of sectorIds) {
+      const picked = pickNewerPlanSetting(eMap[sid], iMap[sid]);
+      if (picked) playerMerged[sid] = picked;
+    }
+    if (Object.keys(playerMerged).length > 0) {
+      merged[pid] = playerMerged;
+    }
+  }
+  return Object.keys(merged).length > 0 ? (merged as T) : undefined;
+}

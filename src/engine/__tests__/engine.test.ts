@@ -36652,6 +36652,482 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(gameOverEn).toContain('[4 VP, 2 VP, 1 VP]');
       expect(gameOverEn).toContain('[3 VP]');
     });
+
+    it('320. implements Combat Planner: descending sector order, off-turn SET_COMBAT_PLAN, pre-planned auto-resolve, optimal auto-reputation replacement, mergeCombatPlans, privacy, and map hover highlight', async () => {
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { Header } = await import('../../components/layout/Header');
+      const { HexGalaxyMap } = await import('../../components/map/HexGalaxyMap');
+      const { CombatPlannerDrawer } = await import('../../components/combat/CombatPlannerDrawer');
+      const {
+        getUpcomingCombatQueue,
+        getPlayerUpcomingCombatCount,
+        selectAutoReputationDecision,
+        transitionToCleanup,
+        getEffectiveCombatPlan,
+        syncNewCombatPlansFromDefaults,
+      } = await import('../rules/gameReducer');
+      const { mergeCombatPlans, mergeCombatPlanDefaults } = await import('../rules/turnCheckpoints');
+
+      // 1. Setup game with two contested sectors (#301 P1 vs Ancient, #203 P1 vs P2, plus peaceful Draco+Ancient skipped)
+      const game = createInitialGame(3, ['terran_federation', 'orion_hegemony', 'descendants_of_draco']);
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+      const draco = game.players[2]!;
+
+      const sec301 = {
+        id: 'sector_301',
+        sectorNumber: 301,
+        name: 'Outer Rift',
+        ring: 3 as const,
+        coord: { q: 2, r: 0 },
+        wormholes: [true, true, true, true, true, true] as [boolean, boolean, boolean, boolean, boolean, boolean],
+        planets: [{ id: 'p301', resource: 'science' as const, isAdvanced: false }],
+        hasArtifact: false,
+        hasDiscovery: false,
+        victoryPoints: 1,
+        ships: [
+          { id: 's_p1_dread', ownerId: p1.id, type: 'dreadnought' as const, damage: 0 },
+          { id: 's_anc_301', ownerId: 'ancient', type: 'ancient' as const, damage: 0 },
+        ],
+        playerEntryOrder: ['ancient', p1.id],
+      };
+      const sec203 = {
+        id: 'sector_203',
+        sectorNumber: 203,
+        name: 'Gamma Minor',
+        ring: 2 as const,
+        coord: { q: 1, r: 0 },
+        wormholes: [true, true, true, true, true, true] as [boolean, boolean, boolean, boolean, boolean, boolean],
+        planets: [],
+        hasArtifact: false,
+        hasDiscovery: false,
+        victoryPoints: 1,
+        discOwner: p2.id,
+        ships: [
+          { id: 's_p2_203', ownerId: p2.id, type: 'interceptor' as const, damage: 0 },
+          { id: 's_p1_203', ownerId: p1.id, type: 'cruiser' as const, damage: 0 },
+        ],
+        playerEntryOrder: [p2.id, p1.id],
+      };
+      const secPeaceful = {
+        id: 'sector_210',
+        sectorNumber: 210,
+        name: 'Ancient Sanctuary',
+        ring: 2 as const,
+        coord: { q: 0, r: 2 },
+        wormholes: [true, true, true, true, true, true] as [boolean, boolean, boolean, boolean, boolean, boolean],
+        planets: [],
+        hasArtifact: false,
+        hasDiscovery: false,
+        victoryPoints: 1,
+        ships: [
+          { id: 's_draco_peace', ownerId: draco.id, type: 'interceptor' as const, damage: 0 },
+          { id: 's_anc_peace', ownerId: 'ancient', type: 'ancient' as const, damage: 0 },
+        ],
+      };
+      game.sectors.push(sec301, sec203, secPeaceful);
+
+      // Verify descending order (#301 before #203; peaceful Draco+Ancient excluded)
+      const queue = getUpcomingCombatQueue(game);
+      expect(queue.map((q) => q.sectorNumber)).toEqual([301, 203]);
+      expect(queue[0]!.participantPlayerIds).toEqual([p1.id]);
+      expect(queue[0]!.npcOwners).toEqual(['ancient']);
+      expect(queue[1]!.participantPlayerIds).toContain(p1.id);
+      expect(queue[1]!.participantPlayerIds).toContain(p2.id);
+
+      // 2. Off-turn SET_COMBAT_PLAN succeeds even when it is P1's turn (P2 sets plan for sec203; P1 sets plan for sec301)
+      game.activePlayerIndex = 0; // P1's turn
+      const p2PlanRes = executeAction(game, {
+        type: 'SET_COMBAT_PLAN',
+        playerId: p2.id,
+        sectorId: 'sector_203',
+        autoResolve: true,
+        autoReputation: true,
+      });
+      expect(p2PlanRes.success).toBe(true);
+      expect(p2PlanRes.newState.combatPlans?.[p2.id]?.['sector_203']?.autoResolve).toBe(true);
+      expect(p2PlanRes.newState.combatPlans?.[p2.id]?.['sector_203']?.autoReputation).toBe(true);
+
+      const p1PlanRes = executeAction(p2PlanRes.newState, {
+        type: 'SET_COMBAT_PLAN',
+        playerId: p1.id,
+        sectorId: 'sector_301',
+        autoResolve: true,
+        autoReputation: true,
+      });
+      expect(p1PlanRes.success).toBe(true);
+
+      // 3. Optimal Auto Reputation selection rules
+      p1.reputationTiles = [2]; // 4 slots max -> 3 empty slots left
+      expect(selectAutoReputationDecision(p1, [1, 4, 2])).toEqual({ selectedTileIndex: 1 });
+      p1.reputationTiles = [3, 1, 2, 2]; // track full (lowest is idx 1 -> 1 VP)
+      expect(selectAutoReputationDecision(p1, [2, 3])).toEqual({ selectedTileIndex: 1, replaceTrackIndex: 1 });
+      p1.reputationTiles = [3, 4, 3, 2]; // track full (lowest is idx 3 -> 2 VP)
+      expect(selectAutoReputationDecision(p1, [2, 1])).toEqual({});
+
+      // 4. End-of-round PASS triggers COMBAT_PHASE -> #301 auto-resolves & auto-claims reputation!
+      const plannedState = p1PlanRes.newState;
+      plannedState.reputationBag = [1, 2, 4, 3]; // ensure deterministic non-empty bag
+      plannedState.players[0]!.reputationTiles = [];
+      let sAfterPass = executeAction(plannedState, { type: 'PASS', playerId: p1.id }).newState;
+      sAfterPass = executeAction(sAfterPass, { type: 'PASS', playerId: p2.id }).newState;
+      sAfterPass = executeAction(sAfterPass, { type: 'PASS', playerId: draco.id }).newState;
+
+      // Because P1 had BOTH autoResolve and autoReputation ON for #301 (vs Ancient),
+      // combat in #301 ran automatically and if P1 won/survived, auto-claimed highest rep tile without waiting!
+      expect(sAfterPass.phase).toBe('COMBAT_PHASE');
+      if (sAfterPass.resolvedCombatSectorIds?.includes('sector_301')) {
+        // P1 already had reputation auto-resolved if drawn (no pendingReputationDraw stalling #301)
+        expect(sAfterPass.pendingReputationDraw?.playerId === p1.id && sAfterPass.pendingReputationDraw?.sectorId === 'sector_301').toBe(false);
+      }
+      // When combat reaches #203, P2's planned autoResolve must be seeded into activeCombat.autoResolvePlayerIds
+      if (sAfterPass.activeCombat?.sectorId === 'sector_203') {
+        expect(sAfterPass.activeCombat.autoResolvePlayerIds).toContain(p2.id);
+      }
+
+      // 5. Direct concludeEngagement test confirming autoReputation auto-picks highest VP without modal stall
+      const repTestState = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const rp1 = repTestState.players[0]!;
+      const rp2 = repTestState.players[1]!;
+      rp1.reputationTiles = [2, 1, 3, 2]; // full (4 slots), lowest = 1 VP at idx 1
+      repTestState.phase = 'COMBAT_PHASE';
+      repTestState.reputationBag = [2, 4, 1]; // pops 1, then 4, then 2
+      repTestState.combatPlans = {
+        [rp1.id]: { sector_203: { autoReputation: true } },
+      };
+      const repSec = repTestState.sectors[0]!;
+      repSec.id = 'sector_203';
+      repSec.ships = [{ id: 'rs1', type: 'cruiser', ownerId: rp1.id, damage: 0 }];
+      repTestState.activeCombat = {
+        sectorId: 'sector_203',
+        defenderOwnerId: rp2.id,
+        invaderOwnerIds: [rp1.id],
+        participatingPlayerIds: [rp1.id, rp2.id],
+        stage: 'resolved',
+        winnerOwnerId: rp1.id,
+        currentRound: 1,
+        combatUnits: [
+          {
+            id: 'rs1',
+            ownerId: rp1.id,
+            shipType: 'cruiser',
+            initiative: 1,
+            hp: 2,
+            maxHp: 2,
+            shields: 0,
+            computers: 0,
+            cannons: [],
+            missiles: [],
+            drives: 1,
+            hasRetreated: false,
+            canRetreat: false,
+          },
+        ],
+        destroyedShips: [
+          { shipId: 'rs2', type: 'interceptor', ownerId: rp2.id, killerId: rp1.id },
+        ],
+      } as any;
+      const autoClaimRes = executeAction(repTestState, {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: rp1.id,
+        sectorId: 'sector_203',
+        concludeCombat: true,
+      });
+      expect(autoClaimRes.success).toBe(true);
+      // rp2 (defender, no autoReputation) drawn 1 tile -> pendingReputationDraw for rp2,
+      // OR wait: rp2 draws first; once rp2 claims manually, rp1's autoReputation auto-executes in the same chain!
+      expect(autoClaimRes.newState.pendingReputationDraw?.playerId).toBe(rp2.id);
+      const afterRp2Claim = executeAction(autoClaimRes.newState, {
+        type: 'CLAIM_REPUTATION_TILE',
+        playerId: rp2.id,
+        selectedTileIndex: 0,
+      });
+      expect(afterRp2Claim.success).toBe(true);
+      // rp1's reputation draw [4, 2] was automatically resolved (replacing 1 VP with highest 4 VP), no pending modal left for rp1!
+      expect(afterRp2Claim.newState.pendingReputationDraw).toBeNull();
+      expect(afterRp2Claim.newState.players[0]!.reputationTiles).toEqual([2, 3, 2, 4]);
+
+      // 6. mergeCombatPlans & mergeCombatPlanDefaults preserve concurrent updates; Cleanup clears sector plans but preserves defaults
+      const merged = mergeCombatPlans(
+        { [p1.id]: { sector_301: { autoResolve: true, updatedAt: 100 } } },
+        { [p2.id]: { sector_203: { autoReputation: true, updatedAt: 200 } } }
+      );
+      expect(merged?.[p1.id]?.sector_301?.autoResolve).toBe(true);
+      expect(merged?.[p2.id]?.sector_203?.autoReputation).toBe(true);
+      const mergedDefaults = mergeCombatPlanDefaults(
+        { [p1.id]: { autoResolve: true, updatedAt: 100 } },
+        { [p2.id]: { autoReputation: true, updatedAt: 200 } }
+      );
+      expect(mergedDefaults?.[p1.id]?.autoResolve).toBe(true);
+      expect(mergedDefaults?.[p2.id]?.autoReputation).toBe(true);
+
+      // Set default options -> already-existing combats stay untouched, newly appearing combat copies default once, and stays independent if default changes later
+      const existingCombatSec = {
+        id: 'sector_288',
+        sectorNumber: 288,
+        name: 'Existing Front',
+        ring: 2 as const,
+        coord: { q: -1, r: 0 },
+        wormholes: [true, true, true, true, true, true] as [boolean, boolean, boolean, boolean, boolean, boolean],
+        planets: [],
+        hasArtifact: false,
+        hasDiscovery: false,
+        victoryPoints: 1,
+        ships: [
+          { id: 's_draco_288', ownerId: draco.id, type: 'cruiser' as const, damage: 0 },
+          { id: 's_p2_288', ownerId: p2.id, type: 'interceptor' as const, damage: 0 },
+        ],
+      };
+      const defTestBase = JSON.parse(JSON.stringify(p1PlanRes.newState));
+      defTestBase.sectors.push(existingCombatSec);
+
+      // 1) Enabling default NOW must NOT alter already-existing sector_288
+      const defSetRes = executeAction(defTestBase, {
+        type: 'SET_COMBAT_PLAN',
+        playerId: draco.id,
+        isDefault: true,
+        autoResolve: true,
+        autoReputation: true,
+      });
+      expect(defSetRes.success).toBe(true);
+      expect(defSetRes.newState.combatPlans?.[draco.id]?.['sector_288']?.autoResolve).toBe(false);
+      expect(defSetRes.newState.combatPlans?.[draco.id]?.['sector_288']?.autoReputation).toBe(false);
+
+      // 2) Newly appearing combat (sector_299) copies current default ONCE when appearing
+      const withNewCombat = JSON.parse(JSON.stringify(defSetRes.newState));
+      withNewCombat.sectors.push({
+        id: 'sector_299',
+        sectorNumber: 299,
+        name: 'New Skirmish',
+        ring: 2 as const,
+        coord: { q: -2, r: 0 },
+        wormholes: [true, true, true, true, true, true] as [boolean, boolean, boolean, boolean, boolean, boolean],
+        planets: [],
+        hasArtifact: false,
+        hasDiscovery: false,
+        victoryPoints: 1,
+        ships: [
+          { id: 's_draco_299', ownerId: draco.id, type: 'cruiser' as const, damage: 0 },
+          { id: 's_p2_299', ownerId: p2.id, type: 'interceptor' as const, damage: 0 },
+        ],
+      });
+      syncNewCombatPlansFromDefaults(withNewCombat);
+      expect(withNewCombat.combatPlans?.[draco.id]?.['sector_299']?.autoResolve).toBe(true);
+      expect(withNewCombat.combatPlans?.[draco.id]?.['sector_299']?.autoReputation).toBe(true);
+
+      // 3) Changing default back OFF must NOT affect sector_299 (already copied & independent!)
+      const defOffRes = executeAction(withNewCombat, {
+        type: 'SET_COMBAT_PLAN',
+        playerId: draco.id,
+        isDefault: true,
+        autoResolve: false,
+        autoReputation: false,
+      });
+      expect(defOffRes.success).toBe(true);
+      expect(defOffRes.newState.combatPlans?.[draco.id]?.['sector_299']?.autoResolve).toBe(true);
+      expect(defOffRes.newState.combatPlans?.[draco.id]?.['sector_299']?.autoReputation).toBe(true);
+      expect(getEffectiveCombatPlan(defOffRes.newState, draco.id, 'sector_299')).toEqual({
+        autoResolve: true,
+        autoReputation: true,
+      });
+
+      const cleanupClone = JSON.parse(JSON.stringify(defSetRes.newState));
+      transitionToCleanup(cleanupClone);
+      expect(cleanupClone.combatPlans).toBeUndefined();
+      expect(cleanupClone.combatPlanDefaults?.[draco.id]?.autoResolve).toBe(true);
+
+      // 7. Header stays clean; PlayerBoard shows 2-row header (Row 1: only color & faction name without flavor text; Row 2: module icons) and player-scoped red badge
+      const { PlayerBoard } = await import('../../components/dashboard/PlayerBoard');
+      const uiState = p1PlanRes.newState;
+      expect(getPlayerUpcomingCombatCount(uiState, p1.id)).toBe(2);
+      expect(getPlayerUpcomingCombatCount(uiState, p2.id)).toBe(1);
+      expect(getPlayerUpcomingCombatCount(uiState, draco.id)).toBe(0);
+      expect(getPlayerUpcomingCombatCount(uiState, undefined)).toBe(0);
+
+      const headerHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(Header, {
+            state: uiState,
+            selectedViewIndex: 0,
+            currentSeat: 0,
+            onSelectActiveViewPlayer: () => {},
+            onNewGame: () => {},
+            onOpenPlayerBoard: () => {},
+          })
+        )
+      );
+      expect(headerHtml).not.toContain('header-combat-planner-btn');
+      expect(headerHtml).not.toContain('>Player Board<');
+
+      const playerBoardHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(PlayerBoard, {
+            player: uiState.players[0]!,
+            isActive: true,
+            sectors: uiState.sectors,
+            onOpenBlueprints: () => {},
+            onOpenTechMarket: () => {},
+            onOpenTrade: () => {},
+            onOpenPhysicalBoard: () => {},
+            onOpenCombatPlanner: () => {},
+            upcomingCombatCount: getPlayerUpcomingCombatCount(uiState, p1.id),
+          })
+        )
+      );
+      expect(playerBoardHtml).toContain('data-testid="playerboard-header-row-1"');
+      expect(playerBoardHtml).toContain('data-testid="playerboard-header-row-2"');
+      expect(playerBoardHtml).not.toContain(uiState.players[0]!.faction.traitDescription);
+      expect(playerBoardHtml).toContain('data-testid="playerboard-physical-board-btn"');
+      expect(playerBoardHtml).toContain('data-testid="playerboard-combat-planner-btn"');
+      expect(playerBoardHtml).toMatch(/data-testid="playerboard-combat-planner-badge"[^>]*>2</);
+      expect(playerBoardHtml).toContain('data-testid="holo-combat-plan-icon"');
+
+      // When current player has 0 related combats, red dot badge is omitted
+      const zeroBadgeBoardHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(PlayerBoard, {
+            player: uiState.players[2]!,
+            isActive: false,
+            sectors: uiState.sectors,
+            onOpenBlueprints: () => {},
+            onOpenTechMarket: () => {},
+            onOpenTrade: () => {},
+            onOpenPhysicalBoard: () => {},
+            onOpenCombatPlanner: () => {},
+            upcomingCombatCount: getPlayerUpcomingCombatCount(uiState, draco.id),
+          })
+        )
+      );
+      expect(zeroBadgeBoardHtml).toContain('data-testid="playerboard-combat-planner-btn"');
+      expect(zeroBadgeBoardHtml).not.toContain('playerboard-combat-planner-badge');
+
+      // Spectator sees queue in descending order (#301 then #203) WITHOUT ANY player's plan toggles
+      const specHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatPlannerDrawer, {
+            state: uiState,
+            viewerPlayerId: undefined,
+            currentSeat: 'spectator',
+            onUpdateCombatPlan: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(specHtml).toContain('Sector 301');
+      expect(specHtml).toContain('Sector 203');
+      expect(specHtml.indexOf('Sector 301')).toBeLessThan(specHtml.indexOf('Sector 203'));
+      expect(specHtml).toContain('overflow-x-hidden');
+      expect(specHtml).not.toContain('combat-planner-defaults-box');
+      expect(specHtml).not.toContain('combat-plan-default-auto-');
+      expect(specHtml).not.toContain('combat-plan-auto-resolve-');
+      expect(specHtml).not.toContain('combat-plan-auto-rep-');
+
+      // P2 viewer sees Default box AND ONLY P2's own toggles for #203, NOT P1's toggles for #301
+      const p2Html = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatPlannerDrawer, {
+            state: uiState,
+            viewerPlayerId: p2.id,
+            currentSeat: 1,
+            onUpdateCombatPlan: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(p2Html).toContain('data-testid="combat-planner-defaults-box"');
+      expect(p2Html).toContain('data-testid="combat-plan-default-auto-resolve"');
+      expect(p2Html).toContain('data-testid="combat-plan-default-auto-rep"');
+      expect(p2Html).toContain('data-testid="combat-plan-auto-resolve-sector_203"');
+      expect(p2Html).toContain('data-testid="combat-plan-auto-rep-sector_203"');
+      expect(p2Html).not.toContain('combat-plan-auto-resolve-sector_301');
+
+      // ZH translation check
+      const p1ZhHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(CombatPlannerDrawer, {
+            state: uiState,
+            viewerPlayerId: p1.id,
+            currentSeat: 0,
+            onUpdateCombatPlan: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(p1ZhHtml).toContain('战斗规划器');
+      expect(p1ZhHtml).toContain('自动战斗');
+      expect(p1ZhHtml).toContain('自动选声望');
+
+      // Hover highlight renders on HexGalaxyMap
+      const mapHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(HexGalaxyMap, {
+            state: uiState,
+            selectedSectorId: null,
+            hoveredHighlightSectorId: 'sector_301',
+            onSelectSector: () => {},
+          })
+        )
+      );
+      expect(mapHtml).toContain('data-testid="hovered-sector-highlight-sector_301"');
+
+      // 8. Hotseat mode (currentSeat === 'all' or isLocalGame === true) disables Combat Planner
+      const hotseatDrawerHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatPlannerDrawer, {
+            state: uiState,
+            viewerPlayerId: p1.id,
+            currentSeat: 'all',
+            onUpdateCombatPlan: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(hotseatDrawerHtml).toBe('');
+
+      const localGame = { ...uiState, isLocalGame: true };
+      const localBoardNoPlannerHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(PlayerBoard, {
+            player: localGame.players[0]!,
+            isActive: true,
+            sectors: localGame.sectors,
+            onOpenBlueprints: () => {},
+            onOpenTechMarket: () => {},
+            onOpenTrade: () => {},
+            onOpenPhysicalBoard: () => {},
+          })
+        )
+      );
+      expect(localBoardNoPlannerHtml).not.toContain('playerboard-combat-planner-btn');
+
+      const localPlanRes = executeAction(localGame, {
+        type: 'SET_COMBAT_PLAN',
+        playerId: p1.id,
+        sectorId: 'sector_301',
+        autoResolve: true,
+      });
+      expect(localPlanRes.success).toBe(false);
+    });
   });
 });
 

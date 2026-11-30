@@ -20,6 +20,7 @@ import {
   SetAutoPassAction,
   SetPassInAdvanceAction,
   SetCombatAutoResolveAction,
+  SetCombatPlanAction,
   SendChatAction,
 } from '../types/actions';
 import {
@@ -66,6 +67,7 @@ import { PlayerState } from '../types/player';
 import {
   getMaxReputationTilesForPlayer,
   getPlayerReputationVP,
+  getReputationTileEffectiveVP,
   buildPlayerAndHomeSector,
   getWarpedUniverseStartingCoords,
   STARTING_COORDS_BY_COUNT,
@@ -2218,6 +2220,262 @@ export function applyHordeCallToArmsSalvage(
   }
 }
 
+/**
+ * Selects the optimal Reputation Tile action when Auto Reputation Selection is enabled:
+ * picks the highest VP drawn tile, keeps it if an empty slot exists, otherwise replaces
+ * the lowest-value Reputation Tile on track only if the new tile has strictly higher VP.
+ */
+export function selectAutoReputationDecision(
+  player: Pick<PlayerState, 'faction' | 'reputationTiles' | 'reputationBattleOutcomes' | 'ambassadorTiles'>,
+  drawnTiles: number[],
+  isBattleWin?: boolean
+): { selectedTileIndex?: number; replaceTrackIndex?: number } {
+  if (!drawnTiles || drawnTiles.length === 0) return {};
+
+  let bestIdx = 0;
+  for (let i = 1; i < drawnTiles.length; i++) {
+    if (drawnTiles[i]! > drawnTiles[bestIdx]!) {
+      bestIdx = i;
+    }
+  }
+
+  const bestTileVp = drawnTiles[bestIdx]!;
+  const maxRepTiles = getMaxReputationTilesForPlayer(player as PlayerState);
+  const currentRepTiles = player.reputationTiles || [];
+
+  if (currentRepTiles.length < maxRepTiles) {
+    return { selectedTileIndex: bestIdx };
+  }
+
+  if (currentRepTiles.length === 0) {
+    return {};
+  }
+
+  let minTrackIdx = 0;
+  let minExistingVp = getReputationTileEffectiveVP(player, currentRepTiles[0]!, 0);
+  for (let i = 1; i < currentRepTiles.length; i++) {
+    const val = getReputationTileEffectiveVP(player, currentRepTiles[i]!, i);
+    if (val < minExistingVp) {
+      minExistingVp = val;
+      minTrackIdx = i;
+    }
+  }
+
+  const isKurita = player.faction.id === 'kurita_prefecture';
+  const newEffectiveVp = isKurita
+    ? bestTileVp + (isBattleWin ? 1 : -1)
+    : bestTileVp;
+
+  if (newEffectiveVp > minExistingVp) {
+    return { selectedTileIndex: bestIdx, replaceTrackIndex: minTrackIdx };
+  }
+
+  return {};
+}
+
+function applyClaimReputationTileChoice(
+  newState: GameState,
+  player: PlayerState,
+  selectedTileIndex: number | undefined,
+  replaceTrackIndex: number | undefined,
+  addLog: (message: string, type?: GameLogEntry['type'], playerIdOverride?: string) => void
+): void {
+  const pending = newState.pendingReputationDraw;
+  if (!pending) return;
+  const drawnTiles = [...pending.drawnTiles];
+
+  if (
+    selectedTileIndex !== undefined &&
+    selectedTileIndex >= 0 &&
+    selectedTileIndex < drawnTiles.length
+  ) {
+    const keptTile = drawnTiles.splice(selectedTileIndex, 1)[0]!;
+    const maxRepTiles = getMaxReputationTilesForPlayer(player);
+
+    // Honour the Victorious (+1/-1 VP per battle win/loss) is exclusive to Kurita Prefecture
+    const isKurita = player.faction.id === 'kurita_prefecture';
+    const battleOutcome: 'win' | 'loss' | undefined = isKurita
+      ? pending.isBattleWin
+        ? 'win'
+        : 'loss'
+      : undefined;
+    if (isKurita) {
+      player.reputationBattleOutcomes = player.reputationBattleOutcomes || [];
+      while (player.reputationBattleOutcomes.length < player.reputationTiles.length) {
+        player.reputationBattleOutcomes.push('loss');
+      }
+    }
+    const honourTag = isKurita
+      ? battleOutcome === 'win'
+        ? ` (+1 Honour Win Dmg Cube = ${keptTile + 1} VP)`
+        : ` (-1 Honour Loss = ${keptTile - 1} VP)`
+      : '';
+
+    if (
+      player.reputationTiles.length >= maxRepTiles &&
+      replaceTrackIndex !== undefined &&
+      replaceTrackIndex >= 0 &&
+      replaceTrackIndex < player.reputationTiles.length
+    ) {
+      const [oldTile] = player.reputationTiles.splice(replaceTrackIndex, 1);
+      if (isKurita && player.reputationBattleOutcomes) {
+        player.reputationBattleOutcomes.splice(replaceTrackIndex, 1);
+      }
+      if (oldTile !== undefined) {
+        newState.reputationBag.push(oldTile);
+      }
+      player.reputationTiles.push(keptTile);
+      if (isKurita && battleOutcome && player.reputationBattleOutcomes) {
+        player.reputationBattleOutcomes.push(battleOutcome);
+      }
+      addLog(
+        `${player.name} placed a ${keptTile} VP Reputation Tile on their track${honourTag} (replaced ${oldTile} VP).`,
+        'combat',
+        player.id
+      );
+    } else if (player.reputationTiles.length < maxRepTiles) {
+      player.reputationTiles.push(keptTile);
+      if (isKurita && battleOutcome && player.reputationBattleOutcomes) {
+        player.reputationBattleOutcomes.push(battleOutcome);
+      }
+      addLog(`${player.name} placed a ${keptTile} VP Reputation Tile on their track${honourTag}.`, 'combat', player.id);
+    } else {
+      newState.reputationBag.push(keptTile);
+      addLog(
+        `${player.name} returned the drawn ${keptTile} VP Reputation Tile to the bag (track is full).`,
+        'combat',
+        player.id
+      );
+    }
+  } else {
+    addLog(`${player.name} declined to keep a Reputation Tile.`, 'combat', player.id);
+  }
+
+  for (const t of drawnTiles) {
+    newState.reputationBag.push(t);
+  }
+  newState.reputationBag.sort(() => Math.random() - 0.5);
+
+  if (newState.pendingReputationDrawQueue && newState.pendingReputationDrawQueue.length > 0) {
+    newState.pendingReputationDraw = newState.pendingReputationDrawQueue.shift()!;
+  } else {
+    newState.pendingReputationDraw = null;
+    newState.pendingReputationDrawQueue = [];
+  }
+}
+
+/**
+ * Resolves the Combat Planner toggles for a player in a given sector
+ * (uses the sector's snapshotted plan if materialized, otherwise falls back to defaults).
+ */
+export function getEffectiveCombatPlan(
+  state: Pick<GameState, 'combatPlans' | 'combatPlanDefaults'>,
+  playerId: string,
+  sectorId: string
+): { autoResolve: boolean; autoReputation: boolean } {
+  const baseSectorId = sectorId.replace(/_sub_[123]$/, '');
+  const sec = state.combatPlans?.[playerId]?.[baseSectorId];
+  if (sec) {
+    return {
+      autoResolve: Boolean(sec.autoResolve),
+      autoReputation: Boolean(sec.autoReputation),
+    };
+  }
+  const def = state.combatPlanDefaults?.[playerId];
+  return {
+    autoResolve: Boolean(def?.autoResolve),
+    autoReputation: Boolean(def?.autoReputation),
+  };
+}
+
+/**
+ * Copies a player's current `combatPlanDefaults` into `combatPlans[playerId][sectorId]`
+ * once when a new combat first appears, and prunes stale plans whose combat & reputation finished.
+ * Existing sector plans remain completely independent of any later default changes.
+ */
+export function syncNewCombatPlansFromDefaults(state: GameState): void {
+  const queue = getUpcomingCombatQueue(state);
+  const queueParticipantsBySector = new Map<string, Set<string>>();
+  for (const item of queue) {
+    queueParticipantsBySector.set(item.sectorId, new Set(item.participantPlayerIds));
+  }
+
+  const pendingRepSectorsByPlayer = new Map<string, Set<string>>();
+  const repDraws = [
+    ...(state.pendingReputationDraw ? [state.pendingReputationDraw] : []),
+    ...(state.pendingReputationDrawQueue || []),
+  ];
+  for (const r of repDraws) {
+    const baseSecId = r.sectorId.replace(/_sub_[123]$/, '');
+    if (!pendingRepSectorsByPlayer.has(r.playerId)) {
+      pendingRepSectorsByPlayer.set(r.playerId, new Set());
+    }
+    pendingRepSectorsByPlayer.get(r.playerId)!.add(baseSecId);
+  }
+
+  const activeCombatSecId = state.activeCombat?.sectorId;
+  const conquestSecId = state.pendingCombatConquest?.sectorId;
+
+  if (state.combatPlans) {
+    for (const pId of Object.keys(state.combatPlans)) {
+      const pMap = state.combatPlans[pId];
+      if (!pMap) continue;
+      for (const secId of Object.keys(pMap)) {
+        const stillInQueue = Boolean(queueParticipantsBySector.get(secId)?.has(pId));
+        const stillHasRep = Boolean(pendingRepSectorsByPlayer.get(pId)?.has(secId));
+        const stillOngoing = secId === activeCombatSecId || secId === conquestSecId;
+        if (!stillInQueue && !stillHasRep && !stillOngoing) {
+          delete pMap[secId];
+        }
+      }
+      if (Object.keys(pMap).length === 0) {
+        delete state.combatPlans[pId];
+      }
+    }
+    if (Object.keys(state.combatPlans).length === 0) {
+      state.combatPlans = undefined;
+    }
+  }
+
+  for (const item of queue) {
+    for (const pId of item.participantPlayerIds) {
+      if (!state.combatPlans) state.combatPlans = {};
+      if (!state.combatPlans[pId]) state.combatPlans[pId] = {};
+      if (!state.combatPlans[pId]![item.sectorId]) {
+        const def = state.combatPlanDefaults?.[pId];
+        state.combatPlans[pId]![item.sectorId] = {
+          autoResolve: Boolean(def?.autoResolve),
+          autoReputation: Boolean(def?.autoReputation),
+          updatedAt: Date.now(),
+        };
+      }
+    }
+  }
+}
+
+function processAutoReputationDraws(
+  newState: GameState,
+  addLog: (message: string, type?: GameLogEntry['type'], playerIdOverride?: string) => void
+): void {
+  while (newState.pendingReputationDraw) {
+    const pending = newState.pendingReputationDraw;
+    if (!getEffectiveCombatPlan(newState, pending.playerId, pending.sectorId).autoReputation) {
+      break;
+    }
+    const repPlayer = newState.players.find((p) => p.id === pending.playerId);
+    if (!repPlayer) break;
+
+    const decision = selectAutoReputationDecision(repPlayer, pending.drawnTiles, pending.isBattleWin);
+    applyClaimReputationTileChoice(
+      newState,
+      repPlayer,
+      decision.selectedTileIndex,
+      decision.replaceTrackIndex,
+      addLog
+    );
+  }
+}
+
 export function validateAction(state: GameState, action: GameAction): { valid: boolean; error?: string } {
   if (action.type === 'SEND_CHAT') {
     const chatAct = action as SendChatAction;
@@ -2234,6 +2492,17 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
   const player = state.players.find((p) => p.id === action.playerId);
   if (!player) {
     return { valid: false, error: 'Player not found.' };
+  }
+
+  if (action.type === 'SET_COMBAT_PLAN') {
+    if (state.isLocalGame) {
+      return { valid: false, error: 'Combat Planner is disabled in Hotseat mode.' };
+    }
+    const planAct = action as SetCombatPlanAction;
+    if (!planAct.isDefault && (!planAct.sectorId || !state.sectors.some((s) => s.id === planAct.sectorId))) {
+      return { valid: false, error: 'Target sector not found for combat plan.' };
+    }
+    return { valid: true };
   }
 
   // Pending pre-game starting setup choices must complete before taking normal actions
@@ -4901,7 +5170,8 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
     action.type !== 'CHOOSE_RA_ARTIFACT_CUBE' &&
     action.type !== 'CLAIM_MINOR_SPECIES' &&
     action.type !== 'BETRAY_ALLIANCE' &&
-    action.type !== 'RETURN_AMBASSADOR_CUBE'
+    action.type !== 'RETURN_AMBASSADOR_CUBE' &&
+    action.type !== 'SET_COMBAT_PLAN'
   ) {
     newState.consecutivePasses = 0;
   }
@@ -6599,7 +6869,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
             if (repDrawQueue.length > 0) {
               newState.pendingReputationDraw = repDrawQueue[0];
               newState.pendingReputationDrawQueue = repDrawQueue.slice(1);
-            } else if (!newState.pendingCombatConquest) {
+              processAutoReputationDraws(newState, addLog);
+            }
+            if (!newState.pendingReputationDraw && !newState.pendingCombatConquest) {
               checkAndTriggerCombat(newState);
             }
           };
@@ -6808,91 +7080,17 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         return { success: false, newState: state, error: 'No reputation tile draw pending for this commander.' };
       }
 
-      const pending = newState.pendingReputationDraw;
-      const drawnTiles = [...pending.drawnTiles];
+      applyClaimReputationTileChoice(
+        newState,
+        player,
+        action.selectedTileIndex,
+        action.replaceTrackIndex,
+        addLog
+      );
+      processAutoReputationDraws(newState, addLog);
 
-      if (
-        action.selectedTileIndex !== undefined &&
-        action.selectedTileIndex >= 0 &&
-        action.selectedTileIndex < drawnTiles.length
-      ) {
-        const keptTile = drawnTiles.splice(action.selectedTileIndex, 1)[0]!;
-        const maxRepTiles = getMaxReputationTilesForPlayer(player);
-
-        // Honour the Victorious (+1/-1 VP per battle win/loss) is exclusive to Kurita Prefecture
-        const isKurita = player.faction.id === 'kurita_prefecture';
-        const battleOutcome: 'win' | 'loss' | undefined = isKurita
-          ? newState.pendingReputationDraw?.isBattleWin
-            ? 'win'
-            : 'loss'
-          : undefined;
-        if (isKurita) {
-          player.reputationBattleOutcomes = player.reputationBattleOutcomes || [];
-          while (player.reputationBattleOutcomes.length < player.reputationTiles.length) {
-            player.reputationBattleOutcomes.push('loss');
-          }
-        }
-        const honourTag = isKurita
-          ? battleOutcome === 'win'
-            ? ` (+1 Honour Win Dmg Cube = ${keptTile + 1} VP)`
-            : ` (-1 Honour Loss = ${keptTile - 1} VP)`
-          : '';
-
-        if (
-          player.reputationTiles.length >= maxRepTiles &&
-          action.replaceTrackIndex !== undefined &&
-          action.replaceTrackIndex >= 0 &&
-          action.replaceTrackIndex < player.reputationTiles.length
-        ) {
-          const [oldTile] = player.reputationTiles.splice(action.replaceTrackIndex, 1);
-          if (isKurita && player.reputationBattleOutcomes) {
-            player.reputationBattleOutcomes.splice(action.replaceTrackIndex, 1);
-          }
-          if (oldTile !== undefined) {
-            newState.reputationBag.push(oldTile);
-          }
-          player.reputationTiles.push(keptTile);
-          if (isKurita && battleOutcome && player.reputationBattleOutcomes) {
-            player.reputationBattleOutcomes.push(battleOutcome);
-          }
-          addLog(
-            `${player.name} placed a ${keptTile} VP Reputation Tile on their track${honourTag} (replaced ${oldTile} VP).`,
-            'combat'
-          );
-        } else if (player.reputationTiles.length < maxRepTiles) {
-          player.reputationTiles.push(keptTile);
-          if (isKurita && battleOutcome && player.reputationBattleOutcomes) {
-            player.reputationBattleOutcomes.push(battleOutcome);
-          }
-          addLog(`${player.name} placed a ${keptTile} VP Reputation Tile on their track${honourTag}.`, 'combat');
-        } else {
-          newState.reputationBag.push(keptTile);
-          addLog(
-            `${player.name} returned the drawn ${keptTile} VP Reputation Tile to the bag (track is full).`,
-            'combat'
-          );
-        }
-      } else {
-        addLog(`${player.name} declined to keep a Reputation Tile.`, 'combat');
-      }
-
-      // Return remaining unselected drawn tiles to bag
-      for (const t of drawnTiles) {
-        newState.reputationBag.push(t);
-      }
-      newState.reputationBag.sort(() => Math.random() - 0.5);
-
-      // Advance queue or finish reputation phase
-      if (newState.pendingReputationDrawQueue && newState.pendingReputationDrawQueue.length > 0) {
-        newState.pendingReputationDraw = newState.pendingReputationDrawQueue.shift()!;
-      } else {
-        newState.pendingReputationDraw = null;
-        newState.pendingReputationDrawQueue = [];
-
-        // Check for next combat or conquest
-        if (!newState.pendingCombatConquest && newState.phase === 'COMBAT_PHASE' && !newState.activeCombat) {
-          checkAndTriggerCombat(newState);
-        }
+      if (!newState.pendingReputationDraw && !newState.pendingCombatConquest && newState.phase === 'COMBAT_PHASE' && !newState.activeCombat) {
+        checkAndTriggerCombat(newState);
       }
 
       return { success: true, newState };
@@ -7906,6 +8104,62 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
       return { success: true, newState };
     }
 
+    case 'SET_COMBAT_PLAN': {
+      const planAct = action as SetCombatPlanAction;
+      if (planAct.isDefault) {
+        // Snapshot any already-existing combats BEFORE mutating default preferences so existing combats stay independent
+        syncNewCombatPlansFromDefaults(newState);
+        const existingDefaults = newState.combatPlanDefaults || {};
+        const prevDefault = existingDefaults[player.id] || {};
+        const nextDefault = {
+          autoResolve:
+            planAct.autoResolve !== undefined ? Boolean(planAct.autoResolve) : Boolean(prevDefault.autoResolve),
+          autoReputation:
+            planAct.autoReputation !== undefined
+              ? Boolean(planAct.autoReputation)
+              : Boolean(prevDefault.autoReputation),
+          updatedAt: Date.now(),
+        };
+        newState.combatPlanDefaults = {
+          ...existingDefaults,
+          [player.id]: nextDefault,
+        };
+        return { success: true, newState };
+      }
+
+      const targetSectorId = planAct.sectorId!;
+      const existingPlans = newState.combatPlans || {};
+      const playerPlans = existingPlans[player.id] || {};
+      const prevEntry = playerPlans[targetSectorId] || {};
+      const nextEntry = {
+        autoResolve:
+          planAct.autoResolve !== undefined ? Boolean(planAct.autoResolve) : Boolean(prevEntry.autoResolve),
+        autoReputation:
+          planAct.autoReputation !== undefined
+            ? Boolean(planAct.autoReputation)
+            : Boolean(prevEntry.autoReputation),
+        updatedAt: Date.now(),
+      };
+      newState.combatPlans = {
+        ...existingPlans,
+        [player.id]: {
+          ...playerPlans,
+          [targetSectorId]: nextEntry,
+        },
+      };
+      if (newState.activeCombat && newState.activeCombat.sectorId === targetSectorId && planAct.autoResolve !== undefined) {
+        const currentIds = newState.activeCombat.autoResolvePlayerIds || [];
+        if (nextEntry.autoResolve) {
+          if (!currentIds.includes(player.id)) {
+            newState.activeCombat.autoResolvePlayerIds = [...currentIds, player.id];
+          }
+        } else {
+          newState.activeCombat.autoResolvePlayerIds = currentIds.filter((id) => id !== player.id);
+        }
+      }
+      return { success: true, newState };
+    }
+
     case 'SEND_CHAT': {
       const chatAct = action as SendChatAction;
       const text = chatAct.message.trim();
@@ -8307,6 +8561,11 @@ export function executeAction(
     return result;
   }
 
+  // Copy defaults onto any newly-appeared combat sectors (and prune resolved sectors) once state settles
+  if (action.type !== 'SET_COMBAT_PLAN' && action.type !== 'REVERT_TURN_ACTION') {
+    syncNewCombatPlansFromDefaults(newState);
+  }
+
   // Revert actions restore previous state; do not record a step
   if (action.type === 'REVERT_TURN_ACTION') {
     return result;
@@ -8322,7 +8581,7 @@ export function executeAction(
     return result;
   }
 
-  if (action.type === 'SET_COMBAT_AUTO_RESOLVE') {
+  if (action.type === 'SET_COMBAT_AUTO_RESOLVE' || action.type === 'SET_COMBAT_PLAN') {
     if (!skipAutoCombatAdvance && newState.activeCombat && (newState.activeCombat.autoResolvePlayerIds?.length || 0) > 0) {
       return { success: true, newState: advanceAutoResolveCombatSteps(newState) };
     }
@@ -8409,7 +8668,7 @@ export function executeAction(
 
   if (
     !skipAutoCombatAdvance &&
-    (action.type === 'RESOLVE_COMBAT_STEP' || action.type === 'REROLL_COMBAT_DIE') &&
+    newState.phase === 'COMBAT_PHASE' &&
     newState.activeCombat &&
     (newState.activeCombat.autoResolvePlayerIds?.length || 0) > 0
   ) {
@@ -9478,9 +9737,11 @@ function isDracoAncientPeacefulOnly(owners: string[], players: PlayerState[]): b
 
 function getUnresolvedFleetCombatSubsector(state: GameState, sec: SectorTile): 1 | 2 | 3 | undefined {
   if (!sec.isNebula) return undefined;
+  const resolvedIds = state.resolvedCombatSectorIds || [];
+  const ships = sec.ships || [];
   return ([1, 2, 3] as const).find((subIdx) => {
-    if (state.resolvedCombatSectorIds!.includes(`${sec.id}_sub_${subIdx}`)) return false;
-    const subShips = sec.ships.filter((s) => (s.subsector ?? 1) === subIdx);
+    if (resolvedIds.includes(`${sec.id}_sub_${subIdx}`)) return false;
+    const subShips = ships.filter((s) => (s.subsector ?? 1) === subIdx);
     const subOwners = Array.from(new Set(subShips.map((s) => s.ownerId)));
     if (isDracoAncientPeacefulOnly(subOwners, state.players)) return false;
     return subOwners.length > 1;
@@ -9491,22 +9752,103 @@ function hasUnresolvedFleetCombat(state: GameState, sec: SectorTile): boolean {
   if (sec.isNebula) {
     return getUnresolvedFleetCombatSubsector(state, sec) !== undefined;
   }
-  const owners = Array.from(new Set(sec.ships.map((s) => s.ownerId)));
+  const owners = Array.from(new Set((sec.ships || []).map((s) => s.ownerId)));
   if (isDracoAncientPeacefulOnly(owners, state.players)) return false;
   return owners.length > 1;
 }
 
 function hasUnresolvedHostilePopulation(sec: SectorTile): boolean {
   if (sec.isNebula) return false;
-  const shipOwners = Array.from(new Set(sec.ships.map((s) => s.ownerId))).filter(
+  const shipOwners = Array.from(new Set((sec.ships || []).map((s) => s.ownerId))).filter(
     (id) => id.startsWith('player_')
   );
   if (shipOwners.length === 0) return false;
   const hasHostileDisc = !!sec.discOwner && !shipOwners.includes(sec.discOwner);
-  const hasHostileCubes = sec.planets.some(
+  const hasHostileCubes = (sec.planets || []).some(
     (p) => p.colonizedBy && !shipOwners.includes(p.colonizedBy)
   );
   return hasHostileDisc || hasHostileCubes;
+}
+
+export interface UpcomingCombatItem {
+  sectorId: string;
+  sectorNumber: number;
+  sectorName: string;
+  kind: 'fleet' | 'bombardment';
+  subsector?: 1 | 2 | 3;
+  participantPlayerIds: string[];
+  npcOwners: string[];
+  defenderPlayerId?: string;
+  isActive: boolean;
+}
+
+/**
+ * Returns the ordered list of sectors that will undergo combat resolution at the end of the round
+ * (strictly descending by sectorNumber, matching checkAndTriggerCombat order).
+ */
+export function getUpcomingCombatQueue(state: GameState): UpcomingCombatItem[] {
+  const resolvedIds = state.resolvedCombatSectorIds || [];
+  const contestedSectorsDescending = state.sectors
+    .filter(
+      (sec) =>
+        !resolvedIds.includes(sec.id) &&
+        (hasUnresolvedFleetCombat(state, sec) || hasUnresolvedHostilePopulation(sec))
+    )
+    .sort((a, b) => b.sectorNumber - a.sectorNumber);
+
+  return contestedSectorsDescending.map((sec) => {
+    const isFleet = hasUnresolvedFleetCombat(state, sec);
+    const activeSub =
+      state.activeCombat?.sectorId === sec.id && state.activeCombat?.subsector
+        ? state.activeCombat.subsector
+        : getUnresolvedFleetCombatSubsector(state, sec);
+
+    let ownerIds: string[] = [];
+    if (isFleet) {
+      if (sec.isNebula) {
+        const subOwners = new Set<string>();
+        for (const subIdx of [1, 2, 3] as const) {
+          if (resolvedIds.includes(`${sec.id}_sub_${subIdx}`)) continue;
+          const subShips = sec.ships.filter((s) => (s.subsector ?? 1) === subIdx);
+          const owners = Array.from(new Set(subShips.map((s) => s.ownerId)));
+          if (owners.length > 1 && !isDracoAncientPeacefulOnly(owners, state.players)) {
+            for (const o of owners) subOwners.add(o);
+          }
+        }
+        ownerIds = Array.from(subOwners);
+      } else {
+        ownerIds = Array.from(new Set(sec.ships.map((s) => s.ownerId)));
+      }
+    } else {
+      ownerIds = Array.from(new Set(sec.ships.map((s) => s.ownerId)));
+    }
+
+    const participantPlayerIds = ownerIds.filter((id) => id.startsWith('player_'));
+    const npcOwners = ownerIds.filter((id) => !id.startsWith('player_'));
+
+    return {
+      sectorId: sec.id,
+      sectorNumber: sec.sectorNumber,
+      sectorName: sec.name,
+      kind: isFleet ? 'fleet' : 'bombardment',
+      subsector: activeSub,
+      participantPlayerIds,
+      npcOwners,
+      defenderPlayerId: sec.discOwner && sec.discOwner.startsWith('player_') ? sec.discOwner : undefined,
+      isActive: state.activeCombat?.sectorId === sec.id,
+    };
+  });
+}
+
+/**
+ * Counts how many upcoming or active combat engagements involve the given player
+ * (either as a fleet combatant/bomber or as the defending sector owner).
+ */
+export function getPlayerUpcomingCombatCount(state: GameState, playerId?: string): number {
+  if (!playerId) return 0;
+  return getUpcomingCombatQueue(state).filter(
+    (item) => item.participantPlayerIds.includes(playerId) || item.defenderPlayerId === playerId
+  ).length;
 }
 
 export function checkAndTriggerCombat(state: GameState): void {
@@ -9645,6 +9987,9 @@ export function checkAndTriggerCombat(state: GameState): void {
         )
       : hasMissiles;
 
+      const plannedAutoResolveIds = duelParticipants.filter(
+        (id) => getEffectiveCombatPlan(state, id, sector.id).autoResolve
+      );
       state.activeCombat = {
         sectorId: sector.id,
         subsector: activeSub,
@@ -9660,6 +10005,7 @@ export function checkAndTriggerCombat(state: GameState): void {
         missileFiredShipIds: [],
         roundActedGroupKeys: [],
         kuritaDelayedPlayerIds: hasKuritaFirstShotDelay ? kuritaDelayedPlayerIds : undefined,
+        autoResolvePlayerIds: plannedAutoResolveIds.length > 0 ? plannedAutoResolveIds : undefined,
       };
       state.phase = 'COMBAT_PHASE';
       return;
@@ -10154,6 +10500,7 @@ export function transitionToCleanup(state: GameState): void {
   state.firstPlayerPassedThisRound = undefined;
   state.consecutivePasses = 0;
   state.resolvedCombatSectorIds = [];
+  state.combatPlans = undefined;
   state.log.unshift({
     id: `log_${Date.now()}_round_${state.round}`,
     timestamp: Date.now(),
