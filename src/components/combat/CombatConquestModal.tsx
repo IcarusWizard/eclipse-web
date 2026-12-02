@@ -51,36 +51,20 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
   const sector = state.sectors.find((s) => s.id === conquest.sectorId);
   const winner = state.players.find((p) => p.id === conquest.winnerPlayerId);
 
-  if (!sector || !winner) return null;
-
   const isSpectator = currentSeat === 'spectator';
   const defaultCanControl =
+    Boolean(winner) &&
     !isSpectator &&
     (currentSeat === 'all' ||
-      (typeof currentSeat === 'number' && state.players[currentSeat]?.id === winner.id));
+      (typeof currentSeat === 'number' && state.players[currentSeat]?.id === winner?.id));
   const canControl = canControlProp ?? defaultCanControl;
 
   const [currentStep, setCurrentStep] = useState<'bombardment' | 'conquest'>(
     conquest.bombardmentSummary ? 'bombardment' : 'conquest'
   );
 
-  // Non-controlling players & spectators observe Bombardment reports just like fleet combat;
-  // once solely in the post-combat Sector Control/Conquest decision step, show the waiting banner.
-  if (!canControl && (!conquest.bombardmentSummary || currentStep !== 'bombardment')) {
-    return (
-      <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 border border-indigo-500/80 shadow-2xl rounded-2xl px-5 py-3 flex items-center gap-3 backdrop-blur text-sm text-slate-200 pointer-events-none animate-bounce">
-        <Sparkles className="w-5 h-5 text-indigo-400 shrink-0" />
-        <span>
-          {l('Waiting for ', '正在等待 ')}
-          <strong className="text-indigo-300">{winner.name}</strong>
-          {l(` to decide whether to control Sector ${sector.sectorNumber || sector.id}...`, ` 决定是否控制星区 ${sector.sectorNumber || sector.id}...`)}
-        </span>
-      </div>
-    );
-  }
-
-  const alreadyControls = sector.discOwner === winner.id;
-  const hasDiscsAvailable = winner.influenceTrack.discsOnTrack > 0;
+  const alreadyControls = Boolean(sector && winner && sector.discOwner === winner.id);
+  const hasDiscsAvailable = Boolean(winner && winner.influenceTrack.discsOnTrack > 0);
   const canClaim = conquest.canClaimInfluence !== false;
 
   // Default to true if user has available discs, can claim, and doesn't already control the sector
@@ -97,8 +81,15 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
     Record<number, 'money' | 'science' | 'material'>
   >({});
 
+  useEffect(() => {
+    setCurrentStep(conquest.bombardmentSummary ? 'bombardment' : 'conquest');
+    setSelectedPlanetIndices([]);
+    setPlanetResourceChoices({});
+  }, [conquest.sectorId, conquest.winnerPlayerId, Boolean(conquest.bombardmentSummary)]);
+
   const isPendingTargets = Boolean(conquest.bombardmentSummary?.isPendingTargetSelection);
   const nonPlantaOppPlanets = React.useMemo(() => {
+    if (!sector || !winner) return [];
     return sector.planets
       .map((p, idx) => ({ p, idx }))
       .filter(({ p }) => {
@@ -106,7 +97,7 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
         const owner = state.players.find((pl) => pl.id === p.colonizedBy);
         return owner?.faction.id !== 'planta';
       });
-  }, [sector.planets, winner.id, state.players]);
+  }, [sector, winner, state.players]);
   const requiredBombardTargets = isPendingTargets
     ? Math.min(conquest.bombardmentSummary?.totalDamage || 0, nonPlantaOppPlanets.length)
     : 0;
@@ -131,6 +122,23 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
   useEffect(() => {
     setSelectedBombardTargets(computeDefaultBombardmentTargets());
   }, [conquest.sectorId, isPendingTargets, requiredBombardTargets]);
+
+  if (!sector || !winner) return null;
+
+  // Non-controlling players & spectators observe Bombardment reports just like fleet combat;
+  // once solely in the post-combat Sector Control/Conquest decision step, show the waiting banner.
+  if (!canControl && (!conquest.bombardmentSummary || currentStep !== 'bombardment')) {
+    return (
+      <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 border border-indigo-500/80 shadow-2xl rounded-2xl px-5 py-3 flex items-center gap-3 backdrop-blur text-sm text-slate-200 pointer-events-none animate-bounce">
+        <Sparkles className="w-5 h-5 text-indigo-400 shrink-0" />
+        <span>
+          {l('Waiting for ', '正在等待 ')}
+          <strong className="text-indigo-300">{winner.name}</strong>
+          {l(` to decide whether to control Sector ${sector.sectorNumber || sector.id}...`, ` 决定是否控制星区 ${sector.sectorNumber || sector.id}...`)}
+        </span>
+      </div>
+    );
+  }
 
   const handleToggleBombardTarget = (idx: number) => {
     if (!canControl) return;

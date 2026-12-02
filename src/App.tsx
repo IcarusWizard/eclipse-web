@@ -5362,6 +5362,7 @@ const AppContent: React.FC = () => {
 
       {!state.pendingReputationDraw && state.pendingCombatConquest && (
         <CombatConquestModal
+          key={`${state.pendingCombatConquest.sectorId}_${state.pendingCombatConquest.winnerPlayerId}`}
           state={state}
           conquest={state.pendingCombatConquest}
           currentSeat={currentSeat}

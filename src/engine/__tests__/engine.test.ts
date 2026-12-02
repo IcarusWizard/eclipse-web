@@ -37341,6 +37341,85 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(modalHtml).toContain('Sector 318');
       expect(modalHtml).not.toContain('Sector 106');
     });
+
+    it('324. keeps CombatConquestModal hook order unconditional across conquest transitions (no TACTICAL SYSTEM ALERT crash)', async () => {
+      const fs = await import('fs');
+      const path = await import('path');
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { CombatConquestModal } = await import('../../components/combat/CombatConquestModal');
+
+      const modalSrc = fs.readFileSync(
+        path.join(process.cwd(), 'src', 'components', 'combat', 'CombatConquestModal.tsx'),
+        'utf-8'
+      );
+      const bodyStart = modalSrc.indexOf('export const CombatConquestModal');
+      expect(bodyStart).toBeGreaterThan(-1);
+      const modalBody = modalSrc.slice(bodyStart);
+      const firstGuardReturnIdx = modalBody.indexOf('\n  if (!sector || !winner) return null;');
+      expect(firstGuardReturnIdx).toBeGreaterThan(-1);
+      const lastHookIdx = Math.max(
+        modalBody.lastIndexOf('useState('),
+        modalBody.lastIndexOf('useEffect('),
+        modalBody.lastIndexOf('useMemo(')
+      );
+      expect(firstGuardReturnIdx).toBeGreaterThan(lastHookIdx);
+
+      const appSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf-8');
+      expect(appSrc).toContain('key={`${state.pendingCombatConquest.sectorId}_${state.pendingCombatConquest.winnerPlayerId}`}');
+
+      // Verify both winner (canControl=true) and next-sector observer (canControl=false with bombardmentSummary) render cleanly
+      const game = createInitialGame(2, ['enlightened_of_lyra', 'orion_hegemony']);
+      const [lyra, orion] = game.players;
+      const secA = game.sectors.find((s) => s.sectorNumber === 1)!;
+      const conquestHtmlA = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatConquestModal, {
+            state: game,
+            conquest: {
+              sectorId: secA.id,
+              winnerPlayerId: lyra!.id,
+              canClaimInfluence: true,
+            },
+            currentSeat: 0,
+            canControl: true,
+            onConfirm: () => {},
+          })
+        )
+      );
+      expect(conquestHtmlA).toContain('Confirm Conquest');
+
+      const conquestHtmlB = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatConquestModal, {
+            state: game,
+            conquest: {
+              sectorId: secA.id,
+              winnerPlayerId: orion!.id,
+              canClaimInfluence: true,
+              bombardmentSummary: {
+                attackerName: orion!.name,
+                defenderName: lyra!.name,
+                totalDamage: 99,
+                rolls: [],
+                cubesDestroyed: [],
+                cubesRemaining: 0,
+                hasNeutronBombs: true,
+              },
+            },
+            currentSeat: 0,
+            canControl: false,
+            onConfirm: () => {},
+          })
+        )
+      );
+      expect(conquestHtmlB).toContain('BOMBARDMENT REPORT');
+    });
   });
 });
 
