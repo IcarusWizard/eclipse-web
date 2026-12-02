@@ -3004,53 +3004,14 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
         if (player.faction.id !== 'enlightened_of_lyra') {
           return { valid: false, error: 'Only Enlightened of Lyra can place a Shrine during Research.' };
         }
-        if (!player.shrineBoard) {
-          return { valid: false, error: 'Lyra Shrine Board not found.' };
-        }
-        const { row, col, sectorId, planetId } = action.shrinePlacement;
-        if (row < 0 || row > 2 || col < 0 || col > 2) {
-          return { valid: false, error: 'Invalid Shrine Board slot coordinate.' };
-        }
-        const slot = player.shrineBoard.slots[row]?.[col];
-        if (!slot) {
-          return { valid: false, error: 'Shrine slot not found.' };
-        }
-        if (slot.built) {
-          return { valid: false, error: 'This Shrine has already been placed.' };
-        }
-        const targetSector = state.sectors.find((s) => s.id === sectorId);
-        if (!targetSector) {
-          return { valid: false, error: 'Target sector not found.' };
-        }
-        if (targetSector.discOwner !== player.id) {
-          return { valid: false, error: 'You must control the sector to place a Shrine.' };
-        }
-        const planet = targetSector.planets.find((p) => p.id === planetId);
-        if (!planet) {
-          return { valid: false, error: 'Target planet not found.' };
-        }
-        if (planet.shrineOwner) {
-          return { valid: false, error: 'Each planet may only have one Shrine.' };
-        }
-        if (planet.colonizedBy !== player.id) {
-          return { valid: false, error: 'You must have a population cube on the planet to place a Shrine.' };
-        }
-        const costRes = slot.costResource;
-        const planetRes = planet.resource;
-        const isMatchingColor =
-          planetRes === 'any' ||
-          (costRes === 'science' && planetRes === 'science') ||
-          (costRes === 'money' && planetRes === 'money') ||
-          (costRes === 'materials' && (planetRes === 'materials' || planetRes === 'material'));
-        if (!isMatchingColor) {
-          return {
-            valid: false,
-            error: `Shrine costing ${costRes} must be placed next to a matching ${costRes} planet or a gray planet.`,
-          };
-        }
-        const availableResource = costRes === 'science' ? player.resources.science - totalScienceCost : player.resources[costRes];
-        if (availableResource < slot.costAmount) {
-          return { valid: false, error: `Not enough ${costRes} to place this Shrine (costs ${slot.costAmount}).` };
+        const shrineValidation = validateShrinePlacementRequest(
+          state,
+          player,
+          action.shrinePlacement,
+          totalScienceCost
+        );
+        if (!shrineValidation.valid) {
+          return shrineValidation;
         }
       }
 
@@ -4177,54 +4138,7 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
       if (player.faction.id !== 'enlightened_of_lyra') {
         return { valid: false, error: 'Only Enlightened of Lyra can place Shrines.' };
       }
-      if (!player.shrineBoard) {
-        return { valid: false, error: 'Lyra Shrine Board not found.' };
-      }
-      const { row, col, sectorId, planetId } = action;
-      if (row < 0 || row > 2 || col < 0 || col > 2) {
-        return { valid: false, error: 'Invalid Shrine Board slot coordinate.' };
-      }
-      const slot = player.shrineBoard.slots[row]?.[col];
-      if (!slot) {
-        return { valid: false, error: 'Shrine slot not found.' };
-      }
-      if (slot.built) {
-        return { valid: false, error: 'This Shrine has already been placed.' };
-      }
-      const targetSector = state.sectors.find((s) => s.id === sectorId);
-      if (!targetSector) {
-        return { valid: false, error: 'Target sector not found.' };
-      }
-      if (targetSector.discOwner !== player.id) {
-        return { valid: false, error: 'You must control the sector to place a Shrine.' };
-      }
-      const planet = targetSector.planets.find((p) => p.id === planetId);
-      if (!planet) {
-        return { valid: false, error: 'Target planet not found.' };
-      }
-      if (planet.shrineOwner) {
-        return { valid: false, error: 'Each planet may only have one Shrine.' };
-      }
-      if (planet.colonizedBy !== player.id) {
-        return { valid: false, error: 'You must have a population cube on the planet to place a Shrine.' };
-      }
-      const costRes = slot.costResource;
-      const planetRes = planet.resource;
-      const isMatchingColor =
-        planetRes === 'any' ||
-        (costRes === 'science' && planetRes === 'science') ||
-        (costRes === 'money' && planetRes === 'money') ||
-        (costRes === 'materials' && (planetRes === 'materials' || planetRes === 'material'));
-      if (!isMatchingColor) {
-        return {
-          valid: false,
-          error: `Shrine costing ${costRes} must be placed next to a matching ${costRes} planet or a gray planet.`,
-        };
-      }
-      if (player.resources[costRes] < slot.costAmount) {
-        return { valid: false, error: `Not enough ${costRes} to place this Shrine (costs ${slot.costAmount}).` };
-      }
-      return { valid: true };
+      return validateShrinePlacementRequest(state, player, action, 0);
     }
 
     case 'REROLL_COMBAT_DIE': {
@@ -4803,6 +4717,80 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
   }
 }
 
+/**
+ * Checks whether a planet slot can legally host a Lyra Shrine of the given cost resource.
+ * Shrines may be placed on uncolonized or colonized matching-color/gray planets in controlled sectors,
+ * provided the slot is a planet (not an Orbital) and does not already have a Shrine.
+ */
+export function isPlanetEligibleForShrine(
+  planet: Pick<SectorTile['planets'][number], 'resource' | 'shrineOwner' | 'isOrbital'>,
+  costResource: 'money' | 'science' | 'materials'
+): boolean {
+  if (planet.shrineOwner || planet.isOrbital) return false;
+  const planetRes = planet.resource;
+  return (
+    planetRes === 'any' ||
+    (costResource === 'science' && planetRes === 'science') ||
+    (costResource === 'money' && planetRes === 'money') ||
+    (costResource === 'materials' && (planetRes === 'materials' || planetRes === 'material'))
+  );
+}
+
+/**
+ * Shared validator for Lyra Shrine placement (both inline with RESEARCH and standalone PLACE_SHRINE).
+ */
+function validateShrinePlacementRequest(
+  state: GameState,
+  player: PlayerState,
+  placement: { row: number; col: number; sectorId: string; planetId: string },
+  reservedScienceCost: number
+): { valid: boolean; error?: string } {
+  if (!player.shrineBoard) {
+    return { valid: false, error: 'Lyra Shrine Board not found.' };
+  }
+  const { row, col, sectorId, planetId } = placement;
+  if (row < 0 || row > 2 || col < 0 || col > 2) {
+    return { valid: false, error: 'Invalid Shrine Board slot coordinate.' };
+  }
+  const slot = player.shrineBoard.slots[row]?.[col];
+  if (!slot) {
+    return { valid: false, error: 'Shrine slot not found.' };
+  }
+  if (slot.built) {
+    return { valid: false, error: 'This Shrine has already been placed.' };
+  }
+  const targetSector = state.sectors.find((s) => s.id === sectorId);
+  if (!targetSector) {
+    return { valid: false, error: 'Target sector not found.' };
+  }
+  if (targetSector.discOwner !== player.id) {
+    return { valid: false, error: 'You must control the sector to place a Shrine.' };
+  }
+  const planet = targetSector.planets.find((p) => p.id === planetId);
+  if (!planet) {
+    return { valid: false, error: 'Target planet not found.' };
+  }
+  if (planet.shrineOwner) {
+    return { valid: false, error: 'Each planet may only have one Shrine.' };
+  }
+  if (planet.isOrbital) {
+    return { valid: false, error: 'Shrines must be placed next to a planet, not an Orbital.' };
+  }
+  const costRes = slot.costResource;
+  if (!isPlanetEligibleForShrine(planet, costRes)) {
+    return {
+      valid: false,
+      error: `Shrine costing ${costRes} must be placed next to a matching ${costRes} planet or a gray planet.`,
+    };
+  }
+  const availableResource =
+    costRes === 'science' ? player.resources.science - reservedScienceCost : player.resources[costRes];
+  if (availableResource < slot.costAmount) {
+    return { valid: false, error: `Not enough ${costRes} to place this Shrine (costs ${slot.costAmount}).` };
+  }
+  return { valid: true };
+}
+
 export function applyShrinePlacement(
   state: GameState,
   player: PlayerState,
@@ -4815,7 +4803,9 @@ export function applyShrinePlacement(
 
   const targetSector = state.sectors.find((s) => s.id === sectorId);
   const planet = targetSector?.planets.find((p) => p.id === planetId);
-  if (!planet || planet.shrineOwner || planet.colonizedBy !== player.id) return;
+  if (!targetSector || targetSector.discOwner !== player.id || !planet || !isPlanetEligibleForShrine(planet, slot.costResource)) {
+    return;
+  }
 
   const costRes = slot.costResource;
   player.resources[costRes] -= slot.costAmount;

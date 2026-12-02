@@ -14,7 +14,11 @@ import {
 import { isSpiralPhase2 } from '../../engine/rules/partData';
 import { getMinorSpeciesTechDiscount } from '../../engine/rules/minorSpecies';
 import { SHIP_PARTS } from '../../engine/rules/partData';
-import { getMaxResearchActivations, getVorlonTechTrackSwitchCost } from '../../engine/rules/gameReducer';
+import {
+  getMaxResearchActivations,
+  getVorlonTechTrackSwitchCost,
+  isPlanetEligibleForShrine,
+} from '../../engine/rules/gameReducer';
 import { MidasTouchBanner } from '../common/MidasTouchBanner';
 import { calculateBlueprintStats } from '../../engine/rules/shipValidation';
 import { ShipBlueprintSlotsLayout } from '../blueprints/ShipBlueprintSlotsLayout';
@@ -157,17 +161,8 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
     const results: { sector: SectorTile; planet: any; planetIndex: number }[] = [];
     for (const sec of controlledSectors) {
       sec.planets.forEach((p, idx) => {
-        if (!p.shrineOwner && p.colonizedBy === commander.id) {
-          const costRes = selectedShrine.costResource;
-          const planetRes = p.resource;
-          const isMatch =
-            planetRes === 'any' ||
-            (costRes === 'science' && planetRes === 'science') ||
-            (costRes === 'money' && planetRes === 'money') ||
-            (costRes === 'materials' && (planetRes === 'materials' || planetRes === 'material'));
-          if (isMatch) {
-            results.push({ sector: sec, planet: p, planetIndex: idx });
-          }
+        if (isPlanetEligibleForShrine(p, selectedShrine.costResource)) {
+          results.push({ sector: sec, planet: p, planetIndex: idx });
         }
       });
     }

@@ -64,6 +64,7 @@ import {
   getInfluenceColonyShipRefreshes,
   playerHasWormholeGenerator,
   applyShrinePlacement,
+  isPlanetEligibleForShrine,
   getMaxMoveActivations,
   findValidClaimSequence,
   getPlayerShortName,
@@ -10365,11 +10366,12 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         lyraPlayer.resources.materials = 10;
         lyraPlayer.resources.science = 10;
 
-        // Try placing a shrine on an uncolonized planet
+        // Official Seekers rulebook: Shrines may be placed next to any matching/gray planet in a controlled sector,
+        // even if the planet has NO population cube placed (uncolonized).
         const uncolonizedPlanet = lyraHome.planets.find((p) => !p.colonizedBy)!;
         expect(uncolonizedPlanet).toBeDefined();
 
-        const invalidShrineRes = validateAction(lyraGame, {
+        const validUncolonizedShrineRes = validateAction(lyraGame, {
           type: 'PLACE_SHRINE',
           playerId: lyraPlayer.id,
           row: 0,
@@ -10377,24 +10379,9 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           sectorId: lyraHome.id,
           planetId: uncolonizedPlanet.id,
         });
-        expect(invalidShrineRes.valid).toBe(false);
-        expect(invalidShrineRes.error).toContain('population cube');
+        expect(validUncolonizedShrineRes.valid).toBe(true);
 
-        // Colonize the planet with Lyra cube
-        uncolonizedPlanet.colonizedBy = lyraPlayer.id;
-        uncolonizedPlanet.colonizedResource = uncolonizedPlanet.resource;
-
-        const validShrineRes = validateAction(lyraGame, {
-          type: 'PLACE_SHRINE',
-          playerId: lyraPlayer.id,
-          row: 0,
-          col: 0,
-          sectorId: lyraHome.id,
-          planetId: uncolonizedPlanet.id,
-        });
-        expect(validShrineRes.valid).toBe(true);
-
-        // Execute placement
+        // Execute placement directly on the uncolonized planet
         const placeShrineRes = executeAction(lyraGame, {
           type: 'PLACE_SHRINE',
           playerId: lyraPlayer.id,
@@ -10407,6 +10394,50 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         const updatedHome = placeShrineRes.newState.sectors.find((s) => s.sectorNumber === 238)!;
         const updatedPlanet = updatedHome.planets.find((p) => p.id === uncolonizedPlanet.id)!;
         expect(updatedPlanet.shrineOwner).toBe(lyraPlayer.id);
+
+        // Also verify uncolonized planets in another controlled sector (e.g. Sector 301 with no cubes) work via RESEARCH
+        const uncolonizedSec301 = {
+          ...lyraHome,
+          id: 'sector_301_uncolonized_test',
+          sectorNumber: 301,
+          discOwner: lyraPlayer.id,
+          planets: [
+            { id: 'p_301_1', resource: 'money' as const, isAdvanced: false },
+            { id: 'p_301_2', resource: 'science' as const, isAdvanced: false },
+            { id: 'p_301_3', resource: 'material' as const, isAdvanced: true },
+            { id: 'p_301_orb', resource: 'any' as const, isAdvanced: false, isOrbital: true },
+          ],
+          ships: [],
+        };
+        const shrineResearchState = JSON.parse(JSON.stringify(placeShrineRes.newState));
+        shrineResearchState.sectors.push(uncolonizedSec301);
+        shrineResearchState.activePlayerIndex = shrineResearchState.players.findIndex((p: any) => p.id === lyraPlayer.id);
+        const orbitalCheck = validateAction(shrineResearchState, {
+          type: 'PLACE_SHRINE',
+          playerId: lyraPlayer.id,
+          row: 0,
+          col: 1,
+          sectorId: uncolonizedSec301.id,
+          planetId: 'p_301_orb',
+        });
+        expect(orbitalCheck.valid).toBe(false);
+        expect(orbitalCheck.error).toContain('not an Orbital');
+
+        expect(isPlanetEligibleForShrine(uncolonizedSec301.planets[0]!, 'money')).toBe(true);
+        expect(isPlanetEligibleForShrine(uncolonizedSec301.planets[1]!, 'science')).toBe(true);
+        expect(isPlanetEligibleForShrine(uncolonizedSec301.planets[2]!, 'materials')).toBe(true);
+        expect(isPlanetEligibleForShrine(uncolonizedSec301.planets[3]!, 'money')).toBe(false);
+
+        const exec301Shrine = executeAction(shrineResearchState, {
+          type: 'PLACE_SHRINE',
+          playerId: lyraPlayer.id,
+          row: 0,
+          col: 1,
+          sectorId: uncolonizedSec301.id,
+          planetId: 'p_301_1',
+        });
+        expect(exec301Shrine.success).toBe(true);
+        expect(exec301Shrine.newState.sectors.find((s) => s.id === uncolonizedSec301.id)!.planets[0]!.shrineOwner).toBe(lyraPlayer.id);
 
         // -------------------------------------------------------------
         // Bug 3: Retreating without destroying ships draws 0 reputation tiles
