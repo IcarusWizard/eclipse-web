@@ -33445,8 +33445,18 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       const kr = retreatGame.players[0]!;
       const tr = retreatGame.players[1]!;
       const rSec = retreatGame.sectors.find((s) => s.sectorNumber === 251)!;
-      const adjFriendly = retreatGame.sectors.find((s) => s.sectorNumber === 250 || s.ring === 2 && s.id !== rSec.id) || rSec;
-      adjFriendly.discOwner = kr.id;
+      rSec.wormholes = [true, true, true, true, true, true];
+      const adjFriendly = {
+        ...rSec,
+        id: 'kr_adj_friendly',
+        sectorNumber: 250,
+        coord: { q: rSec.coord.q + 1, r: rSec.coord.r },
+        wormholes: [true, true, true, true, true, true],
+        planets: [],
+        ships: [],
+        discOwner: kr.id,
+      };
+      retreatGame.sectors.push(adjFriendly);
       rSec.ships = [
         { id: 'kr_int_1', ownerId: kr.id, type: 'interceptor', damage: 0 },
         { id: 'kr_int_2', ownerId: kr.id, type: 'interceptor', damage: 0 },
@@ -37232,6 +37242,104 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(c4Confirmed.success).toBe(true);
       expect(c4Confirmed.newState.phase).toBe('COMBAT_PHASE');
       expect(c4Confirmed.newState.activeCombat?.sectorId).toBe(cSec.id);
+    });
+
+    it('323. enforces retreat destination eligibility even with autoAssign=true and keeps CombatModal retreat selection synced', async () => {
+      const game = createInitialGame(2, ['descendants_of_draco', 'enlightened_of_lyra']);
+      const [draco, lyra] = game.players;
+      const combatSec = game.sectors.find((s) => s.discOwner === lyra!.id)!;
+      const dracoControlled = game.sectors.find((s) => s.discOwner === draco!.id)!;
+      // Add an enemy-controlled neighbor connected to combatSec
+      const enemyNeighbor: typeof combatSec = {
+        id: 'sec_enemy_neighbor',
+        sectorNumber: 106,
+        ring: 1,
+        coord: { q: combatSec.coord.q, r: combatSec.coord.r - 1 },
+        rotation: 0,
+        wormholes: [true, true, true, true, true, true],
+        planets: [],
+        ships: [],
+        discOwner: lyra!.id,
+      };
+      // Add a friendly neighbor connected to combatSec
+      const friendlyNeighbor: typeof combatSec = {
+        id: 'sec_friendly_neighbor',
+        sectorNumber: 318,
+        ring: 3,
+        coord: { q: combatSec.coord.q + 1, r: combatSec.coord.r },
+        rotation: 0,
+        wormholes: [true, true, true, true, true, true],
+        planets: [],
+        ships: [],
+        discOwner: draco!.id,
+      };
+      combatSec.wormholes = [true, true, true, true, true, true];
+      combatSec.ships = [
+        { id: 'draco_int', ownerId: draco!.id, type: 'interceptor', damage: 0 },
+        { id: 'lyra_cru', ownerId: lyra!.id, type: 'cruiser', damage: 0 },
+      ];
+      dracoControlled.ships = [];
+      game.sectors.push(enemyNeighbor, friendlyNeighbor);
+      game.phase = 'COMBAT_PHASE';
+      game.activeCombat = {
+        sectorId: combatSec.id,
+        attackerOwnerId: draco!.id,
+        defenderOwnerId: lyra!.id,
+        participatingPlayerIds: [draco!.id, lyra!.id],
+        roundNumber: 1,
+        stage: 'regular',
+        initiativeOrder: [],
+        currentTurnIndex: 0,
+        lastRolls: [],
+        retreatDeclared: {},
+        missileFiredShipIds: [],
+        roundActedGroupKeys: ['player_2:cruiser'],
+      };
+
+      // Attempting to retreat Draco into Lyra-controlled Sector 106 with autoAssign: true MUST be rejected!
+      const badRetreat = executeAction(game, {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: draco!.id,
+        sectorId: combatSec.id,
+        retreatShipIds: ['draco_int'],
+        retreatDestinationSectorId: enemyNeighbor.id,
+        autoAssign: true,
+      } as any);
+      expect(badRetreat.success).toBe(false);
+      expect(badRetreat.error).toContain('not a valid controlled sector');
+
+      // Retreating into Draco-controlled Sector 318 succeeds
+      const goodRetreat = executeAction(game, {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: draco!.id,
+        sectorId: combatSec.id,
+        retreatShipIds: ['draco_int'],
+        retreatDestinationSectorId: friendlyNeighbor.id,
+        autoAssign: true,
+      } as any);
+      expect(goodRetreat.success).toBe(true);
+      expect(goodRetreat.newState.activeCombat?.retreatDeclared['draco_int']).toBe(friendlyNeighbor.id);
+
+      // Verify CombatModal renders only Sector 318 in the retreat selector for Draco
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { CombatModal } = await import('../../components/combat/CombatModal');
+      const modalHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatModal, {
+            state: game,
+            combat: game.activeCombat!,
+            onStepCombat: () => {},
+            currentSeat: 0,
+          })
+        )
+      );
+      expect(modalHtml).toContain('data-testid="combat-retreat-select"');
+      expect(modalHtml).toContain('Sector 318');
+      expect(modalHtml).not.toContain('Sector 106');
     });
   });
 });

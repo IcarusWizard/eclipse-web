@@ -4046,10 +4046,6 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
           error: 'Children of Light must choose Divine Inspiration (+1 to Hit or -1 Shield) before combat begins in this sector.',
         };
       }
-      if ((action as any).autoAssign) {
-        return { valid: true };
-      }
-
       if (state.activeCombat.pendingDamageAssignment) {
         if (action.playerId && action.playerId !== state.activeCombat.pendingDamageAssignment.attackerOwnerId && !(action as any).autoAssign) {
           return {

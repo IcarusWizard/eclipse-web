@@ -608,6 +608,23 @@ export const CombatModal: React.FC<CombatModalProps> = ({
     rect: { left: number; right: number; top: number; bottom: number };
   } | null>(null);
 
+  const eligibleRetreatIdsKey = eligibleRetreatDestinations.map((d) => d.id).join(',');
+  useEffect(() => {
+    if (eligibleRetreatDestinations.length === 0) {
+      if (selectedRetreatSectorId !== '') setSelectedRetreatSectorId('');
+      return;
+    }
+    if (!eligibleRetreatDestinations.some((d) => d.id === selectedRetreatSectorId)) {
+      setSelectedRetreatSectorId(eligibleRetreatDestinations[0]!.id);
+    }
+  }, [combat.sectorId, combat.subsector, effectiveAttackerOwnerId, activeGroup?.groupKey, eligibleRetreatIdsKey]);
+
+  const effectiveSelectedRetreatSectorId = eligibleRetreatDestinations.some(
+    (d) => d.id === selectedRetreatSectorId
+  )
+    ? selectedRetreatSectorId
+    : eligibleRetreatDestinations[0]?.id || '';
+
   useEffect(() => {
     setHoveredShip(null);
   }, [combat.sectorId, combat.roundNumber, combat.stage, isMinimized]);
@@ -619,7 +636,7 @@ export const CombatModal: React.FC<CombatModalProps> = ({
 
   const handleDeclareRetreat = () => {
     if (!activeGroup || !attackerOwner) return;
-    const destId = selectedRetreatSectorId || eligibleRetreatDestinations[0]?.id;
+    const destId = effectiveSelectedRetreatSectorId;
     if (!destId) return;
 
     onStepCombat(activeGroup.shipIds, destId, undefined, undefined, autoAssignDamage);
@@ -2255,7 +2272,8 @@ export const CombatModal: React.FC<CombatModalProps> = ({
                     {!isAlreadyRetreating && isPlayerShip && eligibleRetreatDestinations.length > 0 && (
                       <div className="flex items-center gap-1.5 bg-slate-900/90 border border-amber-600/50 rounded-lg p-1">
                         <select
-                          value={selectedRetreatSectorId || eligibleRetreatDestinations[0]?.id}
+                          data-testid="combat-retreat-select"
+                          value={effectiveSelectedRetreatSectorId}
                           onChange={(e) => setSelectedRetreatSectorId(e.target.value)}
                           className="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded px-2 py-1.5 focus:outline-none"
                         >
