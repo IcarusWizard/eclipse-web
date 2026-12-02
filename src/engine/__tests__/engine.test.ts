@@ -5116,18 +5116,10 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         expect(legalReactionBuild.newState.consecutivePasses).toBe(0);
         expect(legalReactionBuild.newState.activePlayerIndex).toBe(1); // Rotates to P2
 
-        // P2 passes
+        // P2 (the last unpassed player) passes -> All players now have passed, so Action Phase ends immediately (no further reactions!)
         const pass2 = executeAction(legalReactionBuild.newState, { type: 'PASS', playerId: p2.id });
         expect(pass2.success).toBe(true);
-        expect(pass2.newState.consecutivePasses).toBe(1);
-        expect(pass2.newState.phase).toBe('ACTION_PHASE');
-        expect(pass2.newState.activePlayerIndex).toBe(0); // Rotates to P1
-
-        // P1 passes (both players have now passed consecutively -> action phase ends!)
-        const pass3 = executeAction(pass2.newState, { type: 'PASS', playerId: p1.id });
-        expect(pass3.success).toBe(true);
-        // Phase should transition out of ACTION_PHASE, ending the round actions
-        expect(pass3.newState.round > game.round || pass3.newState.phase !== 'ACTION_PHASE').toBe(true);
+        expect(pass2.newState.round > game.round || pass2.newState.phase !== 'ACTION_PHASE').toBe(true);
 
         // --- 3. Bug 42: Warp portal sectors (281, 381, 382) connectivity ---
         const sec281: SectorTile = {
@@ -11424,12 +11416,12 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
             onSelectSector: () => {},
           })
         );
-        expect(mapHtml).toContain('WARP SECTOR');
         expect(mapHtml).toContain('data-warp-sector="large_warp_sector_0"');
-        expect(mapHtml).toContain('CONDUIT 1');
-        expect(mapHtml).toContain('CONDUIT 3');
-        expect(mapHtml).toContain('CONDUIT 5');
         expect(mapHtml).toContain('data-conduit-id="warp_conduit_s0_line_1"');
+        expect(mapHtml).toContain('data-conduit-id="warp_conduit_s0_line_3"');
+        expect(mapHtml).toContain('data-conduit-id="warp_conduit_s0_line_5"');
+        expect(mapHtml).not.toContain('WARP SECTOR');
+        expect(mapHtml).not.toContain('CONDUIT ');
 
         // 7. Galactic Gallery Reference
         const { GalacticGalleryModal } = await import('../../components/gallery/GalacticGalleryModal');
@@ -12294,7 +12286,9 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         );
         // Verify half-wormholes connected across conduit are highlighted with fill="rgba(255, 255, 255, 0.9)"
         expect(warpedMapHtml).toContain('fill="rgba(255, 255, 255, 0.9)"');
-        expect(warpedMapHtml).toContain('CONDUIT 1');
+        expect(warpedMapHtml).toContain('data-conduit-id="warp_conduit_s0_line_1"');
+        expect(warpedMapHtml).toContain('stroke="#c084fc"');
+        expect(warpedMapHtml).not.toContain('CONDUIT 1');
 
         // Bug 139: Combat battle dice show color name and badge
         const combatMockSector = {
@@ -17303,9 +17297,8 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           playerId: p2.id,
         });
         expect(pass2Res.success).toBe(true);
-        // Player 2 passed (consecutivePasses = 2 >= activePlayers.length 2)
-        // Verified: All commanders passed consecutively log triggered!
-        expect(pass2Res.newState.log.some((l) => l.message.includes('All commanders have passed consecutively'))).toBe(true);
+        // Player 2 passed (all active players now have hasPassed = true -> Action Phase ends immediately)
+        expect(pass2Res.newState.log.some((l) => l.message.includes('All commanders have passed! Proceeding to Combat Phase.'))).toBe(true);
         // With no combat sectors, round advanced cleanly through upkeep/cleanup to Round 2
         expect(pass2Res.newState.round).toBe(2);
 
@@ -20811,7 +20804,8 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
             onSelectSector: () => {},
           })
         );
-        expect(mapHtml).toContain('WARP SECTOR');
+        expect(mapHtml).toContain('data-warp-sector="large_warp_sector_0"');
+        expect(mapHtml).not.toContain('WARP SECTOR');
         // Must NOT contain T1, T2, T3 ... tile markers
         expect(mapHtml).not.toContain('>T1<');
         expect(mapHtml).not.toContain('>T2<');
@@ -37127,6 +37121,117 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         autoResolve: true,
       });
       expect(localPlanRes.success).toBe(false);
+    });
+
+    it('321. supports Shift+Enter newlines, multi-line message rendering, and 5-line max scrollable textarea composer in GameChatDrawer', async () => {
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const {
+        GameChatDrawer,
+        CHAT_INPUT_MIN_HEIGHT_PX,
+        CHAT_INPUT_MAX_HEIGHT_PX,
+        CHAT_INPUT_MAX_LINES,
+        resolveChatComposerKeyAction,
+        computeChatTextareaMetrics,
+      } = await import('../../components/layout/GameChatDrawer');
+
+      // 1. Key handling: Enter sends, Shift+Enter inserts newline, IME composition is ignored
+      expect(resolveChatComposerKeyAction('Enter', false, false)).toBe('submit');
+      expect(resolveChatComposerKeyAction('Enter', true, false)).toBe('newline');
+      expect(resolveChatComposerKeyAction('Enter', false, true)).toBe('noop');
+      expect(resolveChatComposerKeyAction('a', false, false)).toBe('noop');
+
+      // 2. Auto-height calculation caps cleanly at 5 lines and enables vertical scroll beyond 5 lines
+      expect(CHAT_INPUT_MAX_LINES).toBe(5);
+      expect(computeChatTextareaMetrics(30)).toEqual({
+        heightPx: CHAT_INPUT_MIN_HEIGHT_PX,
+        isScrollable: false,
+      });
+      expect(computeChatTextareaMetrics(66)).toEqual({
+        heightPx: 68,
+        isScrollable: false,
+      });
+      expect(computeChatTextareaMetrics(102)).toEqual({
+        heightPx: CHAT_INPUT_MAX_HEIGHT_PX,
+        isScrollable: false,
+      });
+      expect(computeChatTextareaMetrics(138)).toEqual({
+        heightPx: CHAT_INPUT_MAX_HEIGHT_PX,
+        isScrollable: true,
+      });
+
+      // 3. Engine preserves multi-line message content & UI renders textarea + preserved line breaks
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      const multiLineMsg = 'Line 1: truce on Rim\nLine 2: rushing Center\nLine 3: watch Sector 001';
+      const sendRes = executeAction(game, {
+        type: 'SEND_CHAT',
+        playerId: p1.id,
+        message: multiLineMsg,
+        senderName: 'Alice',
+        senderFactionName: p1.faction.name,
+        senderFactionColor: p1.color,
+      });
+      expect(sendRes.success).toBe(true);
+      expect(sendRes.newState.chatMessages?.[0]?.text).toBe(multiLineMsg);
+
+      const chatHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(GameChatDrawer, {
+            messages: sendRes.newState.chatMessages,
+            onSendMessage: () => {},
+            currentSenderLabel: `${p1.faction.name} (Alice)`,
+            currentSenderFactionName: p1.faction.name,
+            currentSenderFactionColor: p1.color,
+            currentSenderId: p1.id,
+            initialOpen: true,
+          })
+        )
+      );
+
+      expect(chatHtml).toContain('<textarea');
+      expect(chatHtml).toContain('data-testid="chat-input-textarea"');
+      expect(chatHtml).toContain(`min-height:${CHAT_INPUT_MIN_HEIGHT_PX}px`);
+      expect(chatHtml).toContain(`max-height:${CHAT_INPUT_MAX_HEIGHT_PX}px`);
+      expect(chatHtml).toContain('overflow-y-auto');
+      expect(chatHtml).toContain('whitespace-pre-wrap');
+      expect(chatHtml).toContain('Shift+Enter');
+      expect(chatHtml).toContain(multiLineMsg);
+    });
+
+    it('322. ends Action Phase immediately once all active players have passed, even after an earlier player took a reaction', () => {
+      const clean = createInitialGame(4, ['descendants_of_draco', 'enlightened_of_lyra', 'planta', 'orion_hegemony']);
+      const [c1, c2, c3, c4] = clean.players;
+      const cSec = clean.sectors.find((sec) => sec.sectorNumber === 1)!;
+      cSec.ships.push(
+        { id: 'c_p1', ownerId: c1!.id, type: 'cruiser', damage: 0 },
+        { id: 'c_p4', ownerId: c4!.id, type: 'cruiser', damage: 0 }
+      );
+
+      // P1 passes (autoPass=false), P2 & P3 pass (autoPass=true)
+      let s = executeAction(clean, { type: 'PASS', playerId: c1!.id, enableAutoPass: false }).newState;
+      s = executeAction(s, { type: 'PASS', playerId: c2!.id, enableAutoPass: true }).newState;
+      s = executeAction(s, { type: 'PASS', playerId: c3!.id, enableAutoPass: true }).newState;
+      // c4 upgrades -> rotates to c1 (passed, autoPass=false)
+      s = executeAction(s, { type: 'UPGRADE', playerId: c4!.id, upgrades: [{ shipType: 'cruiser', slotIndex: 1, partId: 'hull' }] }).newState;
+      expect(s.activePlayerIndex).toBe(0); // c1's reaction turn
+      // c1 takes a Reaction Build (resets consecutivePasses = 0); c2 & c3 auto-pass reactions -> turn lands on c4 (only unpassed player)
+      const c1Home = s.sectors.find((sec) => sec.discOwner === c1!.id)!;
+      s = executeAction(s, { type: 'BUILD', playerId: c1!.id, items: [{ sectorId: c1Home.id, itemType: 'interceptor' }] }).newState;
+      expect(s.consecutivePasses).toBe(2); // c2 & c3 auto-passed, c4 did NOT pass yet
+      expect(s.activePlayerIndex).toBe(3); // c4's turn
+
+      // c4 (the last unpassed player) passes with confirmation, then confirms:
+      // Action Phase MUST immediately transition to COMBAT_PHASE instead of giving c1 another reaction turn!
+      const c4PassPending = executeAction(s, { type: 'PASS', playerId: c4!.id, requireConfirmation: true });
+      expect(c4PassPending.success).toBe(true);
+      const c4Confirmed = executeAction(c4PassPending.newState, { type: 'CONFIRM_TURN_ACTION', playerId: c4!.id });
+      expect(c4Confirmed.success).toBe(true);
+      expect(c4Confirmed.newState.phase).toBe('COMBAT_PHASE');
+      expect(c4Confirmed.newState.activeCombat?.sectorId).toBe(cSec.id);
     });
   });
 });

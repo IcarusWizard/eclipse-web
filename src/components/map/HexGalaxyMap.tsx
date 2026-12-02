@@ -980,30 +980,6 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                     </g>
                   );
                 })}
-
-                {/* Warp Sector Title Badge at Apex */}
-                {(() => {
-                  const apexPixel = hexToPixel(ws.apexCoord, HEX_RADIUS);
-                  return (
-                    <g>
-                      <text
-                        x={apexPixel.x}
-                        y={apexPixel.y - 18}
-                        textAnchor="middle"
-                        fill="#c084fc"
-                        fontSize="10"
-                        fontWeight="bold"
-                        fontFamily="sans-serif"
-                        letterSpacing="1.5"
-                        stroke="#0f172a"
-                        strokeWidth="3"
-                        paintOrder="stroke"
-                      >
-                        WARP SECTOR
-                      </text>
-                    </g>
-                  );
-                })()}
               </g>
             ))}
 
@@ -2629,7 +2605,7 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
           {/* Warped Universe: Wormhole Conduit Flow Lines */}
           {state.warpedUniverse?.active &&
             state.warpedUniverse.conduits.map((c) => {
-              const { ptA, ptB, pathD, midX: curveMidX, midY: curveMidY } = getWarpConduitSpline(c, HEX_RADIUS);
+              const { ptA, ptB, pathD } = getWarpConduitSpline(c, HEX_RADIUS);
 
               const secA = state.sectors.find((s) => areCoordsEqual(s.coord, c.coordA));
               const secB = state.sectors.find((s) => areCoordsEqual(s.coord, c.coordB));
@@ -2684,32 +2660,6 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                     stroke="#ffffff"
                     strokeWidth="1.5"
                   />
-                  {/* Conduit Label Pill */}
-                  {(isConnected || c.conduitIndex === 1 || c.conduitIndex === 3 || c.conduitIndex === 5) && (
-                    <g transform={`translate(${curveMidX}, ${curveMidY})`}>
-                      <rect
-                        x="-28"
-                        y="-8"
-                        width="56"
-                        height="16"
-                        rx="8"
-                        fill="#0f172a"
-                        stroke={isConnected ? '#a855f7' : '#475569'}
-                        strokeWidth="1.2"
-                      />
-                      <text
-                        x="0"
-                        y="3"
-                        textAnchor="middle"
-                        fill={isConnected ? '#e9d5ff' : '#94a3b8'}
-                        fontSize="8"
-                        fontWeight="bold"
-                        fontFamily="monospace"
-                      >
-                        {`CONDUIT ${c.conduitIndex}`}
-                      </text>
-                    </g>
-                  )}
                 </g>
               );
             })}

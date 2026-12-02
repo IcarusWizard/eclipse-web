@@ -32,6 +32,41 @@ export function findLastUnreadMessageIndex(
   return messages.length - 1;
 }
 
+export const CHAT_INPUT_LINE_HEIGHT_PX = 18;
+export const CHAT_INPUT_VERTICAL_PADDING_PX = 12; // py-1.5 (6px top + 6px bottom)
+export const CHAT_INPUT_BORDER_PX = 2; // 1px top + 1px bottom
+export const CHAT_INPUT_MAX_LINES = 5;
+export const CHAT_INPUT_MIN_HEIGHT_PX =
+  CHAT_INPUT_LINE_HEIGHT_PX + CHAT_INPUT_VERTICAL_PADDING_PX + CHAT_INPUT_BORDER_PX;
+export const CHAT_INPUT_MAX_HEIGHT_PX =
+  CHAT_INPUT_LINE_HEIGHT_PX * CHAT_INPUT_MAX_LINES +
+  CHAT_INPUT_VERTICAL_PADDING_PX +
+  CHAT_INPUT_BORDER_PX;
+
+export function resolveChatComposerKeyAction(
+  key: string,
+  shiftKey: boolean,
+  isComposing = false
+): 'submit' | 'newline' | 'noop' {
+  if (key !== 'Enter' || isComposing) return 'noop';
+  return shiftKey ? 'newline' : 'submit';
+}
+
+export function computeChatTextareaMetrics(
+  scrollHeight: number,
+  borderVerticalPx = CHAT_INPUT_BORDER_PX
+): { heightPx: number; isScrollable: boolean } {
+  const desiredHeight = Math.ceil(scrollHeight + borderVerticalPx);
+  const heightPx = Math.max(
+    CHAT_INPUT_MIN_HEIGHT_PX,
+    Math.min(desiredHeight, CHAT_INPUT_MAX_HEIGHT_PX)
+  );
+  return {
+    heightPx,
+    isScrollable: desiredHeight > CHAT_INPUT_MAX_HEIGHT_PX,
+  };
+}
+
 interface GameChatDrawerProps {
   messages?: ChatMessage[];
   onSendMessage: (text: string) => void;
@@ -106,7 +141,7 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
 
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messageRowRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const wasOpenRef = useRef<boolean>(false);
   const justSentRef = useRef<boolean>(false);
   const pendingOpenScrollIdxRef = useRef<number | null>(
@@ -207,8 +242,18 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
     }
   }, [messages.length, isOpen]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  // Auto-grow the multi-line chat composer up to 5 lines, then enable vertical scrolling
+  useIsomorphicLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!isOpen || !el) return;
+    const borderPx = Math.max(0, el.offsetHeight - el.clientHeight) || CHAT_INPUT_BORDER_PX;
+    el.style.height = 'auto';
+    const { heightPx, isScrollable } = computeChatTextareaMetrics(el.scrollHeight, borderPx);
+    el.style.height = `${heightPx}px`;
+    el.style.overflowY = isScrollable ? 'auto' : 'hidden';
+  }, [inputText, isOpen, isExpanded]);
+
+  const submitMessage = () => {
     const trimmed = inputText.trim();
     if (!trimmed) return;
     justSentRef.current = true;
@@ -220,6 +265,23 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
         messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
       }
     }, 0);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitMessage();
+  };
+
+  const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const action = resolveChatComposerKeyAction(
+      e.key,
+      e.shiftKey,
+      Boolean(e.nativeEvent.isComposing) || e.keyCode === 229
+    );
+    if (action === 'submit') {
+      e.preventDefault();
+      submitMessage();
+    }
   };
 
   const showDates = useMemo(() => spansMultipleDays(messages.map((m) => m.timestamp)), [messages]);
@@ -353,7 +415,7 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
                         <span className="font-semibold text-slate-300">
                           {`(${displaySenderName}):`}
                         </span>{' '}
-                        <span className="text-slate-100 font-normal selection:bg-cyan-500/30">
+                        <span className="text-slate-100 font-normal selection:bg-cyan-500/30 whitespace-pre-wrap">
                           {msg.text}
                         </span>
                       </div>
@@ -376,16 +438,22 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
           {/* Text Input Area */}
           <form
             onSubmit={handleSubmit}
-            className="mt-2 pt-2 border-t border-slate-800 flex items-center gap-1.5"
+            className="mt-2 pt-2 border-t border-slate-800 flex items-end gap-1.5"
           >
-            <input
+            <textarea
               ref={inputRef}
-              type="text"
+              data-testid="chat-input-textarea"
+              rows={1}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder={l('Type message and hit Enter...', '输入消息并按回车发送...')}
-              maxLength={500}
-              className="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition-all"
+              onKeyDown={handleComposerKeyDown}
+              placeholder={l('Type message (Shift+Enter for new line)...', '输入消息（Shift+Enter 换行）...')}
+              maxLength={2000}
+              style={{
+                minHeight: `${CHAT_INPUT_MIN_HEIGHT_PX}px`,
+                maxHeight: `${CHAT_INPUT_MAX_HEIGHT_PX}px`,
+              }}
+              className="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs leading-[18px] text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition-colors resize-none overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words scrollbar-thin"
             />
             <button
               type="submit"
@@ -398,8 +466,8 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
           </form>
 
           {/* Chatting As Hint */}
-          <div className="text-[10px] text-slate-500 mt-1 px-1 flex items-center justify-between font-mono">
-            <span className="truncate mr-2">
+          <div className="text-[10px] text-slate-500 mt-1 px-1 flex items-center justify-between gap-2 font-mono">
+            <span className="truncate">
               {l('Chatting as:', '发言身份：')}{' '}
               {isBlackFaction(currentSenderFactionName, currentSenderFactionColor) ? (
                 <strong
@@ -419,7 +487,9 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
                 </strong>
               )}
             </span>
-            <span className="shrink-0 text-slate-600">{l('Enter to send', '回车发送')}</span>
+            <span className="shrink-0 text-slate-600">
+              {l('Enter send • Shift+Enter newline', '回车发送 • Shift+Enter 换行')}
+            </span>
           </div>
         </div>
       )}

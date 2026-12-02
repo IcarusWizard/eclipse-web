@@ -1115,24 +1115,39 @@ function applyHolyCommunionEndOfTurn(
 }
 
 /**
+ * Returns true once every non-eliminated player has passed for the current round.
+ * Official Eclipse: Second Dawn rule (p. 14): the Action Phase ends immediately once all
+ * players have passed — no further Reactions may be taken.
+ */
+function haveAllActivePlayersPassed(state: GameState, activePlayers: PlayerState[]): boolean {
+  return (
+    activePlayers.length > 0 &&
+    activePlayers.every((p) => p.hasPassed || state.passedPlayerIds.includes(p.id))
+  );
+}
+
+function transitionActionPhaseToCombat(state: GameState): void {
+  state.log.unshift({
+    id: `log_${Date.now()}_combat_all_passed`,
+    timestamp: Date.now(),
+    round: state.round,
+    phase: state.phase,
+    message: `All commanders have passed! Proceeding to Combat Phase.`,
+    type: 'system',
+  });
+  state.phase = 'COMBAT_PHASE';
+  state.resolvedCombatSectorIds = [];
+  checkAndTriggerCombat(state);
+}
+
+/**
  * Advances the active player index, automatically executing reaction passes for players who have
  * enabled autoPassReactions and are NOT invaded by another player.
  */
 export function advanceTurnOrAutoPass(state: GameState, checkCurrentPlayerFirst: boolean = false): void {
   const activePlayers = state.players.filter((p) => !p.isEliminated);
-  const allPassedConsecutively = (state.consecutivePasses || 0) >= activePlayers.length;
-  if (allPassedConsecutively) {
-    state.log.unshift({
-      id: `log_${Date.now()}_combat_all_passed`,
-      timestamp: Date.now(),
-      round: state.round,
-      phase: state.phase,
-      message: `All commanders have passed consecutively! Proceeding to Combat Phase.`,
-      type: 'system',
-    });
-    state.phase = 'COMBAT_PHASE';
-    state.resolvedCombatSectorIds = [];
-    checkAndTriggerCombat(state);
+  if (haveAllActivePlayersPassed(state, activePlayers)) {
+    transitionActionPhaseToCombat(state);
     return;
   }
 
@@ -1211,18 +1226,8 @@ export function advanceTurnOrAutoPass(state: GameState, checkCurrentPlayerFirst:
       }
 
       state.consecutivePasses = (state.consecutivePasses || 0) + 1;
-      if ((state.consecutivePasses || 0) >= activePlayers.length) {
-        state.log.unshift({
-          id: `log_${Date.now()}_combat_all_passed`,
-          timestamp: Date.now(),
-          round: state.round,
-          phase: state.phase,
-          message: `All commanders have passed consecutively! Proceeding to Combat Phase.`,
-          type: 'system',
-        });
-        state.phase = 'COMBAT_PHASE';
-        state.resolvedCombatSectorIds = [];
-        checkAndTriggerCombat(state);
+      if (haveAllActivePlayersPassed(state, activePlayers) || (state.consecutivePasses || 0) >= activePlayers.length) {
+        transitionActionPhaseToCombat(state);
         return;
       }
 
@@ -1261,18 +1266,8 @@ export function advanceTurnOrAutoPass(state: GameState, checkCurrentPlayerFirst:
       type: 'system',
     });
 
-    if ((state.consecutivePasses || 0) >= activePlayers.length) {
-      state.log.unshift({
-        id: `log_${Date.now()}_combat_all_passed`,
-        timestamp: Date.now(),
-        round: state.round,
-        phase: state.phase,
-        message: `All commanders have passed consecutively! Proceeding to Combat Phase.`,
-        type: 'system',
-      });
-      state.phase = 'COMBAT_PHASE';
-      state.resolvedCombatSectorIds = [];
-      checkAndTriggerCombat(state);
+    if (haveAllActivePlayersPassed(state, activePlayers) || (state.consecutivePasses || 0) >= activePlayers.length) {
+      transitionActionPhaseToCombat(state);
       return;
     }
 
