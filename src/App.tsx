@@ -116,6 +116,7 @@ import {
   leaveTable,
   pingTablePresence,
   fetchTablePresence,
+  reportServiceVisit,
 } from './engine/rules/persistence';
 import {
   isClientOutdated,
@@ -1125,6 +1126,21 @@ const AppContent: React.FC = () => {
   }, [inGame, state.id]);
 
   const [onlineByUserId, setOnlineByUserId] = useState<Record<string, boolean> | undefined>(undefined);
+
+  // Record service visit whenever the app opens, the active user changes, or the user enters a table
+  useEffect(() => {
+    const path =
+      typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}`
+        : '/';
+    void reportServiceVisit({
+      userId: currentUser?.id,
+      username: currentUser?.username,
+      displayName: currentUser?.name,
+      path,
+      ...(inGame && state.id ? { tableId: state.id, tableNumber: getTableNumber(state) } : {}),
+    });
+  }, [inGame, state.id, currentUser?.id, currentUser?.username, currentUser?.name]);
 
   // Active Player Presence Heartbeat (pings server every 20s while tab is open and syncs table member online map)
   useEffect(() => {
@@ -4877,6 +4893,7 @@ const AppContent: React.FC = () => {
         <ShipBlueprintEditor
           player={viewedPlayer}
           activeExpansions={state.expansions}
+          neutralShipBlueprints={state.neutralShipBlueprints}
           initialShipType={blueprintShipType}
           pulsarSectorId={activePulsarSectorId ?? undefined}
           readOnly={!canActForPlayer(viewedPlayer.id) || isActionsLocked}

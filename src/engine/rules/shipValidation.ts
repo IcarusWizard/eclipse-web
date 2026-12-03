@@ -1450,3 +1450,129 @@ export function getBaseBuildItemCost(
 
   return cost;
 }
+
+/**
+ * Returns the initial (printed) ShipPart on a faction's starting blueprint slot (or null if empty).
+ */
+export function getInitialBlueprintSlotPart(
+  factionId: string,
+  shipType: ShipType,
+  slotIndex: number,
+  activeExpansions?: string[],
+  neutralShipBlueprints?: Partial<NeutralShipConfig>
+): ShipPart | null {
+  const initialBps = createFactionBlueprints(factionId, activeExpansions, neutralShipBlueprints);
+  const initialBp = initialBps[shipType];
+  if (!initialBp || slotIndex < 0 || slotIndex >= initialBp.slots.length) {
+    return null;
+  }
+  const part = initialBp.slots[slotIndex] || null;
+  return part ? getEffectiveShipPart(part, activeExpansions) : null;
+}
+
+export interface ResolvedUpgradeSlotOutcome {
+  valid: boolean;
+  error?: string;
+  resolvedPart: ShipPart | null;
+  isModified: boolean;
+  isFreeRemoval: boolean;
+}
+
+/**
+ * Resolves a single UPGRADE slot edit under official Eclipse rules:
+ * - Removing a previously upgraded non-initial part (requestedPartId === null or initial part ID)
+ *   restores the initial blueprint component on that spot (or empty if initially empty) without costing an activation.
+ * - Initial blueprint components currently sitting on their printed spot cannot be cleared to empty.
+ */
+export function resolveUpgradeSlotChange(
+  factionId: string,
+  shipType: ShipType,
+  slotIndex: number,
+  currentPart: ShipPart | null,
+  requestedPartId: string | null,
+  activeExpansions?: string[],
+  neutralShipBlueprints?: Partial<NeutralShipConfig>
+): ResolvedUpgradeSlotOutcome {
+  const currentPartId = currentPart?.id || null;
+  const initialPart = getInitialBlueprintSlotPart(
+    factionId,
+    shipType,
+    slotIndex,
+    activeExpansions,
+    neutralShipBlueprints
+  );
+  const initialPartId = initialPart?.id || null;
+
+  if (currentPartId === 'shift_port' && requestedPartId !== 'shift_port') {
+    return {
+      valid: false,
+      error: `Shift Port slot on ${shipType.toUpperCase()} is an innate system component and cannot be removed or overwritten.`,
+      resolvedPart: currentPart,
+      isModified: false,
+      isFreeRemoval: false,
+    };
+  }
+
+  if (requestedPartId === null) {
+    if (currentPartId === initialPartId) {
+      if (initialPartId === null) {
+        return {
+          valid: true,
+          resolvedPart: null,
+          isModified: false,
+          isFreeRemoval: false,
+        };
+      }
+      return {
+        valid: false,
+        error: `Cannot remove an initial blueprint part (${currentPart?.name || initialPartId}). Replace it using an Upgrade activation instead.`,
+        resolvedPart: currentPart,
+        isModified: false,
+        isFreeRemoval: false,
+      };
+    }
+    return {
+      valid: true,
+      resolvedPart: initialPart,
+      isModified: true,
+      isFreeRemoval: true,
+    };
+  }
+
+  const rawPart = SHIP_PARTS[requestedPartId];
+  if (!rawPart) {
+    return {
+      valid: false,
+      error: `Unknown ship part ${requestedPartId}.`,
+      resolvedPart: currentPart,
+      isModified: false,
+      isFreeRemoval: false,
+    };
+  }
+
+  const resolvedPart = getEffectiveShipPart(rawPart, activeExpansions);
+  if (currentPartId === requestedPartId) {
+    return {
+      valid: true,
+      resolvedPart,
+      isModified: false,
+      isFreeRemoval: false,
+    };
+  }
+
+  if (requestedPartId === initialPartId) {
+    return {
+      valid: true,
+      resolvedPart: initialPart,
+      isModified: true,
+      isFreeRemoval: true,
+    };
+  }
+
+  return {
+    valid: true,
+    resolvedPart,
+    isModified: true,
+    isFreeRemoval: false,
+  };
+}

@@ -270,6 +270,7 @@ export interface ShipBlueprintSlotsLayoutProps {
   selectedSlotIndex?: number | null;
   onSelectSlot?: (index: number) => void;
   modifiedSlotIndices?: number[];
+  removableSlotIndices?: number[];
   onRevertSlot?: (index: number) => void;
   onClearSlot?: (index: number) => void;
   onClearExternalPart?: (extIndex: number) => void;
@@ -295,6 +296,7 @@ export const ShipBlueprintSlotsLayout: React.FC<ShipBlueprintSlotsLayoutProps> =
   selectedSlotIndex = null,
   onSelectSlot,
   modifiedSlotIndices = [],
+  removableSlotIndices,
   onRevertSlot,
   onClearSlot,
   onClearExternalPart,
@@ -495,14 +497,14 @@ export const ShipBlueprintSlotsLayout: React.FC<ShipBlueprintSlotsLayoutProps> =
                         <RotateCcw className="w-2.5 h-2.5" />
                       </button>
                     )}
-                    {onClearSlot && (
+                    {onClearSlot && (removableSlotIndices === undefined || removableSlotIndices.includes(idx)) && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           onClearSlot(idx);
                         }}
-                        className="text-slate-400 hover:text-rose-400 p-0.5 bg-slate-950/80 rounded-full"
+                        className="text-slate-400 hover:text-rose-400 p-0.5 bg-slate-950/80 rounded-full cursor-pointer"
                         title="Remove part"
                       >
                         <Trash2 className="w-2.5 h-2.5" />

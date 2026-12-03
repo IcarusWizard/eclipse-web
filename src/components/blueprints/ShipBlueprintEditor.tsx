@@ -12,7 +12,10 @@ import {
   MegaWarModularGroupId,
   getDefaultModularGroupForShip,
   inferModularExternalGroup,
+  getInitialBlueprintSlotPart,
+  MEGA_WAR_MODULAR_STRIP_SPECS,
 } from '../../engine/rules/shipValidation';
+import type { NeutralShipConfig } from '../../engine/rules/neutralShips';
 import { SHIP_PARTS, ALL_ANCIENT_PART_IDS as ANCIENT_PART_IDS, getEffectiveShipPart } from '../../engine/rules/partData';
 import { getMaxUpgradeActivations, hasSentinelReactStarbaseBonus } from '../../engine/rules/gameReducer';
 import { MidasTouchBanner } from '../common/MidasTouchBanner';
@@ -41,6 +44,7 @@ import { translateShipType, translatePartName } from '../../i18n/catalogTranslat
 interface ShipBlueprintEditorProps {
   player: PlayerState;
   activeExpansions?: string[];
+  neutralShipBlueprints?: Partial<NeutralShipConfig>;
   initialShipType?: ShipType;
   pulsarSectorId?: string;
   onSaveBlueprint: (
@@ -65,6 +69,7 @@ interface ShipBlueprintEditorProps {
 export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
   player,
   activeExpansions,
+  neutralShipBlueprints,
   initialShipType,
   pulsarSectorId,
   onSaveBlueprint,
@@ -234,6 +239,7 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
       slotIndex: number;
       oldPart: ShipPart | null;
       newPart: ShipPart | null;
+      isFreeRemoval: boolean;
       isExternal?: boolean;
       modularGroupId?: MegaWarModularGroupId;
     }[] = [];
@@ -251,11 +257,20 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
             if (seenCanonicalKeys.has(key)) continue;
             seenCanonicalKeys.add(key);
           }
+          const initialPart = getInitialBlueprintSlotPart(
+            player.faction.id,
+            st,
+            i,
+            activeExpansions,
+            neutralShipBlueprints
+          );
+          const initialId = initialPart?.id || null;
           list.push({
             shipType: st,
             slotIndex: i,
             oldPart: origSlots[i] || null,
             newPart: curSlots[i] || null,
+            isFreeRemoval: curId === initialId,
           });
         }
       }
@@ -272,6 +287,7 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
             slotIndex: -1,
             oldPart: origExt[0] || null,
             newPart: curExt[0] || null,
+            isFreeRemoval: curExtId === null,
             isExternal: true,
           });
         }
@@ -295,6 +311,7 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
         slotIndex: -1,
         oldPart: origExtPart,
         newPart: curExtPart,
+        isFreeRemoval: curExtPart === null,
         isExternal: true,
         modularGroupId: draftExternalGroup || origExternalGroup || undefined,
       });
@@ -305,25 +322,30 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
     draftBlueprints,
     draftExternalParts,
     player.blueprints,
+    player.faction.id,
+    activeExpansions,
+    neutralShipBlueprints,
     availableShipTypes,
     isModularFaction,
     origExternalGroup,
     draftExternalGroup,
   ]);
 
+  const activationModifications = modifiedSlots.filter((m) => !m.isFreeRemoval);
+  const removalCount = modifiedSlots.length - activationModifications.length;
   const hasFreeAncientActivation =
     player.faction.id === 'children_of_light' &&
     !isPulsarActive &&
     !isJotunnDreadnoughtUpgrade &&
     !player.hasPassed;
-  const ancientModifiedCount = modifiedSlots.filter((m) => m.shipType === 'ancient').length;
-  const nonStarbaseModifiedCount = modifiedSlots.filter((m) => m.shipType !== 'starbase').length;
+  const ancientModifiedCount = activationModifications.filter((m) => m.shipType === 'ancient').length;
+  const nonStarbaseModifiedCount = activationModifications.filter((m) => m.shipType !== 'starbase').length;
   const freeAncientUsed = hasFreeAncientActivation ? Math.min(1, ancientModifiedCount) : 0;
-  const usedActivations = modifiedSlots.length - freeAncientUsed;
+  const usedActivations = activationModifications.length - freeAncientUsed;
   const remainingActivations = Math.max(0, maxUpgrades - usedActivations);
   const remainingForShip = (shipType: ShipType): number => {
     if (hasSentinelReactBonus) {
-      const totalRem = Math.max(0, 2 - modifiedSlots.length);
+      const totalRem = Math.max(0, 2 - activationModifications.length);
       if (shipType === 'starbase') return totalRem;
       return Math.min(totalRem, Math.max(0, 1 - nonStarbaseModifiedCount));
     }
@@ -365,11 +387,62 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
 
   const isSlotModified = (shipType: ShipType, slotIndex: number): boolean => {
     if (!isModularFaction) {
-      return modifiedSlots.some((m) => m.shipType === shipType && m.slotIndex === slotIndex && !m.isExternal);
+      return activationModifications.some(
+        (m) => m.shipType === shipType && m.slotIndex === slotIndex && !m.isExternal
+      );
     }
     const targetKey = getCanonicalModularSlotKey(shipType, slotIndex);
-    return modifiedSlots.some((m) => !m.isExternal && getCanonicalModularSlotKey(m.shipType, m.slotIndex) === targetKey);
+    return activationModifications.some(
+      (m) => !m.isExternal && getCanonicalModularSlotKey(m.shipType, m.slotIndex) === targetKey
+    );
   };
+
+  const isSlotDraftChanged = (shipType: ShipType, slotIndex: number): boolean => {
+    if (!isModularFaction) {
+      return modifiedSlots.some(
+        (m) => m.shipType === shipType && m.slotIndex === slotIndex && !m.isExternal
+      );
+    }
+    const targetKey = getCanonicalModularSlotKey(shipType, slotIndex);
+    return modifiedSlots.some(
+      (m) => !m.isExternal && getCanonicalModularSlotKey(m.shipType, m.slotIndex) === targetKey
+    );
+  };
+
+  const isSlotRemovable = (shipType: ShipType, slotIndex: number): boolean => {
+    const curPart = draftBlueprints[shipType]?.[slotIndex] || null;
+    if (!curPart || curPart.id === 'shift_port') return false;
+    const initialPart = getInitialBlueprintSlotPart(
+      player.faction.id,
+      shipType,
+      slotIndex,
+      activeExpansions,
+      neutralShipBlueprints
+    );
+    return curPart.id !== (initialPart?.id || null);
+  };
+
+  const removableCanonicalKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (!isModularFaction) return keys;
+    for (const spec of MEGA_WAR_MODULAR_STRIP_SPECS) {
+      const st = spec.representativeShipType;
+      const idx = spec.representativeSlotIndex;
+      const curPart = draftBlueprints[st]?.[idx] || null;
+      if (!curPart || curPart.id === 'shift_port') continue;
+      const initialPart = getInitialBlueprintSlotPart(
+        player.faction.id,
+        st,
+        idx,
+        activeExpansions,
+        neutralShipBlueprints
+      );
+      if (curPart.id !== (initialPart?.id || null)) {
+        keys.add(getCanonicalModularSlotKey(st, idx));
+      }
+    }
+    return keys;
+  }, [isModularFaction, draftBlueprints, player.faction.id, activeExpansions, neutralShipBlueprints]);
 
   const modifiedCanonicalKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -424,10 +497,10 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
   const wouldViolateBattleFocus = (shipType: ShipType, slotIndex: number, isExternal?: boolean): boolean => {
     if (!isBattleFocusFaction) return false;
     const alreadyModifiedSameSlot = isExternal
-      ? modifiedSlots.some((m) => m.shipType === shipType && m.isExternal)
+      ? activationModifications.some((m) => m.shipType === shipType && m.isExternal)
       : isSlotModified(shipType, slotIndex);
     if (alreadyModifiedSameSlot) return false;
-    return modifiedSlots.some((m) => m.shipType === shipType);
+    return activationModifications.some((m) => m.shipType === shipType);
   };
 
   const handleInstallPart = (part: ShipPart) => {
@@ -450,11 +523,15 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
   const handleClearSlot = (index: number, shipTypeOverride?: ShipType) => {
     const targetShip = shipTypeOverride ?? activeShipType;
     if (readOnly) return;
-    if (player.blueprints[targetShip]?.slots[index]?.id === 'shift_port') return;
-    if (wouldViolateBattleFocus(targetShip, index)) return;
-    if (!isSlotModified(targetShip, index) && !canModifyShipType(targetShip)) return;
-
-    applyDraftSlotUpdate(targetShip, index, null);
+    if (!isSlotRemovable(targetShip, index)) return;
+    const initialPart = getInitialBlueprintSlotPart(
+      player.faction.id,
+      targetShip,
+      index,
+      activeExpansions,
+      neutralShipBlueprints
+    );
+    applyDraftSlotUpdate(targetShip, index, initialPart);
     if (targetShip === activeShipType && selectedSlotIndex === index) {
       setSelectedSlotIndex(null);
     }
@@ -498,10 +575,6 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
 
   const handleDetachExternalPart = () => {
     if (readOnly) return;
-    const isCurrentlyModified = isModularFaction
-      ? modifiedSlots.some((m) => m.isExternal)
-      : modifiedSlots.some((m) => m.shipType === activeShipType && m.isExternal);
-    if (!isCurrentlyModified && remainingActivations <= 0) return;
 
     if (isModularFaction) {
       setDraftExternalParts((prev) => {
@@ -541,20 +614,22 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
 
   const [showUnusedWarning, setShowUnusedWarning] = useState(false);
 
+  const buildUpgradesPayload = () =>
+    modifiedSlots.map((m) => ({
+      shipType: m.shipType,
+      slotIndex: m.slotIndex,
+      partId: m.isFreeRemoval ? null : m.newPart?.id || null,
+      isExternal: m.isExternal,
+      modularGroupId: m.modularGroupId,
+    }));
+
   const handleSave = () => {
     if (readOnly || modifiedSlots.length === 0 || usedActivations > maxUpgrades || !allModifiedShipsValid) return;
     if (usedActivations < maxUpgrades && !showUnusedWarning) {
       setShowUnusedWarning(true);
       return;
     }
-    const upgradesToApply = modifiedSlots.map((m) => ({
-      shipType: m.shipType,
-      slotIndex: m.slotIndex,
-      partId: m.newPart?.id || null,
-      isExternal: m.isExternal,
-      modularGroupId: m.modularGroupId,
-    }));
-    onSaveBlueprint(upgradesToApply, pulsarSectorId, effectiveMidasTouch || undefined, effectiveJotunnTarget);
+    onSaveBlueprint(buildUpgradesPayload(), pulsarSectorId, effectiveMidasTouch || undefined, effectiveJotunnTarget);
   };
 
   return (
@@ -869,6 +944,7 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
                   activeShipType={activeShipType}
                   selectedSlotIndex={selectedSlotIndex}
                   modifiedCanonicalKeys={modifiedCanonicalKeys}
+                  removableCanonicalKeys={removableCanonicalKeys}
                   canModifyMore={remainingActivations > 0}
                   hasMuonSourceAvailable={availableParts.some((p) => p.id === 'muon_source')}
                   externalModified={modifiedSlots.some((m) => m.isExternal)}
@@ -963,14 +1039,13 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
                     }
                   }}
                   modifiedSlotIndices={currentSlots
-                    .map((_, idx) => (isSlotModified(activeShipType, idx) ? idx : -1))
+                    .map((_, idx) => (isSlotDraftChanged(activeShipType, idx) ? idx : -1))
+                    .filter((idx) => idx !== -1)}
+                  removableSlotIndices={currentSlots
+                    .map((_, idx) => (isSlotRemovable(activeShipType, idx) ? idx : -1))
                     .filter((idx) => idx !== -1)}
                   onRevertSlot={(idx) => handleRevertSlot(idx)}
-                  onClearSlot={(idx) => {
-                    if (isSlotModified(activeShipType, idx) || remainingForActiveShip > 0) {
-                      handleClearSlot(idx);
-                    }
-                  }}
+                  onClearSlot={(idx) => handleClearSlot(idx)}
                   onClearExternalPart={() => handleDetachExternalPart()}
                   canModify={remainingForActiveShip > 0}
                   size="lg"
@@ -996,8 +1071,7 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
                         ) : null;
                       })()}
                     </div>
-                    {(remainingActivations > 0 ||
-                      modifiedSlots.some((m) => (isModularFaction ? m.isExternal : m.shipType === activeShipType && m.isExternal))) && (
+                    {!readOnly && (
                       <button
                         type="button"
                         onClick={handleDetachExternalPart}
@@ -1197,13 +1271,27 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
               <span className="text-rose-400 flex items-center gap-1">
                 <AlertTriangle className="w-4 h-4" /> {l('Cannot save with validation errors on blueprints', '蓝图存在合法性错误，无法保存')}
               </span>
-            ) : usedActivations > 0 ? (
+            ) : usedActivations > 0 || removalCount > 0 ? (
               <span className="text-emerald-400 flex items-center gap-1">
-                <CheckCircle2 className="w-4 h-4" /> {l(`${usedActivations} valid upgrade modification${usedActivations > 1 ? 's' : ''} drafted`, `已拟定 ${usedActivations} 项合法升级方案`)}
+                <CheckCircle2 className="w-4 h-4" />{' '}
+                {usedActivations > 0 && removalCount > 0
+                  ? l(
+                      `${usedActivations} upgrade${usedActivations > 1 ? 's' : ''} + ${removalCount} free removal${removalCount > 1 ? 's' : ''} drafted`,
+                      `已拟定 ${usedActivations} 项升级 + ${removalCount} 项免费移除`
+                    )
+                  : usedActivations > 0
+                  ? l(
+                      `${usedActivations} valid upgrade modification${usedActivations > 1 ? 's' : ''} drafted`,
+                      `已拟定 ${usedActivations} 项合法升级方案`
+                    )
+                  : l(
+                      `${removalCount} free part removal${removalCount > 1 ? 's' : ''} drafted (0 activations)`,
+                      `已拟定 ${removalCount} 项免费移除（消耗 0 次升级）`
+                    )}
               </span>
             ) : (
               <span className="text-slate-400 flex items-center gap-1">
-                {l(`Make up to ${maxUpgrades} component upgrades to activate`, `最多可进行 ${maxUpgrades} 处部件升级`)}
+                {l(`Make up to ${maxUpgrades} component upgrades to activate (removals are free)`, `最多可进行 ${maxUpgrades} 处部件升级（移除非初始部件免费）`)}
               </span>
             )}
           </div>
@@ -1231,8 +1319,10 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
             >
               {readOnly
                 ? l('Spectator Mode (Read Only)', '观战模式（只读）')
-                : usedActivations === 0
+                : modifiedSlots.length === 0
                 ? l(`Make Up to ${maxUpgrades} Upgrades`, `最多进行 ${maxUpgrades} 项升级`)
+                : usedActivations === 0
+                ? l(`Save ${removalCount} Removal${removalCount > 1 ? 's' : ''}`, `保存 ${removalCount} 项移除`)
                 : effectiveJotunnTarget === 'build'
                 ? l(`Upgrade ${usedActivations} & Build Dreadnought ➔`, `升级 ${usedActivations} 项并建造无畏舰 ➔`)
                 : effectiveJotunnTarget === 'move'
@@ -1280,14 +1370,7 @@ export const ShipBlueprintEditor: React.FC<ShipBlueprintEditorProps> = ({
               type="button"
               onClick={() => {
                 setShowUnusedWarning(false);
-                const upgradesToApply = modifiedSlots.map((m) => ({
-                  shipType: m.shipType,
-                  slotIndex: m.slotIndex,
-                  partId: m.newPart?.id || null,
-                  isExternal: m.isExternal,
-                  modularGroupId: m.modularGroupId,
-                }));
-                onSaveBlueprint(upgradesToApply, pulsarSectorId, effectiveMidasTouch || undefined, effectiveJotunnTarget);
+                onSaveBlueprint(buildUpgradesPayload(), pulsarSectorId, effectiveMidasTouch || undefined, effectiveJotunnTarget);
               }}
               className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition shadow-lg shadow-cyan-950/50 cursor-pointer"
             >

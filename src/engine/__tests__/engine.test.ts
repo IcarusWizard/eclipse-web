@@ -37451,6 +37451,327 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       );
       expect(conquestHtmlB).toContain('BOMBARDMENT REPORT');
     });
+
+    it('325. allows removing any number of non-initial parts in UPGRADE for 0 activations, restores initial blueprint slots (e.g. Hull or Empty), forbids removing initial parts, and syncs ShipBlueprintEditor UI', async () => {
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { ShipBlueprintEditor } = await import('../../components/blueprints/ShipBlueprintEditor');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      // Terran Cruiser initial slots: [ion_cannon, electron_computer, hull, nuclear_source, nuclear_drive, null]
+      // 1. Initial blueprint parts CANNOT be removed
+      const tryRemoveInitialHull = executeAction(game, {
+        type: 'UPGRADE',
+        playerId: p1.id,
+        upgrades: [{ shipType: 'cruiser', slotIndex: 2, partId: null }],
+      });
+      expect(tryRemoveInitialHull.success).toBe(false);
+      expect(tryRemoveInitialHull.error).toContain('Cannot remove an initial blueprint part');
+
+      // 2. Untouched initial blueprint renders 0 Trash buttons in ShipBlueprintEditor
+      const initialEditorHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(ShipBlueprintEditor, {
+            player: p1,
+            initialShipType: 'cruiser',
+            onSaveBlueprint: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect((initialEditorHtml.match(/title="Remove part"/g) || []).length).toBe(0);
+
+      // 3. Upgrade 3 non-initial parts across Cruiser & Interceptor (e.g. Cruiser[2]=hull->electron_computer, Cruiser[5]=null->hull, Interceptor[3]=null->hull)
+      let st = executeAction(game, {
+        type: 'UPGRADE',
+        playerId: p1.id,
+        upgrades: [
+          { shipType: 'cruiser', slotIndex: 2, partId: 'electron_computer' },
+          { shipType: 'cruiser', slotIndex: 5, partId: 'hull' },
+        ],
+      }).newState;
+      st.activePlayerIndex = 0; // Give p1 another turn directly for test clarity
+      st = executeAction(st, {
+        type: 'UPGRADE',
+        playerId: p1.id,
+        upgrades: [{ shipType: 'interceptor', slotIndex: 3, partId: 'hull' }],
+      }).newState;
+      st.activePlayerIndex = 0;
+
+      // With 2 upgraded non-initial slots on Cruiser, Editor renders exactly 2 Remove buttons
+      const upgradedCruiserHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(ShipBlueprintEditor, {
+            player: st.players[0]!,
+            initialShipType: 'cruiser',
+            onSaveBlueprint: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect((upgradedCruiserHtml.match(/title="Remove part"/g) || []).length).toBe(2);
+
+      // 4. Player removes ALL 3 non-initial parts AND performs 2 new upgrades (total 5 edits on 2-activation limit!)
+      // Cruiser[2] (initially Hull) restores Hull; Cruiser[5] (initially Empty) restores null; Interceptor[3] restores null.
+      const combinedRes = executeAction(st, {
+        type: 'UPGRADE',
+        playerId: p1.id,
+        upgrades: [
+          { shipType: 'cruiser', slotIndex: 2, partId: null },
+          { shipType: 'cruiser', slotIndex: 5, partId: null },
+          { shipType: 'interceptor', slotIndex: 3, partId: null },
+          { shipType: 'cruiser', slotIndex: 0, partId: 'electron_computer' }, // replaces Ion Cannon (1 activation)
+          { shipType: 'interceptor', slotIndex: 0, partId: 'hull' }, // replaces Ion Cannon (2nd activation)
+        ],
+      });
+      expect(combinedRes.success).toBe(true);
+      const afterCruiser = combinedRes.newState.players[0]!.blueprints.cruiser;
+      const afterInt = combinedRes.newState.players[0]!.blueprints.interceptor;
+      expect(afterCruiser.slots[2]?.id).toBe('hull'); // Restored printed Hull!
+      expect(afterCruiser.slots[5]).toBeNull(); // Restored empty slot!
+      expect(afterInt.slots[3]).toBeNull(); // Restored empty slot!
+      expect(afterCruiser.slots[0]?.id).toBe('electron_computer');
+      expect(afterInt.slots[0]?.id).toBe('hull');
+
+      // 5. Pure-removal UPGRADE (2 removals, 0 activations) is valid even on a 1-activation Reaction Upgrade
+      const pureRemovalState = JSON.parse(JSON.stringify(combinedRes.newState));
+      pureRemovalState.activePlayerIndex = 0;
+      pureRemovalState.players[0]!.hasPassed = true; // maxUpgrade = 1
+      const pureRemovalRes = executeAction(pureRemovalState, {
+        type: 'UPGRADE',
+        playerId: p1.id,
+        upgrades: [
+          { shipType: 'cruiser', slotIndex: 0, partId: null },
+          { shipType: 'interceptor', slotIndex: 0, partId: null },
+        ],
+      });
+      expect(pureRemovalRes.success).toBe(true);
+      expect(pureRemovalRes.newState.players[0]!.blueprints.cruiser.slots[0]?.id).toBe('ion_cannon');
+      expect(pureRemovalRes.newState.players[0]!.blueprints.interceptor.slots[0]?.id).toBe('ion_cannon');
+    });
+
+    it('326. records normalized client IPs, deduplicates noisy session pings while keeping auth/join events, parses visitor JSONL logs, and renders Admin Visitor History UI', async () => {
+      const {
+        extractClientIp,
+        shouldRecordVisitorEvent,
+        formatVisitorLogLine,
+        parseVisitorHistoryLines,
+      } = await import('../rules/visitorLog');
+
+      // 1. IP extraction & normalization across proxy headers and IPv4-mapped IPv6 addresses
+      expect(
+        extractClientIp({ 'cf-connecting-ip': '203.0.113.9', 'x-forwarded-for': '10.0.0.1' }, '::ffff:127.0.0.1')
+      ).toBe('203.0.113.9');
+      expect(
+        extractClientIp({ 'x-forwarded-for': ' 198.51.100.42 , 10.0.0.2 ' }, '::ffff:127.0.0.1')
+      ).toBe('198.51.100.42');
+      expect(
+        extractClientIp({ 'x-real-ip': '192.0.2.7' }, '::ffff:127.0.0.1')
+      ).toBe('192.0.2.7');
+      expect(extractClientIp({}, '::ffff:172.18.0.5')).toBe('172.18.0.5');
+      expect(extractClientIp({}, undefined)).toBe('unknown');
+
+      // 2. Deduplication window skips noisy repeated pings, tracks identity changes, never skips auth/join events
+      const dedupeMap = new Map<string, number>();
+      const t0 = 1_700_000_000_000;
+      expect(
+        shouldRecordVisitorEvent(dedupeMap, { ip: '198.51.100.42', event: 'page_visit', path: '/' }, t0)
+      ).toBe(true);
+      // Repeated anonymous ping within 5 minutes is suppressed
+      expect(
+        shouldRecordVisitorEvent(dedupeMap, { ip: '198.51.100.42', event: 'page_visit', path: '/' }, t0 + 30_000)
+      ).toBe(false);
+      // Same IP after user logs in uses distinct userId key -> recorded
+      expect(
+        shouldRecordVisitorEvent(
+          dedupeMap,
+          { ip: '198.51.100.42', event: 'session_visit', userId: 'usr_alice', path: '/' },
+          t0 + 35_000
+        )
+      ).toBe(true);
+      // After dedupe window expires, page visit is recorded again
+      expect(
+        shouldRecordVisitorEvent(
+          dedupeMap,
+          { ip: '198.51.100.42', event: 'page_visit', path: '/' },
+          t0 + 5 * 60 * 1000 + 1
+        )
+      ).toBe(true);
+      // Auth & table join events are always recorded without suppression
+      expect(
+        shouldRecordVisitorEvent(dedupeMap, { ip: '198.51.100.42', event: 'login', userId: 'usr_alice' }, t0 + 1000)
+      ).toBe(true);
+      expect(
+        shouldRecordVisitorEvent(dedupeMap, { ip: '198.51.100.42', event: 'login', userId: 'usr_alice' }, t0 + 2000)
+      ).toBe(true);
+
+      // 3. JSONL serialization, newest-first sorting, search filtering, and limit
+      const rawJsonl = [
+        formatVisitorLogLine({
+          timestamp: t0,
+          isoTime: new Date(t0).toISOString(),
+          ip: '198.51.100.42',
+          event: 'page_visit',
+          path: '/',
+        }),
+        'not valid json',
+        formatVisitorLogLine({
+          timestamp: t0 + 2000,
+          isoTime: new Date(t0 + 2000).toISOString(),
+          ip: '203.0.113.88',
+          event: 'table_join',
+          userId: 'usr_bob',
+          username: 'bob',
+          displayName: 'Commander Bob',
+          tableId: 'tbl_192',
+          tableNumber: 192,
+        }),
+        formatVisitorLogLine({
+          timestamp: t0 + 1000,
+          isoTime: new Date(t0 + 1000).toISOString(),
+          ip: '198.51.100.42',
+          event: 'login',
+          userId: 'usr_alice',
+          username: 'alice',
+        }),
+      ].join('\n');
+
+      const allParsed = parseVisitorHistoryLines(rawJsonl);
+      expect(allParsed.length).toBe(3);
+      expect(allParsed[0]!.username).toBe('bob');
+      expect(allParsed[1]!.username).toBe('alice');
+      expect(allParsed[2]!.event).toBe('page_visit');
+
+      const bobOnly = parseVisitorHistoryLines(rawJsonl, { search: '203.0.113' });
+      expect(bobOnly.length).toBe(1);
+      expect(bobOnly[0]!.tableNumber).toBe(192);
+
+      const limited = parseVisitorHistoryLines(rawJsonl, { limit: 2 });
+      expect(limited.length).toBe(2);
+
+      // 4. UserLoginModal renders Visitor History section when viewed as Admin
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { UserLoginModal } = await import('../../components/auth/UserLoginModal');
+      const modalHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(UserLoginModal, {
+            isOpen: true,
+            onClose: () => {},
+            currentUser: {
+              id: 'admin_sys',
+              username: 'admin',
+              name: 'Administrator',
+              role: 'admin',
+              createdAt: t0,
+              lastActiveAt: t0,
+            },
+            onUserChanged: () => {},
+          })
+        )
+      );
+      expect(modalHtml).toContain('Visitor History');
+      expect(modalHtml).toContain('Filter by IP, user, event, or table');
+      expect(modalHtml).toContain('Last 24h');
+      expect(modalHtml).toContain('Last 7 days');
+    });
+
+    it('327. supports 24h/7d time-range filters and reverse tail-chunk UTF-8 scanning without reading old history', async () => {
+      const {
+        formatVisitorLogLine,
+        parseVisitorHistoryLines,
+        resolveVisitorRangeSinceTimestamp,
+        scanVisitorBytesReverse,
+      } = await import('../rules/visitorLog');
+
+      const now = 1_765_000_000_000;
+      const dayMs = 24 * 60 * 60 * 1000;
+      expect(resolveVisitorRangeSinceTimestamp('24h', now)).toBe(now - dayMs);
+      expect(resolveVisitorRangeSinceTimestamp('7d', now)).toBe(now - 7 * dayMs);
+      expect(resolveVisitorRangeSinceTimestamp('all', now)).toBeUndefined();
+
+      // Build chronological log spanning 10 days ago -> 1 hour ago, with multi-byte UTF-8 displayNames
+      const oldRecords = Array.from({ length: 8 }, (_, idx) =>
+        formatVisitorLogLine({
+          timestamp: now - 10 * dayMs + idx * 60_000,
+          isoTime: new Date(now - 10 * dayMs + idx * 60_000).toISOString(),
+          ip: `192.0.2.${idx + 1}`,
+          event: 'page_visit',
+          displayName: `十天前访客-${idx}`,
+          path: '/',
+        })
+      );
+      const weekRecord = formatVisitorLogLine({
+        timestamp: now - 3 * dayMs,
+        isoTime: new Date(now - 3 * dayMs).toISOString(),
+        ip: '198.51.100.7',
+        event: 'login',
+        userId: 'usr_week',
+        username: 'week_commander',
+        displayName: '星海指挥官',
+      });
+      const dayRecord = formatVisitorLogLine({
+        timestamp: now - 2 * 60 * 60 * 1000,
+        isoTime: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
+        ip: '203.0.113.24',
+        event: 'table_join',
+        userId: 'usr_today',
+        username: 'today_commander',
+        displayName: '今日先锋',
+        tableId: 'tbl_192',
+        tableNumber: 192,
+      });
+
+      const fullContent = [...oldRecords, weekRecord, dayRecord].join('\n') + '\n';
+      const bytes = new TextEncoder().encode(fullContent);
+
+      // parseVisitorHistoryLines respects sinceTimestamp
+      expect(
+        parseVisitorHistoryLines(fullContent, {
+          sinceTimestamp: resolveVisitorRangeSinceTimestamp('24h', now),
+        }).map((e) => e.username)
+      ).toEqual(['today_commander']);
+      expect(
+        parseVisitorHistoryLines(fullContent, {
+          sinceTimestamp: resolveVisitorRangeSinceTimestamp('7d', now),
+        }).map((e) => e.username)
+      ).toEqual(['today_commander', 'week_commander']);
+
+      // scanVisitorBytesReverse with tiny 64-byte chunks preserves multi-byte UTF-8 and stops early before old records
+      let readCalls = 0;
+      const tail24h = scanVisitorBytesReverse(
+        bytes.length,
+        (start, length) => {
+          readCalls++;
+          return bytes.subarray(start, start + length);
+        },
+        { sinceTimestamp: resolveVisitorRangeSinceTimestamp('24h', now) },
+        64
+      );
+      expect(tail24h.length).toBe(1);
+      expect(tail24h[0]!.displayName).toBe('今日先锋');
+      const totalPossibleChunks = Math.ceil(bytes.length / 64);
+      expect(readCalls).toBeLessThan(totalPossibleChunks);
+
+      // All-range scan reads everything cleanly and honors limit + search
+      const tailAllWeekUser = scanVisitorBytesReverse(
+        bytes.length,
+        (start, length) => bytes.subarray(start, start + length),
+        { search: '星海指挥官', sinceTimestamp: resolveVisitorRangeSinceTimestamp('7d', now) },
+        64
+      );
+      expect(tailAllWeekUser.length).toBe(1);
+      expect(tailAllWeekUser[0]!.username).toBe('week_commander');
+    });
   });
 });
 

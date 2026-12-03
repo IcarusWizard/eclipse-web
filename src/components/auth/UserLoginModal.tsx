@@ -10,6 +10,9 @@ import {
   isAdminConfigured,
   setupInitialAdmin,
   adminListUsers,
+  adminListVisitors,
+  VisitorLogEntry,
+  VisitorTimeRange,
   adminChangeUserPassword,
   adminChangeAdminPassword,
   logoutUser,
@@ -30,6 +33,8 @@ import {
   Mail,
   Bell,
   Save,
+  Globe,
+  Search,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
@@ -105,6 +110,10 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
   const [currentAdminPass, setCurrentAdminPass] = useState<string>('');
   const [newAdminPass, setNewAdminPass] = useState<string>('');
   const [isLoadingUsers, setIsLoadingUsers] = useState<boolean>(false);
+  const [visitorEntries, setVisitorEntries] = useState<VisitorLogEntry[]>([]);
+  const [visitorSearch, setVisitorSearch] = useState<string>('');
+  const [visitorRange, setVisitorRange] = useState<VisitorTimeRange>('24h');
+  const [isLoadingVisitors, setIsLoadingVisitors] = useState<boolean>(false);
 
   // Feedback states
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -138,11 +147,24 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
     }
   };
 
+  const loadVisitorHistory = async (
+    searchQuery = visitorSearch,
+    range: VisitorTimeRange = visitorRange
+  ) => {
+    setIsLoadingVisitors(true);
+    const res = await adminListVisitors(150, searchQuery, range);
+    setIsLoadingVisitors(false);
+    if (res.success && res.entries) {
+      setVisitorEntries(res.entries);
+    }
+  };
+
   useEffect(() => {
     if (activeTab === 'admin') {
       checkAdminConfig();
       if (currentUser.role === 'admin') {
         loadAdminUsers();
+        loadVisitorHistory();
       }
     }
   }, [currentUser.role, activeTab]);
@@ -1127,6 +1149,125 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                         <span>{isSubmitting ? 'Updating...' : 'Update Admin Password'}</span>
                       </button>
                     </form>
+                  </div>
+
+                  {/* Section 3: Service Visitor History */}
+                  <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>Visitor History ({visitorEntries.length})</span>
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => loadVisitorHistory()}
+                        disabled={isLoadingVisitors}
+                        className="text-[11px] text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-semibold"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isLoadingVisitors ? 'animate-spin' : ''}`} />
+                        <span>Refresh</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          { id: '24h', label: 'Last 24h' },
+                          { id: '7d', label: 'Last 7 days' },
+                          { id: 'all', label: 'All' },
+                        ] as Array<{ id: VisitorTimeRange; label: string }>
+                      ).map((opt) => {
+                        const active = visitorRange === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setVisitorRange(opt.id);
+                              loadVisitorHistory(visitorSearch, opt.id);
+                            }}
+                            disabled={isLoadingVisitors}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                              active
+                                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/60'
+                                : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-slate-200 hover:border-slate-600'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={visitorSearch}
+                          onChange={(e) => setVisitorSearch(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              loadVisitorHistory(e.currentTarget.value);
+                            }
+                          }}
+                          placeholder="Filter by IP, user, event, or table..."
+                          className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => loadVisitorHistory(visitorSearch)}
+                        disabled={isLoadingVisitors}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700"
+                      >
+                        Search
+                      </button>
+                    </div>
+
+                    <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                      {visitorEntries.length === 0 ? (
+                        <p className="text-xs text-slate-500 py-3 text-center">
+                          {isLoadingVisitors ? 'Loading visitor history...' : 'No visitor entries recorded yet.'}
+                        </p>
+                      ) : (
+                        visitorEntries.map((entry, idx) => {
+                          const userLabel =
+                            entry.username ||
+                            entry.displayName ||
+                            (entry.userId?.startsWith('guest_') ? `Guest (${entry.userId.slice(0, 12)})` : entry.userId) ||
+                            'Guest / Anonymous';
+                          const targetLabel =
+                            entry.tableNumber !== undefined
+                              ? `Table #${entry.tableNumber}`
+                              : entry.tableId
+                                ? `Table ${entry.tableId}`
+                                : entry.path || '/';
+                          return (
+                            <div
+                              key={`${entry.timestamp}-${entry.ip}-${idx}`}
+                              className="px-2.5 py-2 rounded-lg bg-slate-900/90 border border-slate-800/80 text-[11px] flex flex-col gap-1"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-mono text-cyan-300 font-semibold shrink-0">{entry.ip}</span>
+                                  <span className="text-slate-600">•</span>
+                                  <span className="text-slate-100 font-medium truncate">{userLabel}</span>
+                                </div>
+                                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 border border-slate-700/70 font-mono text-[10px] shrink-0">
+                                  {entry.event}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                                <span className="truncate font-mono">{targetLabel}</span>
+                                <span className="shrink-0">{new Date(entry.timestamp).toLocaleString()}</span>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
                 </div>
               )}

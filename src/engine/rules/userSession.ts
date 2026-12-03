@@ -1,5 +1,7 @@
 import { UserSession, UserRole, RegisteredUserProfile, StoredUserAccount } from '../types/user';
 import { generateSalt, hashPassword } from './passwordUtils';
+import type { VisitorLogEntry, VisitorTimeRange } from './visitorLog';
+export type { VisitorLogEntry, VisitorTimeRange };
 
 const USER_SESSION_KEY = 'eclipse_user_session';
 const REGISTERED_USERS_KEY = 'eclipse_registered_users';
@@ -531,6 +533,35 @@ export async function adminListUsers(): Promise<{ success: boolean; users?: Regi
   }));
   list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   return { success: true, users: list };
+}
+
+export async function adminListVisitors(
+  limit = 200,
+  search = '',
+  range: VisitorTimeRange = '24h'
+): Promise<{ success: boolean; entries?: VisitorLogEntry[]; error?: string }> {
+  try {
+    if (typeof fetch !== 'undefined') {
+      const params = new URLSearchParams();
+      params.set('limit', String(limit));
+      params.set('range', range);
+      if (search.trim()) {
+        params.set('search', search.trim());
+      }
+      const res = await fetch(`/api/auth/admin/visitors?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && Array.isArray(data.entries)) {
+          return { success: true, entries: data.entries };
+        }
+        return { success: false, error: data.error || 'Failed to load visitor history.' };
+      }
+      return { success: false, error: `Server returned status ${res.status}` };
+    }
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Network error while loading visitor history.' };
+  }
+  return { success: true, entries: [] };
 }
 
 /**

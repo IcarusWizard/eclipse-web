@@ -58,6 +58,7 @@ import {
   getShiftPortSlotIndex,
   STANDARD_SHIP_PART_IDS,
   getEligibleTechnoMagicParts,
+  resolveUpgradeSlotChange,
 } from './shipValidation';
 import { SHIP_PARTS, ANCIENT_PART_IDS, ALL_ANCIENT_PART_IDS, isSpiralPhase2, getShiftPortResolvedPart } from './partData';
 import { applyUpkeepPhase, abandonSectorForUpkeep, getIncomeForTrack, getUpkeepForDiscs, UPKEEP_TABLE, resolveCubeReturnTrack, getAllowedReturnTracksForPlanet, syncRemnantsOfRaArtifactWildSlots, getTradeRateForResource } from './economyEngine';
@@ -1570,6 +1571,7 @@ function validateDreadnoughtBonusUpgrade(
     return { valid: false, error: `Invalid slot index ${up.slotIndex} for Dreadnought.` };
   }
   const part = up.partId ? SHIP_PARTS[up.partId]! : null;
+  let resolvedPart = part;
   if (up.isExternal || up.slotIndex === -1) {
     if (part && part.id !== 'muon_source') {
       return { valid: false, error: `${part.name} cannot be placed outside the blueprint grid.` };
@@ -1579,15 +1581,23 @@ function validateDreadnoughtBonusUpgrade(
       return { valid: false, error: 'Dread Nought upgrade must modify a Dreadnought blueprint slot.' };
     }
   } else {
-    const currentPartId = bp.slots[up.slotIndex]?.id || null;
-    if (currentPartId === 'shift_port' && up.partId !== 'shift_port') {
-      return { valid: false, error: 'Shift Port slot is an innate system component and cannot be removed.' };
+    const outcome = resolveUpgradeSlotChange(
+      player.faction.id,
+      'dreadnought',
+      up.slotIndex,
+      bp.slots[up.slotIndex] || null,
+      up.partId,
+      expansions
+    );
+    if (!outcome.valid) {
+      return { valid: false, error: outcome.error };
     }
-    if (currentPartId === up.partId) {
+    if (!outcome.isModified) {
       return { valid: false, error: 'Dread Nought upgrade must modify a Dreadnought blueprint slot.' };
     }
+    resolvedPart = outcome.resolvedPart;
   }
-  const simBp = applyBlueprintSlotToBlueprint(bp, up);
+  const simBp = applyBlueprintSlotToBlueprint(bp, { ...up, partId: resolvedPart?.id || null });
   const stats = calculateBlueprintStats(simBp, expansions);
   if (!stats.isValid) {
     return { valid: false, error: `Illegal DREADNOUGHT blueprint: ${stats.errors.join(' ')}` };
@@ -1622,12 +1632,26 @@ function applyDreadnoughtBonusUpgrade(
       addLog(`🛠️ Dread Nought (+1 UPG): ${player.name} removed ${oldPart.name} from DREADNOUGHT (external).`, 'action');
     }
   } else {
-    const oldPart = bp.slots[up.slotIndex];
-    bp.slots[up.slotIndex] = part;
-    if (part && oldPart) {
-      addLog(`🛠️ Dread Nought (+1 UPG): ${player.name} installed ${part.name} on DREADNOUGHT (replaced ${oldPart.name}).`, 'action');
-    } else if (part) {
-      addLog(`🛠️ Dread Nought (+1 UPG): ${player.name} installed ${part.name} on DREADNOUGHT (Slot ${up.slotIndex + 1}).`, 'action');
+    const oldPart = bp.slots[up.slotIndex] || null;
+    const outcome = resolveUpgradeSlotChange(
+      player.faction.id,
+      'dreadnought',
+      up.slotIndex,
+      oldPart,
+      up.partId
+    );
+    const resolvedPart = outcome.resolvedPart;
+    bp.slots[up.slotIndex] = resolvedPart;
+    if (outcome.isFreeRemoval) {
+      if (resolvedPart && oldPart) {
+        addLog(`🛠️ Dread Nought (+1 UPG): ${player.name} removed ${oldPart.name} from DREADNOUGHT (restored ${resolvedPart.name}).`, 'action');
+      } else if (oldPart) {
+        addLog(`🛠️ Dread Nought (+1 UPG): ${player.name} removed ${oldPart.name} from DREADNOUGHT.`, 'action');
+      }
+    } else if (resolvedPart && oldPart) {
+      addLog(`🛠️ Dread Nought (+1 UPG): ${player.name} installed ${resolvedPart.name} on DREADNOUGHT (replaced ${oldPart.name}).`, 'action');
+    } else if (resolvedPart) {
+      addLog(`🛠️ Dread Nought (+1 UPG): ${player.name} installed ${resolvedPart.name} on DREADNOUGHT (Slot ${up.slotIndex + 1}).`, 'action');
     } else if (oldPart) {
       addLog(`🛠️ Dread Nought (+1 UPG): ${player.name} removed ${oldPart.name} from DREADNOUGHT.`, 'action');
     }
@@ -3086,51 +3110,73 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
         }
       }
 
-      // Count actual modified slots compared to current blueprint state
+      // Count actual modified slots compared to current blueprint state.
+      // Removals of non-initial parts restore the initial blueprint slot for 0 Upgrade activations.
       const isModularFaction = player.faction.id === 'mega_war_inc';
       const isBattleFocusFaction = player.faction.id === 'the_horde';
       const currentExternalGroup = isModularFaction ? inferModularExternalGroup(player.blueprints, 'muon_source') : null;
       const modifiedClasses = new Set<string>();
+      let totalChangedCount = 0;
       let modifiedCount = 0;
       let nonStarbaseModifiedCount = 0;
       let ancientModifiedCount = 0;
-      for (const up of action.upgrades) {
+      const resolvedGridParts = new Map<number, ShipPart | null>();
+      for (let upIdx = 0; upIdx < action.upgrades.length; upIdx++) {
+        const up = action.upgrades[upIdx]!;
         const bp = player.blueprints[up.shipType]!;
-        let didModify = false;
+        let didCountAsActivation = false;
         if (up.isExternal || up.slotIndex === -1) {
+          if (up.partId !== null && !SHIP_PARTS[up.partId]) {
+            return { valid: false, error: `Unknown ship part ${up.partId}.` };
+          }
           if (isModularFaction) {
             const targetGroup = up.partId ? (up.modularGroupId || getDefaultModularGroupForShip(up.shipType)) : null;
             if (currentExternalGroup !== targetGroup) {
-              modifiedCount += 1;
-              didModify = true;
+              totalChangedCount += 1;
+              if (up.partId !== null) {
+                modifiedCount += 1;
+                didCountAsActivation = true;
+              }
             }
           } else {
             const currentPartId = bp.externalParts && bp.externalParts.length > 0 ? bp.externalParts[0].id : null;
             if (currentPartId !== up.partId) {
-              modifiedCount += 1;
-              didModify = true;
+              totalChangedCount += 1;
+              if (up.partId !== null) {
+                modifiedCount += 1;
+                didCountAsActivation = true;
+              }
             }
           }
         } else {
-          const currentPartId = bp.slots[up.slotIndex]?.id || null;
-          if (currentPartId === 'shift_port' && up.partId !== 'shift_port') {
-            return {
-              valid: false,
-              error: `Shift Port slot on ${up.shipType.toUpperCase()} is an innate system component and cannot be removed or overwritten.`,
-            };
+          const outcome = resolveUpgradeSlotChange(
+            player.faction.id,
+            up.shipType,
+            up.slotIndex,
+            bp.slots[up.slotIndex] || null,
+            up.partId,
+            state.expansions,
+            state.neutralShipBlueprints
+          );
+          if (!outcome.valid) {
+            return { valid: false, error: outcome.error };
           }
-          if (currentPartId !== up.partId) {
-            modifiedCount += 1;
-            didModify = true;
+          resolvedGridParts.set(upIdx, outcome.resolvedPart);
+          if (outcome.isModified) {
+            totalChangedCount += 1;
+            if (!outcome.isFreeRemoval) {
+              modifiedCount += 1;
+              didCountAsActivation = true;
+            }
           }
         }
-        if (didModify && up.shipType !== 'starbase') {
+        if (didCountAsActivation && up.shipType !== 'starbase') {
           nonStarbaseModifiedCount += 1;
         }
-        if (didModify && up.shipType === 'ancient') {
+        if (didCountAsActivation && up.shipType === 'ancient') {
           ancientModifiedCount += 1;
         }
-        if (didModify && isBattleFocusFaction) {
+        if (didCountAsActivation && isBattleFocusFaction) {
           if (modifiedClasses.has(up.shipType)) {
             return {
               valid: false,
@@ -3141,7 +3187,7 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
         }
       }
 
-      if (modifiedCount === 0) {
+      if (totalChangedCount === 0) {
         return { valid: false, error: 'No component modifications were made to blueprints.' };
       }
 
@@ -3201,7 +3247,8 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
           }
         }
       }
-      for (const up of action.upgrades) {
+      for (let upIdx = 0; upIdx < action.upgrades.length; upIdx++) {
+        const up = action.upgrades[upIdx]!;
         if (up.partId !== null && !SHIP_PARTS[up.partId]) {
           return { valid: false, error: `Unknown ship part ${up.partId}.` };
         }
@@ -3211,7 +3258,16 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
           slots: [...baseBp.slots],
           externalParts: baseBp.externalParts ? [...baseBp.externalParts] : undefined,
         };
-        const part = up.partId ? SHIP_PARTS[up.partId]! : null;
+        const part =
+          up.isExternal || up.slotIndex === -1
+            ? up.partId
+              ? SHIP_PARTS[up.partId]!
+              : null
+            : resolvedGridParts.has(upIdx)
+            ? resolvedGridParts.get(upIdx)!
+            : up.partId
+            ? SHIP_PARTS[up.partId]!
+            : null;
         if (up.isExternal || up.slotIndex === -1) {
           if (part && part.id !== 'muon_source') {
             return { valid: false, error: `${part.name} cannot be placed outside the blueprint grid.` };
@@ -5642,8 +5698,17 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
           continue;
         }
 
-        const oldPart = bp.slots[up.slotIndex];
-        const part = up.partId ? SHIP_PARTS[up.partId] || null : null;
+        const oldPart = bp.slots[up.slotIndex] || null;
+        const outcome = resolveUpgradeSlotChange(
+          player.faction.id,
+          up.shipType,
+          up.slotIndex,
+          oldPart,
+          up.partId,
+          newState.expansions,
+          newState.neutralShipBlueprints
+        );
+        const part = outcome.resolvedPart;
         if (player.faction.id === 'mega_war_inc') {
           applyModularSlotChange(player.blueprints, up.shipType, up.slotIndex, part);
         } else {
@@ -5651,14 +5716,20 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         }
 
         // When installing an Ancient part from storage, remove it so it cannot be placed again
-        if (up.partId && player.unlockedAncientParts && player.unlockedAncientParts.includes(up.partId)) {
+        if (!outcome.isFreeRemoval && up.partId && player.unlockedAncientParts && player.unlockedAncientParts.includes(up.partId)) {
           player.unlockedAncientParts = player.unlockedAncientParts.filter((pid) => pid !== up.partId);
           if (player.faction.id === 'wardens_of_magellan') {
             player.discoveryTilesUsedAsShipPartsCount = (player.discoveryTilesUsedAsShipPartsCount || 0) + 1;
           }
         }
 
-        if (part && oldPart) {
+        if (outcome.isFreeRemoval) {
+          if (part && oldPart) {
+            upgradeDetails.push(`removed ${oldPart.name} from ${up.shipType.toUpperCase()} (restored ${part.name})`);
+          } else if (oldPart) {
+            upgradeDetails.push(`removed ${oldPart.name} from ${up.shipType.toUpperCase()}`);
+          }
+        } else if (part && oldPart) {
           upgradeDetails.push(`installed ${part.name} on ${up.shipType.toUpperCase()} (replaced ${oldPart.name})`);
         } else if (part) {
           upgradeDetails.push(`installed ${part.name} on ${up.shipType.toUpperCase()} (Slot ${up.slotIndex + 1})`);

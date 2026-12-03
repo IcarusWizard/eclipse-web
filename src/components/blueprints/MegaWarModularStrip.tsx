@@ -32,6 +32,7 @@ export interface MegaWarModularStripProps {
   activeShipType?: ShipType;
   selectedSlotIndex?: number | null;
   modifiedCanonicalKeys?: Set<string>;
+  removableCanonicalKeys?: Set<string>;
   canModifyMore?: boolean;
   hasMuonSourceAvailable?: boolean;
   externalModified?: boolean;
@@ -103,6 +104,7 @@ export const MegaWarModularStrip: React.FC<MegaWarModularStripProps> = ({
   activeShipType,
   selectedSlotIndex = null,
   modifiedCanonicalKeys,
+  removableCanonicalKeys,
   canModifyMore = true,
   hasMuonSourceAvailable = false,
   externalModified = false,
@@ -183,14 +185,15 @@ export const MegaWarModularStrip: React.FC<MegaWarModularStripProps> = ({
                     <RotateCcw className="w-2.5 h-2.5" />
                   </button>
                 )}
-                {onClearModule && canInteract && (
+                {onClearModule &&
+                  (removableCanonicalKeys ? removableCanonicalKeys.has(canonicalKey) : canInteract) && (
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       onClearModule(spec.representativeShipType, spec.representativeSlotIndex);
                     }}
-                    className="text-slate-300 hover:text-rose-400 p-0.5 bg-slate-950/85 rounded-full"
+                    className="text-slate-300 hover:text-rose-400 p-0.5 bg-slate-950/85 rounded-full cursor-pointer"
                     title={l('Remove part from linked ships', '从关联战舰移除此部件')}
                   >
                     <Trash2 className="w-2.5 h-2.5" />

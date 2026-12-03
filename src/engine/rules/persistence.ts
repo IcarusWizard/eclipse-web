@@ -1995,6 +1995,29 @@ export async function fetchServerAppVersion(): Promise<AppVersionInfo | null> {
 /**
  * Sends a presence heartbeat for the signed-in user and returns online status map for table members.
  */
+export interface ServiceVisitPayload {
+  userId?: string;
+  username?: string;
+  displayName?: string;
+  path?: string;
+  tableId?: string;
+  tableNumber?: number;
+}
+
+export async function reportServiceVisit(payload: ServiceVisitPayload): Promise<boolean> {
+  if (!canPerformServerFetch()) return false;
+  try {
+    const res = await fetch(resolveApiUrl('/api/visit'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function pingTablePresence(
   userId: string,
   tableId: string

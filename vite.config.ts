@@ -10,6 +10,15 @@ import { generateSalt, hashPasswordSync } from './src/engine/rules/passwordUtils
 import { compactReplaySteps, isReplayAvailable } from './src/engine/rules/replay.ts';
 import { extractEntryScriptFromHtml } from './src/engine/rules/appVersion.ts';
 import {
+  extractClientIp,
+  shouldRecordVisitorEvent,
+  formatVisitorLogLine,
+  resolveVisitorRangeSinceTimestamp,
+  scanVisitorBytesReverse,
+  VisitorEventType,
+  VisitorLogEntry,
+} from './src/engine/rules/visitorLog.ts';
+import {
   updateTurnCheckpointsOnSave,
   getTurnCheckpointsSummary,
   revertToTurnCheckpoint,
@@ -151,9 +160,97 @@ function tableStoragePlugin(): Plugin {
   const TURN_BACKUPS_DIR = path.resolve(process.cwd(), 'server_data', 'turn_backups');
   const USERS_DIR = path.resolve(process.cwd(), 'server_data', 'users');
   const ADMIN_FILE = path.resolve(process.cwd(), 'server_data', 'admin.json');
+  const VISITOR_LOG_FILE = path.resolve(process.cwd(), 'server_data', 'visitor_history.jsonl');
 
   const userPresence = new Map<string, number>(); // userId -> timestamp
   const userTablePresence = new Map<string, number>(); // `${userId}:${tableId}` -> timestamp
+  const visitorDedupeMap = new Map<string, number>(); // deduped page/session pings -> timestamp
+
+  const resolveStoredUserProfile = (userId?: string): { username?: string; displayName?: string } => {
+    if (!userId || userId.startsWith('guest_')) return {};
+    if (userId === 'admin_sys') return { username: 'admin', displayName: 'Administrator' };
+    try {
+      if (!fs.existsSync(USERS_DIR)) return {};
+      const files = fs.readdirSync(USERS_DIR).filter((f) => f.endsWith('.json'));
+      for (const f of files) {
+        try {
+          const u = JSON.parse(fs.readFileSync(path.join(USERS_DIR, f), 'utf-8'));
+          if (u.id === userId) {
+            return {
+              username: u.username,
+              displayName: u.name || u.username,
+            };
+          }
+        } catch {}
+      }
+    } catch {}
+    return {};
+  };
+
+  const recordVisitorEvent = (
+    req: any,
+    opts: {
+      event: VisitorEventType;
+      userId?: string;
+      username?: string;
+      displayName?: string;
+      path?: string;
+      tableId?: string;
+      tableNumber?: number;
+    }
+  ) => {
+    try {
+      const now = Date.now();
+      const ip = extractClientIp(req?.headers, req?.socket?.remoteAddress);
+      const cleanUserId = opts.userId ? String(opts.userId) : undefined;
+      const resolved =
+        cleanUserId && (!opts.username || !opts.displayName)
+          ? resolveStoredUserProfile(cleanUserId)
+          : {};
+      const username = opts.username || resolved.username;
+      const displayName = opts.displayName || resolved.displayName;
+      const shouldRecord = shouldRecordVisitorEvent(
+        visitorDedupeMap,
+        {
+          ip,
+          event: opts.event,
+          userId: cleanUserId,
+          path: opts.path,
+          tableId: opts.tableId,
+        },
+        now
+      );
+      if (!shouldRecord) return;
+
+      const rawUa = req?.headers?.['user-agent'];
+      const userAgent =
+        typeof rawUa === 'string' && rawUa.trim()
+          ? rawUa.trim().slice(0, 200)
+          : undefined;
+
+      const entry: VisitorLogEntry = {
+        timestamp: now,
+        isoTime: new Date(now).toISOString(),
+        ip,
+        event: opts.event,
+        ...(cleanUserId ? { userId: cleanUserId } : {}),
+        ...(username ? { username } : {}),
+        ...(displayName ? { displayName } : {}),
+        ...(opts.path ? { path: opts.path } : {}),
+        ...(opts.tableId ? { tableId: opts.tableId } : {}),
+        ...(typeof opts.tableNumber === 'number' ? { tableNumber: opts.tableNumber } : {}),
+        ...(userAgent ? { userAgent } : {}),
+      };
+
+      const dir = path.dirname(VISITOR_LOG_FILE);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.appendFileSync(VISITOR_LOG_FILE, formatVisitorLogLine(entry) + '\n', 'utf-8');
+    } catch {
+      // Ignore visitor logging failures so game requests never break
+    }
+  };
   const recentReminders: any[] = [];
   const lastTurnReminderSent = new Map<string, number>(); // `${tableId}:${seat}:${round}:${phase}` -> timestamp
 
@@ -514,6 +611,44 @@ function tableStoragePlugin(): Plugin {
     const rawUrl = req.url || '';
     const urlPath = rawUrl.split('?')[0];
 
+    // Capture raw HTML page visits with visitor IP and timestamp
+    if (req.method === 'GET' && (urlPath === '/' || urlPath === '/index.html')) {
+      recordVisitorEvent(req, {
+        event: 'page_visit',
+        path: rawUrl || '/',
+      });
+    }
+
+    // Client-reported visit beacon (captures IP + signed-in/guest user context + route/table)
+    if (urlPath === '/api/visit' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk: any) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          recordVisitorEvent(req, {
+            event: 'session_visit',
+            userId: typeof payload.userId === 'string' ? payload.userId : undefined,
+            username: typeof payload.username === 'string' ? payload.username : undefined,
+            displayName: typeof payload.displayName === 'string' ? payload.displayName : undefined,
+            path: typeof payload.path === 'string' ? payload.path : '/',
+            tableId: typeof payload.tableId === 'string' ? payload.tableId : undefined,
+            tableNumber: typeof payload.tableNumber === 'number' ? payload.tableNumber : undefined,
+          });
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ success: true }));
+        } catch (err: any) {
+          res.statusCode = 400;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ success: false, error: err?.message || 'Invalid JSON' }));
+        }
+      });
+      return;
+    }
+
     // Presence 1: Heartbeat Ping
     if (urlPath === '/api/presence' && req.method === 'POST') {
       let body = '';
@@ -528,6 +663,11 @@ function tableStoragePlugin(): Plugin {
             if (tableId) {
               userTablePresence.set(`${userId}:${tableId}`, Date.now());
             }
+            recordVisitorEvent(req, {
+              event: 'session_visit',
+              userId: String(userId),
+              ...(tableId ? { tableId: String(tableId) } : {}),
+            });
           }
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json');
@@ -659,6 +799,12 @@ function tableStoragePlugin(): Plugin {
 
           const inputHash = hashPasswordSync(cleanPass, adminData.salt);
           if (inputHash === adminData.passwordHash) {
+            recordVisitorEvent(req, {
+              event: 'admin_login',
+              userId: 'admin_sys',
+              username: 'admin',
+              displayName: 'Administrator',
+            });
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/json');
             res.end(JSON.stringify({ success: true }));
@@ -737,6 +883,12 @@ function tableStoragePlugin(): Plugin {
 
           const safeFilename = cleanUsername.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
           fs.writeFileSync(path.join(USERS_DIR, `${safeFilename}.json`), JSON.stringify(userAccount, null, 2), 'utf-8');
+          recordVisitorEvent(req, {
+            event: 'register',
+            userId: userAccount.id,
+            username: userAccount.username,
+            displayName: userAccount.name,
+          });
 
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json');
@@ -886,6 +1038,12 @@ function tableStoragePlugin(): Plugin {
 
           foundUser.updatedAt = Date.now();
           fs.writeFileSync(foundPath, JSON.stringify(foundUser, null, 2), 'utf-8');
+          recordVisitorEvent(req, {
+            event: 'login',
+            userId: foundUser.id,
+            username: foundUser.username,
+            displayName: foundUser.name,
+          });
 
           res.statusCode = 200;
           res.setHeader('Content-Type', 'application/json');
@@ -936,6 +1094,47 @@ function tableStoragePlugin(): Plugin {
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ success: true, users: userList }));
+      } catch (err: any) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ success: false, error: err?.message || 'Server error' }));
+      }
+      return;
+    }
+
+    // Auth 4b: Admin List Visitor History
+    if (urlPath === '/api/auth/admin/visitors' && req.method === 'GET') {
+      try {
+        const parsedUrl = new URL(rawUrl, 'http://localhost');
+        const limitRaw = parseInt(parsedUrl.searchParams.get('limit') || '200', 10);
+        const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 1000) : 200;
+        const search = parsedUrl.searchParams.get('search') || '';
+        const range = parsedUrl.searchParams.get('range') || 'all';
+        const sinceTimestamp = resolveVisitorRangeSinceTimestamp(range);
+
+        let entries: VisitorLogEntry[] = [];
+        if (fs.existsSync(VISITOR_LOG_FILE)) {
+          const stats = fs.statSync(VISITOR_LOG_FILE);
+          if (stats.size > 0) {
+            const fd = fs.openSync(VISITOR_LOG_FILE, 'r');
+            try {
+              entries = scanVisitorBytesReverse(
+                stats.size,
+                (start, length) => {
+                  const buf = Buffer.allocUnsafe(length);
+                  const bytesRead = fs.readSync(fd, buf, 0, length, start);
+                  return buf.subarray(0, bytesRead);
+                },
+                { limit, search, sinceTimestamp }
+              );
+            } finally {
+              fs.closeSync(fd);
+            }
+          }
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ success: true, entries }));
       } catch (err: any) {
         res.statusCode = 500;
         res.setHeader('Content-Type', 'application/json');
@@ -1515,6 +1714,14 @@ function tableStoragePlugin(): Plugin {
             tableData.savedAt = Date.now();
             const targetPath = path.join(TABLES_DIR, `${tableData.id}.json`);
             saveTableFile(targetPath, tableData);
+            recordVisitorEvent(req, {
+              event: 'table_join',
+              userId: member.userId,
+              username: member.username,
+              displayName: member.name,
+              tableId: tableData.id,
+              tableNumber: tableData.tableNumber,
+            });
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/json');
             res.end(JSON.stringify({ success: true, members: tableData.members }));
