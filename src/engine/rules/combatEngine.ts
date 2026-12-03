@@ -1028,7 +1028,7 @@ export function executeCombatStep(
   // -------------------------------------------------------------
   // Case A: Confirming manual damage assignments for a pending salvo
   // -------------------------------------------------------------
-  if (activeCombat.pendingDamageAssignment && damageAssignments && damageAssignments.length > 0) {
+  if (activeCombat.pendingDamageAssignment && Array.isArray(damageAssignments)) {
     const pendingSalvo = activeCombat.pendingDamageAssignment;
     const enemyTargets = units.filter((u) => u.ownerId !== pendingSalvo.attackerOwnerId);
     const appliedRolls = applyManualDamageAssignments(
@@ -1195,9 +1195,9 @@ export function executeCombatStep(
         }
       }
 
-      // Check manual assignment requirement
+      // Check manual assignment requirement (only pause when at least one die was rolled)
       const isPlayerAttacker = activeGroup.ownerId.startsWith('player_');
-      if (autoAssign === false && isPlayerAttacker) {
+      if (salvoRolls.length > 0 && autoAssign === false && isPlayerAttacker) {
         activeCombat.pendingDamageAssignment = {
           attackerOwnerId: activeGroup.ownerId,
           attackerShipType: activeGroup.type,
@@ -1424,9 +1424,9 @@ export function executeCombatStep(
     }
   }
 
-  // Check manual assignment requirement
+  // Check manual assignment requirement (only pause when at least one die was rolled)
   const isPlayerAttacker = activeGroup.ownerId.startsWith('player_');
-  if (autoAssign === false && isPlayerAttacker) {
+  if (salvoRolls.length > 0 && autoAssign === false && isPlayerAttacker) {
     activeCombat.pendingDamageAssignment = {
       attackerOwnerId: activeGroup.ownerId,
       attackerShipType: activeGroup.type,

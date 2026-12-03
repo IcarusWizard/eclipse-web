@@ -37772,6 +37772,75 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(tailAllWeekUser.length).toBe(1);
       expect(tailAllWeekUser[0]!.username).toBe('week_commander');
     });
+
+    it('328. allows confirming or skipping manual damage assignment when the active ship group has 0 dice in regular combat round', () => {
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+
+      // Replace P1 interceptor's cannon with a hull so it has 0 cannon dice in the regular engagement round,
+      // while P2 keeps normal cruiser weapons so combat does not stalemate.
+      p1.blueprints.interceptor.slots[0] = SHIP_PARTS['hull']!;
+      // Give P1 interceptor higher initiative so P1 fires first in Round 1
+      p1.blueprints.interceptor.slots[2] = SHIP_PARTS['tachyon_drive']!;
+
+      const sector = game.sectors.find((s) => s.id === 'sector_201') || game.sectors[1]!;
+      sector.ships = [
+        { id: 'p1_int_nodice', ownerId: p1.id, type: 'interceptor', damage: 0 },
+        { id: 'p2_cru_armed', ownerId: p2.id, type: 'cruiser', damage: 0 },
+      ];
+      sector.ownerId = p2.id;
+
+      game.phase = 'COMBAT_PHASE';
+      game.activeCombat = {
+        sectorId: sector.id,
+        stage: 'regular',
+        roundNumber: 1,
+        currentTurnIndex: 0,
+        defenderOwnerId: p2.id,
+        participatingPlayerIds: [p1.id, p2.id],
+        retreatDeclared: {},
+        lastRolls: [],
+        destroyedShips: [],
+        missileFiredShipIds: [],
+        roundActedGroupKeys: [],
+        pendingDamageAssignment: null,
+      };
+
+      // 1. Firing a 0-cannon ship in manual assign mode (autoAssign: false) should NOT stall on an empty 0-dice confirmation
+      const stepRes = executeAction(game, {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: p1.id,
+        sectorId: sector.id,
+        autoAssign: false,
+      });
+      expect(stepRes.success).toBe(true);
+      expect(stepRes.newState.activeCombat?.pendingDamageAssignment).toBeNull();
+      expect(stepRes.newState.activeCombat?.roundActedGroupKeys).toContain(`${p1.id}_interceptor`);
+
+      // 2. If a game state already has an empty pendingDamageAssignment (rolls: []), confirming with damageAssignments: [] must clear it and advance
+      const stuckState = JSON.parse(JSON.stringify(game));
+      stuckState.activeCombat.pendingDamageAssignment = {
+        attackerOwnerId: p1.id,
+        attackerShipType: 'interceptor',
+        attackerShipIds: ['p1_int_nodice'],
+        computerBonus: 0,
+        rolls: [],
+        isMissile: false,
+        hasAntimatterSplitter: false,
+      };
+
+      const confirmEmptyRes = executeAction(stuckState, {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: p1.id,
+        sectorId: sector.id,
+        autoAssign: false,
+        damageAssignments: [],
+      });
+      expect(confirmEmptyRes.success).toBe(true);
+      expect(confirmEmptyRes.newState.activeCombat?.pendingDamageAssignment).toBeNull();
+      expect(confirmEmptyRes.newState.activeCombat?.roundActedGroupKeys).toContain(`${p1.id}_interceptor`);
+    });
   });
 });
 
