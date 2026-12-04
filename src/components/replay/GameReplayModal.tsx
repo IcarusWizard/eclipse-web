@@ -1,14 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { GameState } from '../../engine/types/state';
 import { SectorTile } from '../../engine/types/galaxy';
-import { isReplayAvailable, resolveStepState } from '../../engine/rules/replay';
+import { isReplayAvailable, resolveStepState, getReplayRoundStartMarkers } from '../../engine/rules/replay';
 import { getPlayerShortName, getPlayerDisplayName } from '../../engine/rules/gameReducer';
 import { HexGalaxyMap } from '../map/HexGalaxyMap';
-import { CombatDieFaceGraphic } from '../common/PhysicalTileIconography';
+import { CombatModal } from '../combat/CombatModal';
+import { PhysicalPlayerBoardModal } from '../dashboard/PhysicalPlayerBoardModal';
+import { TechMarketModal } from '../tech/TechMarketModal';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
   translateGamePhase,
-  translateShipType,
 } from '../../i18n/catalogTranslations';
 import {
   History,
@@ -23,7 +24,11 @@ import {
   Info,
   CheckCircle2,
   AlertTriangle,
-  Swords,
+  Coins,
+  FlaskConical,
+  Hammer,
+  Cpu,
+  LayoutGrid,
 } from 'lucide-react';
 
 export interface GameReplayModalProps {
@@ -83,9 +88,13 @@ export const GameReplayModal: React.FC<GameReplayModalProps> = ({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<1 | 2 | 4>(1);
   const [selectedSector, setSelectedSector] = useState<SectorTile | null>(null);
+  const [selectedPlayerIdx, setSelectedPlayerIdx] = useState<number>(0);
+  const [isPlayerBoardOpen, setIsPlayerBoardOpen] = useState<boolean>(false);
+  const [isTechMarketOpen, setIsTechMarketOpen] = useState<boolean>(false);
 
   const totalSteps = steps.length;
   const currentStep = steps[stepIndex] || steps[0];
+  const roundMarkers = useMemo(() => getReplayRoundStartMarkers(steps), [steps]);
 
   // In-memory cache for reconstructed states to keep seek & scrub latency at 0ms
   const stateCacheRef = useRef<Map<number, GameState>>(new Map());
@@ -164,13 +173,19 @@ export const GameReplayModal: React.FC<GameReplayModalProps> = ({
         setStepIndex(totalSteps - 1);
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        if (isTechMarketOpen) {
+          setIsTechMarketOpen(false);
+        } else if (isPlayerBoardOpen) {
+          setIsPlayerBoardOpen(false);
+        } else {
+          onClose();
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [totalSteps, stepIndex, onClose]);
+  }, [totalSteps, stepIndex, onClose, isTechMarketOpen, isPlayerBoardOpen]);
 
   const handleTogglePlay = () => {
     if (!isPlaying && stepIndex >= totalSteps - 1) {
@@ -188,14 +203,15 @@ export const GameReplayModal: React.FC<GameReplayModalProps> = ({
   };
 
   const actorPlayer = stepState.players?.find((p) => p.id === currentStep?.actorPlayerId);
+  const activeStepPlayer =
+    (Array.isArray(stepState.players) && stepState.players[stepState.activePlayerIndex ?? 0]) ||
+    actorPlayer ||
+    stepState.players?.[0] ||
+    state.players[0];
+  const inspectedPlayer =
+    (Array.isArray(stepState.players) && stepState.players[selectedPlayerIdx]) ||
+    activeStepPlayer;
   const effectiveTableNum = tableNumber || (state as any).tableNumber;
-
-  const isCombatStep =
-    currentStep?.actionType === 'RESOLVE_COMBAT_STEP' ||
-    Boolean(stepState.activeCombat?.lastRolls?.length) ||
-    Boolean(currentStep?.summary?.includes('⚔️') || currentStep?.summary?.includes('salvo'));
-  const lastRolls = stepState.activeCombat?.lastRolls || [];
-  const destroyedShips = stepState.activeCombat?.destroyedShips || [];
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col overflow-hidden select-none animate-in fade-in duration-200">
@@ -253,8 +269,38 @@ export const GameReplayModal: React.FC<GameReplayModalProps> = ({
           </div>
         </div>
 
-        {/* Right: Step Counter */}
+        {/* Right: Tech Tray, Player Board & Step Counter */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="replay-tech-tray-btn"
+            onClick={() => {
+              setIsPlaying(false);
+              const idx = stepState.players?.findIndex((pl) => pl.id === inspectedPlayer?.id) ?? 0;
+              if (idx >= 0) setSelectedPlayerIdx(idx);
+              setIsTechMarketOpen(true);
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold bg-pink-950/60 hover:bg-pink-900/70 text-pink-300 border border-pink-700/60 transition cursor-pointer"
+            title={l('View Technology Tray at this replay step', '查看当前回放步骤的科技供应盘')}
+          >
+            <Cpu className="w-3.5 h-3.5 text-pink-400" />
+            <span className="hidden sm:inline">{l('Tech Tray', '科技盘')}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="replay-player-board-btn"
+            onClick={() => {
+              setIsPlaying(false);
+              const idx = stepState.players?.findIndex((pl) => pl.id === inspectedPlayer?.id) ?? 0;
+              if (idx >= 0) setSelectedPlayerIdx(idx);
+              setIsPlayerBoardOpen(true);
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer"
+            title={l('View Player Board at this replay step', '查看当前回放步骤的玩家面板')}
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="hidden sm:inline">{l('Player Board', '玩家面板')}</span>
+          </button>
           <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-slate-800/90 text-amber-300 border border-slate-700">
             {l(`Step ${stepIndex + 1} / ${totalSteps}`, `第 ${stepIndex + 1} / ${totalSteps} 步`)}
           </span>
@@ -269,99 +315,24 @@ export const GameReplayModal: React.FC<GameReplayModalProps> = ({
           onSelectSector={(s) => setSelectedSector(s)}
         />
 
-        {/* Floating Combat Step Details Card (Bug 211) */}
-        {isCombatStep && (
-          <div className="absolute top-4 left-4 z-20 max-w-sm sm:max-w-md bg-slate-950/95 border border-rose-500/50 rounded-xl shadow-2xl p-3 text-xs text-slate-200 backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-200">
-            <div className="flex items-center justify-between pb-1.5 border-b border-rose-900/50 mb-2">
-              <div className="flex items-center gap-1.5">
-                <Swords className="w-4 h-4 text-rose-400" />
-                <span className="font-bold text-rose-300 uppercase tracking-wider text-xs">
-                  {l('Combat Salvo', '战斗齐射')}{' '}
-                  {stepState.activeCombat?.sectorId
-                    ? l(`• Sector ${stepState.activeCombat.sectorId}`, `• 星区 ${stepState.activeCombat.sectorId}`)
-                    : ''}
-                </span>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-300 font-mono text-[10px] font-bold border border-rose-800">
-                {l(`Round ${stepState.activeCombat?.roundNumber || stepState.round}`, `第 ${stepState.activeCombat?.roundNumber || stepState.round} 轮`)}
-              </span>
-            </div>
-
-            {/* Salvo rolls display */}
-            {lastRolls.length > 0 && (
-              <div className="mb-2">
-                <div className="text-[10px] uppercase font-bold text-slate-400 mb-1 flex items-center justify-between">
-                  <span>{l('Dice Rolled & Damage', '骰面与伤害')}</span>
-                  <span className="text-amber-300 font-mono font-bold">
-                    {lastRolls.filter((r) => r.isHit).length} {l('Hit(s)', '命中')} •{' '}
-                    {lastRolls.reduce((sum, r) => sum + (r.isHit ? r.damage : 0), 0)} {l('Dmg', '伤害')}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-1.5 p-1.5 rounded-lg bg-slate-900/90 border border-slate-800">
-                  {lastRolls.map((roll, rIdx) => {
-                    const dieBg =
-                      roll.dieColor === 'red'
-                        ? 'bg-red-950 border-red-500 text-red-200'
-                        : roll.dieColor === 'blue'
-                        ? 'bg-blue-950 border-blue-500 text-blue-200'
-                        : roll.dieColor === 'orange'
-                        ? 'bg-amber-950 border-amber-500 text-amber-200'
-                        : roll.dieColor === 'purple'
-                        ? 'bg-purple-950 border-purple-500 text-purple-200'
-                        : 'bg-yellow-950 border-yellow-500 text-yellow-200';
-
-                    return (
-                      <div
-                        key={rIdx}
-                        className={`flex items-center gap-1 px-2 py-1 rounded border font-mono text-xs font-bold ${dieBg} ${
-                          roll.isHit ? 'ring-1 ring-emerald-400' : 'opacity-60'
-                        }`}
-                        title={
-                          language === 'zh'
-                            ? `${roll.dieColor.toUpperCase()} 骰: 掷出 ${roll.roll} (修正: ${roll.modifiedRoll}) -> ${roll.isHit ? `命中 (${roll.damage} 伤害)` : '未命中'}`
-                            : `${roll.dieColor.toUpperCase()} Die: Rolled ${roll.roll} (Mod: ${roll.modifiedRoll}) -> ${roll.isHit ? `HIT (${roll.damage} dmg)` : 'MISS'}`
-                        }
-                      >
-                        <CombatDieFaceGraphic color={roll.dieColor} roll={roll.roll} size="xs" />
-                        <span>{roll.roll}</span>
-                        <span>{roll.isHit ? '✓' : '✗'}</span>
-                        {roll.isHit && (
-                          <span className="text-[10px] text-emerald-400 font-bold">
-                            +{roll.damage}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Damage Assignment & Summary */}
-            <div className="p-2 rounded-lg bg-slate-900/60 border border-slate-800/80 text-[11px] leading-relaxed text-slate-300">
-              <span className="font-semibold text-slate-100">{currentStep?.summary}</span>
-            </div>
-
-            {/* Casualties / Destroyed Ships */}
-            {destroyedShips.length > 0 && (
-              <div className="mt-2 pt-1.5 border-t border-slate-800 flex items-center gap-1.5 flex-wrap text-[10px]">
-                <span className="font-bold text-rose-400">{l('Casualties:', '战损：')}</span>
-                {destroyedShips.map((des, dIdx) => (
-                  <span
-                    key={dIdx}
-                    className="px-1.5 py-0.5 rounded bg-rose-950/80 border border-rose-800 text-rose-300 font-mono font-bold"
-                  >
-                    💥 {des.ownerId} {language === 'zh' ? translateShipType(des.type, 'zh') : des.type.toUpperCase()}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
+        {/* Reused Tactical Combat Window during Combat Replay Steps */}
+        {stepState.activeCombat && (
+          <CombatModal
+            state={stepState}
+            combat={stepState.activeCombat}
+            currentSeat="spectator"
+            isReplay={true}
+            onStepCombat={() => {}}
+          />
         )}
 
         {/* Floating Sector Detail Popup on Map Click */}
         {selectedSector && (
-          <div className="absolute top-4 right-4 z-20 max-w-xs bg-slate-900/95 border border-indigo-500/40 rounded-xl shadow-2xl p-3 text-xs text-slate-200 backdrop-blur-md">
+          <div
+            className={`absolute top-4 ${
+              stepState.activeCombat ? 'left-4' : 'right-4'
+            } z-20 max-w-xs bg-slate-900/95 border border-indigo-500/40 rounded-xl shadow-2xl p-3 text-xs text-slate-200 backdrop-blur-md`}
+          >
             <div className="flex items-center justify-between pb-1.5 border-b border-slate-800 mb-2">
               <span className="font-bold text-indigo-300">
                 {l(`Sector ${selectedSector.sectorNumber}`, `星区 ${selectedSector.sectorNumber}`)} ({selectedSector.name || l('Deep Space', '深空')})
@@ -421,23 +392,84 @@ export const GameReplayModal: React.FC<GameReplayModalProps> = ({
           </span>
         </div>
 
-        {/* Scrubber Range Slider */}
+        {/* Scrubber Range Slider with Round-Start Timeline Markers */}
         <div className="w-full flex items-center gap-3">
-          <span className="text-[10px] font-mono font-bold text-slate-400 shrink-0">
+          <span className="text-[10px] font-mono font-bold text-slate-400 shrink-0 self-end pb-1">
             0 ({l('Setup', '开局')})
           </span>
-          <input
-            type="range"
-            min={0}
-            max={totalSteps - 1}
-            value={stepIndex}
-            onChange={(e) => {
-              setStepIndex(Number(e.target.value));
-              setIsPlaying(false);
-            }}
-            className="flex-1 h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-400"
-          />
-          <span className="text-[10px] font-mono font-bold text-slate-400 shrink-0">
+          <div className="flex-1 flex flex-col gap-1 min-w-0">
+            {/* Clickable Round Start Markers */}
+            {roundMarkers.length > 0 && (
+              <div
+                data-testid="replay-round-markers"
+                className="relative w-full h-5 select-none"
+              >
+                {roundMarkers.map((marker) => {
+                  const isCurrentRound = currentStep?.round === marker.round;
+                  const isExactStart = stepIndex === marker.stepIndex;
+                  const transformStyle =
+                    marker.percent <= 2
+                      ? 'translateX(0%)'
+                      : marker.percent >= 98
+                      ? 'translateX(-100%)'
+                      : 'translateX(-50%)';
+                  return (
+                    <button
+                      key={`round-marker-${marker.round}`}
+                      type="button"
+                      data-testid={`replay-round-marker-${marker.round}`}
+                      onClick={() => {
+                        setIsPlaying(false);
+                        setStepIndex(marker.stepIndex);
+                      }}
+                      style={{ left: `${marker.percent}%`, transform: transformStyle }}
+                      title={l(
+                        `Jump to start of Round ${marker.round} (Step ${marker.stepIndex})`,
+                        `跳转至第 ${marker.round} 轮开始（第 ${marker.stepIndex} 步）`
+                      )}
+                      className={`absolute top-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-black border transition cursor-pointer leading-none ${
+                        isExactStart
+                          ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-sm shadow-amber-500/40 z-20'
+                          : isCurrentRound
+                          ? 'bg-amber-950/90 text-amber-300 border-amber-500/80 z-10'
+                          : 'bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-amber-200 border-slate-600/80'
+                      }`}
+                    >
+                      R{marker.round}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Track + Vertical Tick Overlay + Range Input */}
+            <div className="relative w-full flex items-center">
+              {roundMarkers.map((marker) => (
+                <span
+                  key={`round-tick-${marker.round}`}
+                  aria-hidden="true"
+                  style={{ left: `${marker.percent}%`, transform: 'translateX(-50%)' }}
+                  className={`pointer-events-none absolute top-1/2 -translate-y-1/2 w-0.5 h-3.5 rounded-full z-10 ${
+                    stepIndex === marker.stepIndex
+                      ? 'bg-amber-300'
+                      : 'bg-amber-400/75'
+                  }`}
+                />
+              ))}
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0, totalSteps - 1)}
+                value={stepIndex}
+                onChange={(e) => {
+                  setStepIndex(Number(e.target.value));
+                  setIsPlaying(false);
+                }}
+                className="relative z-20 w-full h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-400"
+              />
+            </div>
+          </div>
+          <span className="text-[10px] font-mono font-bold text-slate-400 shrink-0 self-end pb-1">
             {totalSteps - 1} ({l('Latest', '最新')})
           </span>
         </div>
@@ -515,12 +547,23 @@ export const GameReplayModal: React.FC<GameReplayModalProps> = ({
             {stepState.players?.map((p, pIdx) => {
               const isTurn = stepState.activePlayerIndex === pIdx;
               const hasPassed = p.hasPassed || stepState.passedPlayerIds?.includes(p.id);
+              const isSelectedBoard = isPlayerBoardOpen && selectedPlayerIdx === pIdx;
 
               return (
-                <div
+                <button
+                  type="button"
                   key={p.id}
-                  className={`px-2 py-1 rounded-lg border text-xs flex items-center gap-2 whitespace-nowrap transition-all ${
-                    isTurn
+                  data-testid={`replay-player-chip-${p.id}`}
+                  onClick={() => {
+                    setIsPlaying(false);
+                    setSelectedPlayerIdx(pIdx);
+                    setIsPlayerBoardOpen(true);
+                  }}
+                  title={l(`Inspect ${getPlayerDisplayName(p)}'s Player Board`, `查看 ${getPlayerDisplayName(p)} 的玩家面板`)}
+                  className={`px-2 py-1 rounded-lg border text-xs flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer hover:border-cyan-500/70 ${
+                    isSelectedBoard
+                      ? 'bg-cyan-950/60 border-cyan-400 shadow-sm'
+                      : isTurn
                       ? 'bg-amber-950/60 border-amber-400 shadow-sm'
                       : 'bg-slate-950/60 border-slate-800'
                   }`}
@@ -532,22 +575,85 @@ export const GameReplayModal: React.FC<GameReplayModalProps> = ({
                   <span className="font-bold text-slate-200">
                     {getPlayerDisplayName(p, { short: true })}
                   </span>
-                  <div className="flex items-center gap-1 text-[10px] font-mono text-slate-400">
-                    <span title={l('Credits (Money)', '信用点 (金钱)')} className="text-amber-400">💰{p.resources?.money ?? 0}</span>
-                    <span title={l('Science', '科技')} className="text-cyan-400">🧪{p.resources?.science ?? 0}</span>
-                    <span title={l('Materials', '材料')} className="text-rose-400">🔨{p.resources?.materials ?? 0}</span>
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                    <span
+                      title={l('Credits (Money)', '信用点 (金钱)')}
+                      data-testid={`replay-res-money-${p.id}`}
+                      className="inline-flex items-center gap-0.5 text-yellow-300 font-bold"
+                    >
+                      <Coins className="w-3 h-3 text-yellow-400 shrink-0" />
+                      {p.resources?.money ?? 0}
+                    </span>
+                    <span
+                      title={l('Science', '科研')}
+                      data-testid={`replay-res-science-${p.id}`}
+                      className="inline-flex items-center gap-0.5 text-pink-300 font-bold"
+                    >
+                      <FlaskConical className="w-3 h-3 text-pink-400 shrink-0" />
+                      {p.resources?.science ?? 0}
+                    </span>
+                    <span
+                      title={l('Materials', '材料')}
+                      data-testid={`replay-res-materials-${p.id}`}
+                      className="inline-flex items-center gap-0.5 text-amber-300 font-bold"
+                    >
+                      <Hammer className="w-3 h-3 text-amber-500 shrink-0" />
+                      {p.resources?.materials ?? 0}
+                    </span>
                   </div>
                   {hasPassed && (
                     <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-slate-800 text-slate-400">
                       {l('PASSED', '已跳过')}
                     </span>
                   )}
-                </div>
+                </button>
               );
             })}
           </div>
         </div>
       </footer>
+
+      {/* Read-Only Player Board Modal during Replay */}
+      {isPlayerBoardOpen && inspectedPlayer && (
+        <PhysicalPlayerBoardModal
+          player={inspectedPlayer}
+          players={stepState.players || []}
+          activePlayerId={activeStepPlayer?.id || inspectedPlayer.id}
+          sectors={stepState.sectors || []}
+          activeExpansions={stepState.expansions}
+          onClose={() => setIsPlayerBoardOpen(false)}
+          onSelectPlayer={(pId) => {
+            const idx = (stepState.players || []).findIndex((pl) => pl.id === pId);
+            if (idx >= 0) setSelectedPlayerIdx(idx);
+          }}
+          onOpenBlueprintEditor={() => {}}
+          onOpenTechMarket={() => {
+            setIsPlayerBoardOpen(false);
+            setIsTechMarketOpen(true);
+          }}
+          hideOpponentReputation={state.phase !== 'GAME_OVER'}
+          traitorPlayerId={stepState.traitorPlayerId}
+          warpedUniverse={stepState.warpedUniverse}
+          isReplay={true}
+        />
+      )}
+
+      {/* Read-Only Physical Tech Tray Modal during Replay */}
+      {isTechMarketOpen && inspectedPlayer && (
+        <TechMarketModal
+          player={inspectedPlayer}
+          activePlayer={activeStepPlayer}
+          players={stepState.players || []}
+          sectors={stepState.sectors || []}
+          currentSeat="spectator"
+          phase={stepState.phase}
+          techSupply={stepState.techSupply || []}
+          techBagCount={stepState.techBag?.length ?? 0}
+          isReplay={true}
+          onResearchTech={() => {}}
+          onClose={() => setIsTechMarketOpen(false)}
+        />
+      )}
     </div>
   );
 };

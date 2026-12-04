@@ -20,6 +20,7 @@ import {
   SetAutoPassAction,
   SetPassInAdvanceAction,
   SetCombatAutoResolveAction,
+  SetCombatAutoAssignAction,
   SetCombatPlanAction,
   SendChatAction,
 } from '../types/actions';
@@ -90,7 +91,7 @@ import {
   MinorSpeciesId,
 } from './minorSpecies';
 import type { WarpConduit } from './warpedUniverse';
-import { commitReplayStep, createCleanSnapshot, isReplayAvailable } from './replay';
+import { commitReplayStep, createCleanSnapshot, isReplayAvailable, resolveStepState } from './replay';
 export { commitReplayStep, createCleanSnapshot, isReplayAvailable };
 
 export function getFactionShortName(factionOrName?: { name: string } | string | null): string {
@@ -305,6 +306,98 @@ export function shouldHideReputationTiles(
     return viewedPlayerId !== players[currentSeat]?.id;
   }
   return false;
+}
+
+export interface SecretReputationScoreSummary {
+  knownTotalVP: number;
+  knownDiscoveriesVP: number;
+  repTileCount: number;
+  minRepVP: number;
+  maxRepVP: number;
+  minTotalVP: number;
+  maxTotalVP: number;
+}
+
+/**
+ * Computes known VP and zero-leakage min/max possible VP ranges for a player with secret
+ * reputation tiles. Uses only the public 33-tile reputation bag distribution minus the
+ * viewer's own drawn tiles (never inspecting `state.reputationBag` or other opponents' tiles).
+ */
+export function computeSecretReputationScoreSummary(
+  targetPlayer: Pick<
+    PlayerState,
+    'id' | 'reputationTiles' | 'reputationBattleOutcomes' | 'hasAncientMight' | 'faction'
+  >,
+  breakdown?: { total?: number; reputation?: number; discoveries?: number } | null,
+  viewerPlayer?: Pick<PlayerState, 'id' | 'reputationTiles'> | null
+): SecretReputationScoreSummary {
+  const repTileCount = targetPlayer.reputationTiles?.length || 0;
+  const hiddenAncientMight = targetPlayer.hasAncientMight
+    ? Math.floor((breakdown?.reputation ?? 0) / 3)
+    : 0;
+  const knownTotalVP = (breakdown?.total ?? 0) - (breakdown?.reputation ?? 0) - hiddenAncientMight;
+  const knownDiscoveriesVP = (breakdown?.discoveries ?? 0) - hiddenAncientMight;
+
+  if (repTileCount === 0) {
+    return {
+      knownTotalVP,
+      knownDiscoveriesVP,
+      repTileCount: 0,
+      minRepVP: 0,
+      maxRepVP: 0,
+      minTotalVP: knownTotalVP,
+      maxTotalVP: knownTotalVP,
+    };
+  }
+
+  // Official Eclipse: Second Dawn 33-tile bag (16x1, 9x2, 5x3, 3x4)
+  const counts: Record<number, number> = { 1: 16, 2: 9, 3: 5, 4: 3 };
+  if (viewerPlayer && viewerPlayer.id !== targetPlayer.id && Array.isArray(viewerPlayer.reputationTiles)) {
+    for (const v of viewerPlayer.reputationTiles) {
+      if (counts[v] && counts[v] > 0) {
+        counts[v] -= 1;
+      }
+    }
+  }
+
+  const availableAsc: number[] = [];
+  for (const val of [1, 2, 3, 4]) {
+    for (let i = 0; i < (counts[val] || 0); i++) {
+      availableAsc.push(val);
+    }
+  }
+  const availableDesc = [...availableAsc].reverse();
+
+  let minBase = 0;
+  let maxBase = 0;
+  for (let i = 0; i < repTileCount; i++) {
+    minBase += availableAsc[i] ?? 1;
+    maxBase += availableDesc[i] ?? 4;
+  }
+
+  let outcomeDelta = 0;
+  if (targetPlayer.faction?.id === 'kurita_prefecture' && Array.isArray(targetPlayer.reputationBattleOutcomes)) {
+    for (let i = 0; i < repTileCount; i++) {
+      const outcome = targetPlayer.reputationBattleOutcomes[i];
+      if (outcome === 'win') outcomeDelta += 1;
+      else if (outcome === 'loss') outcomeDelta -= 1;
+    }
+  }
+
+  const minRepVP = minBase + outcomeDelta;
+  const maxRepVP = maxBase + outcomeDelta;
+  const minAncientMight = targetPlayer.hasAncientMight ? Math.floor(minRepVP / 3) : 0;
+  const maxAncientMight = targetPlayer.hasAncientMight ? Math.floor(maxRepVP / 3) : 0;
+
+  return {
+    knownTotalVP,
+    knownDiscoveriesVP,
+    repTileCount,
+    minRepVP,
+    maxRepVP,
+    minTotalVP: knownTotalVP + minRepVP + minAncientMight,
+    maxTotalVP: knownTotalVP + maxRepVP + maxAncientMight,
+  };
 }
 
 /**
@@ -1142,8 +1235,90 @@ function transitionActionPhaseToCombat(state: GameState): void {
 }
 
 /**
- * Advances the active player index, automatically executing reaction passes for players who have
- * enabled autoPassReactions and are NOT invaded by another player.
+ * Returns true if the player controls at least one non-exploded Pulsar sector
+ * that has not yet been activated this round (valid only on normal non-passed turns).
+ */
+export function hasAvailablePulsarForPlayer(state: GameState, playerId: string): boolean {
+  return state.sectors.some(
+    (sec) =>
+      Boolean(sec.isPulsar) &&
+      !sec.isSupernovaExploded &&
+      sec.discOwner === playerId &&
+      !state.galacticEvents?.pulsars?.[sec.id]?.activatedThisRound
+  );
+}
+
+function recordPlayerPassInActionPhase(
+  state: GameState,
+  player: PlayerState,
+  reason: 'manual' | 'pass_in_advance' | 'no_resources'
+): void {
+  state.pendingExploreActivations = 0;
+  state.consecutivePasses = (state.consecutivePasses || 0) + 1;
+
+  if (!state.passedPlayerIds.includes(player.id)) {
+    state.passedPlayerIds.push(player.id);
+    player.hasPassed = true;
+
+    const tileNum = state.passedPlayerIds.length;
+    const alreadyHasFirstPasser =
+      tileNum > 1 ||
+      Boolean(state.firstPlayerPassedThisRound) ||
+      state.players.some((p) => p.isFirstPasser);
+    const firstPassBonus = player.faction.id === 'legion_of_midas' ? 1 : 2;
+    const reasonSuffix =
+      reason === 'pass_in_advance'
+        ? ' via Pass in Advance'
+        : reason === 'no_resources'
+          ? ' automatically (no influence discs or usable Pulsar left)'
+          : '';
+
+    if (!alreadyHasFirstPasser) {
+      state.firstPlayerPassedThisRound = player.id;
+      player.isFirstPasser = true;
+      player.resources.money += firstPassBonus;
+      const msg = state.expansions?.includes('turn_order')
+        ? `${player.name} was FIRST to PASS${reasonSuffix}, took Next Turn Order Tile #1 (Start Player next round), and received ${firstPassBonus} Credit${firstPassBonus === 1 ? '' : 's'} bonus${player.faction.id === 'legion_of_midas' ? ' (All That Glitters)' : ''}!`
+        : `${player.name} was FIRST to PASS${reasonSuffix} and received ${firstPassBonus} Credit${firstPassBonus === 1 ? '' : 's'} bonus${player.faction.id === 'legion_of_midas' ? ' (All That Glitters)' : ''}!`;
+      state.log.unshift({
+        id: `log_${Date.now()}_first_pass_${player.id}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: Date.now(),
+        round: state.round,
+        phase: state.phase,
+        playerId: player.id,
+        message: reason === 'manual' ? msg : `🏳️ ${msg}`,
+        type: reason === 'manual' ? 'system' : 'action',
+      });
+    } else {
+      const msg = state.expansions?.includes('turn_order')
+        ? `${player.name} passed${reasonSuffix} and took Next Turn Order Tile #${tileNum}.`
+        : `${player.name} passed for the round${reasonSuffix}.`;
+      state.log.unshift({
+        id: `log_${Date.now()}_pass_${player.id}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: Date.now(),
+        round: state.round,
+        phase: state.phase,
+        playerId: player.id,
+        message: reason === 'manual' ? msg : `🏳️ ${msg}`,
+        type: reason === 'manual' && state.expansions?.includes('turn_order') ? 'system' : 'action',
+      });
+    }
+  } else {
+    state.log.unshift({
+      id: `log_${Date.now()}_pass_${player.id}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      round: state.round,
+      phase: state.phase,
+      playerId: player.id,
+      message: `${player.name} passed.`,
+      type: 'action',
+    });
+  }
+}
+
+/**
+ * Advances the active player index, automatically executing passes when a player has no discs
+ * (and no usable Pulsar for normal actions), has Pass in Advance enabled, or has Auto-Pass Reactions enabled.
  */
 export function advanceTurnOrAutoPass(state: GameState, checkCurrentPlayerFirst: boolean = false): void {
   const activePlayers = state.players.filter((p) => !p.isEliminated);
@@ -1175,6 +1350,24 @@ export function advanceTurnOrAutoPass(state: GameState, checkCurrentPlayerFirst:
     if (!activeP || activeP.isEliminated) break;
 
     const hasPassed = activeP.hasPassed || state.passedPlayerIds.includes(activeP.id);
+    const hasDiscsLeft = (activeP.influenceTrack?.discsOnTrack ?? 0) > 0;
+    // Pulsars can only be activated before passing (never as a reactive action)
+    const canUsePulsar = !hasPassed && hasAvailablePulsarForPlayer(state, activeP.id);
+    const mustAutoPassNoResources = !hasDiscsLeft && !canUsePulsar;
+
+    // Normal turn with 0 discs left and no usable Pulsar: player must pass automatically
+    if (!hasPassed && mustAutoPassNoResources) {
+      activeP.passInAdvance = false;
+      recordPlayerPassInActionPhase(state, activeP, 'no_resources');
+      if (haveAllActivePlayersPassed(state, activePlayers) || (state.consecutivePasses || 0) >= activePlayers.length) {
+        transitionActionPhaseToCombat(state);
+        return;
+      }
+
+      state.activePlayerIndex = getNextActivePlayerIndex(state);
+      loopCount++;
+      continue;
+    }
 
     // Pass in Advance: automatically execute pass when active player's turn arrives
     if (!hasPassed && activeP.passInAdvance) {
@@ -1193,40 +1386,7 @@ export function advanceTurnOrAutoPass(state: GameState, checkCurrentPlayerFirst:
       }
 
       activeP.passInAdvance = false;
-      activeP.hasPassed = true;
-      if (!state.passedPlayerIds.includes(activeP.id)) {
-        state.passedPlayerIds.push(activeP.id);
-      }
-      const alreadyHasFirstPasser =
-        Boolean(state.firstPlayerPassedThisRound) ||
-        state.passedPlayerIds.length > 1 ||
-        state.players.some((p) => p.isFirstPasser);
-      if (!alreadyHasFirstPasser) {
-        state.firstPlayerPassedThisRound = activeP.id;
-        activeP.isFirstPasser = true;
-        activeP.resources.money += 2;
-        state.log.unshift({
-          id: `log_${Date.now()}_first_pass_${activeP.id}`,
-          timestamp: Date.now(),
-          round: state.round,
-          phase: state.phase,
-          playerId: activeP.id,
-          message: `🏳️ ${activeP.name} was the first to pass via Pass in Advance (+2 Money, claims Starting Player Tile for next round)!`,
-          type: 'action',
-        });
-      } else {
-        state.log.unshift({
-          id: `log_${Date.now()}_pass_${activeP.id}`,
-          timestamp: Date.now(),
-          round: state.round,
-          phase: state.phase,
-          playerId: activeP.id,
-          message: `🏳️ ${activeP.name} passed their turn via Pass in Advance.`,
-          type: 'action',
-        });
-      }
-
-      state.consecutivePasses = (state.consecutivePasses || 0) + 1;
+      recordPlayerPassInActionPhase(state, activeP, 'pass_in_advance');
       if (haveAllActivePlayersPassed(state, activePlayers) || (state.consecutivePasses || 0) >= activePlayers.length) {
         transitionActionPhaseToCombat(state);
         return;
@@ -1237,11 +1397,35 @@ export function advanceTurnOrAutoPass(state: GameState, checkCurrentPlayerFirst:
       continue;
     }
 
-    if (!hasPassed || !activeP.autoPassReactions) {
+    // Reactive turn with 0 discs left: Pulsars cannot be used in reactions, so reaction must auto-pass
+    if (hasPassed && !hasDiscsLeft) {
+      state.consecutivePasses = (state.consecutivePasses || 0) + 1;
+      state.log.unshift({
+        id: `log_${Date.now()}_autopass_nodiscs_${activeP.id}`,
+        timestamp: Date.now(),
+        round: state.round,
+        phase: state.phase,
+        playerId: activeP.id,
+        message: `⚡ ${activeP.name} automatically passed reaction turn (no influence discs left).`,
+        type: 'system',
+      });
+
+      if (haveAllActivePlayersPassed(state, activePlayers) || (state.consecutivePasses || 0) >= activePlayers.length) {
+        transitionActionPhaseToCombat(state);
+        return;
+      }
+
+      state.activePlayerIndex = getNextActivePlayerIndex(state);
+      loopCount++;
+      continue;
+    }
+
+    const hasForceAutoPass = Boolean(activeP.forceAutoPassReactions);
+    if (!hasPassed || (!activeP.autoPassReactions && !hasForceAutoPass)) {
       break;
     }
 
-    if (isPlayerInvaded(state, activeP.id)) {
+    if (!hasForceAutoPass && isPlayerInvaded(state, activeP.id)) {
       activeP.autoPassReactions = false;
       state.log.unshift({
         id: `log_${Date.now()}_invaded_${activeP.id}`,
@@ -1255,7 +1439,7 @@ export function advanceTurnOrAutoPass(state: GameState, checkCurrentPlayerFirst:
       break;
     }
 
-    // Auto-pass reaction turn
+    // Auto-pass reaction turn (unconditional Force Auto-Pass, or Safe/Reactive Auto-Pass with no invasion)
     state.consecutivePasses = (state.consecutivePasses || 0) + 1;
     state.log.unshift({
       id: `log_${Date.now()}_autopass_${activeP.id}`,
@@ -1263,7 +1447,9 @@ export function advanceTurnOrAutoPass(state: GameState, checkCurrentPlayerFirst:
       round: state.round,
       phase: state.phase,
       playerId: activeP.id,
-      message: `⚡ ${activeP.name} auto-passed reaction turn (no invasion detected).`,
+      message: hasForceAutoPass
+        ? `⚡ ${activeP.name} unconditionally auto-passed reaction turn (Force Auto-Pass).`
+        : `⚡ ${activeP.name} auto-passed reaction turn (no invasion detected).`,
       type: 'system',
     });
 
@@ -2521,6 +2707,10 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
     if (!planAct.isDefault && (!planAct.sectorId || !state.sectors.some((s) => s.id === planAct.sectorId))) {
       return { valid: false, error: 'Target sector not found for combat plan.' };
     }
+    return { valid: true };
+  }
+
+  if (action.type === 'SET_COMBAT_AUTO_ASSIGN') {
     return { valid: true };
   }
 
@@ -6197,46 +6387,14 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
       const passAct = action as PassAction;
       if (passAct.enableAutoPass !== undefined) {
         player.autoPassReactions = passAct.enableAutoPass;
-      }
-      newState.pendingExploreActivations = 0; // Clear any pending explore activations when passing (Bug 114)
-      newState.consecutivePasses = (newState.consecutivePasses || 0) + 1;
-      if (!newState.passedPlayerIds.includes(player.id)) {
-        newState.passedPlayerIds.push(player.id);
-        player.hasPassed = true;
-
-        const tileNum = newState.passedPlayerIds.length;
-        const firstPassBonus = player.faction.id === 'legion_of_midas' ? 1 : 2;
-        if (newState.expansions?.includes('turn_order')) {
-          if (tileNum === 1) {
-            newState.firstPlayerPassedThisRound = player.id;
-            player.isFirstPasser = true;
-            player.resources.money += firstPassBonus; // All That Glitters: Midas earns 1 Gold instead of 2 when passing first
-            addLog(
-              `${player.name} was FIRST to PASS, took Next Turn Order Tile #1 (Start Player next round), and received ${firstPassBonus} Credit${firstPassBonus === 1 ? '' : 's'} bonus${player.faction.id === 'legion_of_midas' ? ' (All That Glitters)' : ''}!`,
-              'system'
-            );
-          } else {
-            addLog(
-              `${player.name} passed and took Next Turn Order Tile #${tileNum}.`,
-              'system'
-            );
-          }
-        } else {
-          if (tileNum === 1) {
-            newState.firstPlayerPassedThisRound = player.id;
-            player.isFirstPasser = true;
-            player.resources.money += firstPassBonus; // All That Glitters: Midas earns 1 Gold instead of 2 when passing first
-            addLog(
-              `${player.name} was FIRST to PASS and received ${firstPassBonus} Credit${firstPassBonus === 1 ? '' : 's'} bonus${player.faction.id === 'legion_of_midas' ? ' (All That Glitters)' : ''}!`,
-              'system'
-            );
-          } else {
-            addLog(`${player.name} passed for the round.`);
-          }
+        player.forceAutoPassReactions = passAct.enableAutoPass ? Boolean(passAct.forceAutoPass) : false;
+      } else if (passAct.forceAutoPass !== undefined) {
+        player.forceAutoPassReactions = passAct.forceAutoPass;
+        if (passAct.forceAutoPass) {
+          player.autoPassReactions = true;
         }
-      } else {
-        addLog(`${player.name} passed.`);
       }
+      recordPlayerPassInActionPhase(newState, player, 'manual');
       break;
     }
 
@@ -7050,14 +7208,19 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
 
           // Detailed Salvo Logs
           if (combatRes.rolls.length > 0) {
-            const firingOwner = combatRes.rolls[0]?.shipOwner;
+            const firstRoll = combatRes.rolls[0]!;
+            const firingOwner = firstRoll.shipOwner;
             const firingPlayer = newState.players.find((p) => p.id === firingOwner);
             const firingLabel = firingPlayer ? firingPlayer.name : firingOwner?.toUpperCase() || 'Vessel';
+            const rawShipType =
+              firstRoll.shipType || sector.ships.find((s) => s.id === firstRoll.shipId)?.type;
+            const shipTypeTag = rawShipType ? ` ${rawShipType.toUpperCase()}` : '';
+            const missileTag = firstRoll.isMissile ? ' missile' : '';
             const hits = combatRes.rolls.filter((r) => r.isHit).length;
             const totalDmg = combatRes.rolls.reduce((sum, r) => sum + (r.isHit ? r.damage : 0), 0);
             const diceSummary = combatRes.rolls.map((r) => `${r.roll}${r.isHit ? '✓' : '✗'}`).join(' ');
             addLog(
-              `⚔️ Sector ${sector.sectorNumber}: ${firingLabel} salvo [${diceSummary}] ➔ ${hits} hit(s), ${totalDmg} dmg.`,
+              `⚔️ Sector ${sector.sectorNumber}: ${firingLabel}${shipTypeTag}${missileTag} salvo [${diceSummary}] ➔ ${hits} hit(s), ${totalDmg} dmg.`,
               'combat'
             );
           }
@@ -8100,7 +8263,8 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
       // Private player toggle: intentionally omitted from public Chronicle (state.log) so opponents cannot infer reaction plans.
       const autoPassAct = action as SetAutoPassAction;
       player.autoPassReactions = autoPassAct.enabled;
-      // If enabled, and it is currently this player's reaction turn, and they have already passed and not invaded:
+      player.forceAutoPassReactions = autoPassAct.enabled ? Boolean(autoPassAct.force) : false;
+      // If enabled, and it is currently this player's reaction turn:
       const isPlayerTurn =
         newState.phase === 'ACTION_PHASE' &&
         newState.activePlayerIndex === newState.players.findIndex((p) => p.id === player.id);
@@ -8112,7 +8276,7 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         !newState.pendingActionConfirmation &&
         !newState.pendingExplore
       ) {
-        if (isPlayerInvaded(newState, player.id)) {
+        if (!player.forceAutoPassReactions && isPlayerInvaded(newState, player.id)) {
           player.autoPassReactions = false;
         } else {
           advanceTurnOrAutoPass(newState, true);
@@ -8153,6 +8317,12 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
           addLog(`${player.name} disabled Combat Auto-Resolve.`, 'combat');
         }
       }
+      return { success: true, newState };
+    }
+
+    case 'SET_COMBAT_AUTO_ASSIGN': {
+      const assignAct = action as SetCombatAutoAssignAction;
+      player.autoAssignDamage = Boolean(assignAct.autoAssign);
       return { success: true, newState };
     }
 
@@ -8627,10 +8797,53 @@ export function executeAction(
   if (
     action.type === 'SET_AUTO_PASS' ||
     action.type === 'SET_PASS_IN_ADVANCE' ||
+    action.type === 'SET_COMBAT_AUTO_ASSIGN' ||
     action.type === 'SEND_CHAT' ||
     action.type === 'START_EXPLORE'
   ) {
     return result;
+  }
+
+  // Remember the commander's manual vs auto-assign damage preference across future combats
+  // (never overwrite during Auto-Resolve or when rolling for neutral NPC ships)
+  if (
+    action.type === 'RESOLVE_COMBAT_STEP' &&
+    !skipAutoCombatAdvance &&
+    action.autoAssign !== undefined &&
+    !action.concludeCombat &&
+    state.activeCombat
+  ) {
+    const preSec = state.sectors.find((s) => s.id === state.activeCombat!.sectorId);
+    const actingPlayer = newState.players?.find((p) => p.id === action.playerId);
+    if (actingPlayer && preSec) {
+      let isOwnShipCommand = state.activeCombat.pendingDamageAssignment?.attackerOwnerId === actingPlayer.id;
+      if (!state.activeCombat.pendingDamageAssignment && state.activeCombat.stage !== 'resolved') {
+        const preScoped =
+          preSec.isNebula && state.activeCombat.subsector
+            ? { ...preSec, ships: preSec.ships.filter((s) => (s.subsector ?? 1) === state.activeCombat!.subsector) }
+            : preSec;
+        const preUnits = buildCombatUnitsForSector(
+          preScoped,
+          state.players,
+          state.activeCombat.participatingPlayerIds,
+          state.neutralShipBlueprints,
+          state.expansions,
+          state.activeCombat.spiralShiftModes,
+          state.activeCombat.divineInspirationChoice
+        );
+        const preDefId = state.activeCombat.defenderOwnerId || getSectorDefenderOwnerId(preScoped, state.players);
+        const preAlive = sortUnitsByInitiative(
+          preUnits.filter((u) => u.currentDamage < u.maxHull),
+          preDefId
+        );
+        const preGroups = getCombatShipTypeGroups(preAlive, preDefId);
+        const preActiveGroup = getActiveCombatGroup(state.activeCombat, preGroups);
+        isOwnShipCommand = Boolean(preActiveGroup && preActiveGroup.ownerId === actingPlayer.id);
+      }
+      if (isOwnShipCommand) {
+        actingPlayer.autoAssignDamage = Boolean(action.autoAssign);
+      }
+    }
   }
 
   if (action.type === 'SET_COMBAT_AUTO_RESOLVE' || action.type === 'SET_COMBAT_PLAN') {
@@ -8659,9 +8872,15 @@ export function executeAction(
     const combatLogs = newState.log?.filter((l) => l.type === 'combat') || [];
     if (newState.activeCombat?.lastRolls && newState.activeCombat.lastRolls.length > 0) {
       const rolls = newState.activeCombat.lastRolls;
-      const firingOwner = rolls[0]?.shipOwner;
+      const firstRoll = rolls[0]!;
+      const firingOwner = firstRoll.shipOwner;
       const firingPlayer = newState.players.find((p) => p.id === firingOwner);
       const firingLabel = firingPlayer ? firingPlayer.name : firingOwner?.toUpperCase() || 'Fleet';
+      const rawShipType =
+        firstRoll.shipType ||
+        newState.sectors.flatMap((s) => s.ships).find((s) => s.id === firstRoll.shipId)?.type;
+      const shipTypeTag = rawShipType ? ` ${rawShipType.toUpperCase()}` : '';
+      const missileTag = firstRoll.isMissile ? ' missile' : '';
       const hits = rolls.filter((r) => r.isHit).length;
       const totalDmg = rolls.reduce((sum, r) => sum + (r.isHit ? r.damage : 0), 0);
       const diceSummary = rolls.map((r) => `${r.roll}${r.isHit ? '✓' : '✗'}`).join(' ');
@@ -8679,7 +8898,7 @@ export function executeAction(
         }
       }
       const assignStr = assignedTargets.length > 0 ? ` ➔ Damage: ${assignedTargets.join(', ')}` : '';
-      summary = `⚔️ ${firingLabel} salvo [${diceSummary}] (${hits} hits, ${totalDmg} dmg)${assignStr}`;
+      summary = `⚔️ ${firingLabel}${shipTypeTag}${missileTag} salvo [${diceSummary}] (${hits} hits, ${totalDmg} dmg)${assignStr}`;
     } else if (combatLogs.length > 0) {
       summary = combatLogs[0].message;
     } else {
@@ -8716,7 +8935,20 @@ export function executeAction(
     actionData = { ...action };
   }
 
-  commitReplayStep(newState, actionType, summary, action.playerId, state, actionData);
+  let replayPreviousState = state;
+  if (action.type === 'CONFIRM_TURN_ACTION') {
+    if (state.pendingActionConfirmation?.snapshot) {
+      try {
+        replayPreviousState = JSON.parse(state.pendingActionConfirmation.snapshot) as GameState;
+      } catch {}
+    } else if (newState.replaySteps && newState.replaySteps.length > 0) {
+      try {
+        replayPreviousState = resolveStepState(newState.replaySteps, newState.replaySteps.length - 1);
+      } catch {}
+    }
+  }
+
+  commitReplayStep(newState, actionType, summary, action.playerId, replayPreviousState, actionData);
 
   if (
     !skipAutoCombatAdvance &&
@@ -10568,6 +10800,7 @@ export function transitionToCleanup(state: GameState): void {
   for (const player of state.players) {
     player.hasPassed = false;
     player.autoPassReactions = false;
+    player.forceAutoPassReactions = false;
     player.passInAdvance = false;
     // Discs used on actions return to the influence track!
     // Discs placed on sectors remain on sectors.
@@ -10679,6 +10912,9 @@ export function transitionToCleanup(state: GameState): void {
     }
     state.turnOrder = baseTurnOrder;
   }
+
+  // If the starting player already begins the round with 0 discs and no Pulsar, auto-pass cleanly
+  advanceTurnOrAutoPass(state, true);
 }
 
 export interface PlayerScoreBreakdown {

@@ -26,8 +26,16 @@ import {
   isIncomingStateStale,
   mergeCombatPlans,
   mergeCombatPlanDefaults,
+  resolveUpdatedFinishedAt,
+  shouldCleanupFinishedTurnBackup,
   TurnCheckpointEntry,
 } from './src/engine/rules/turnCheckpoints.ts';
+import {
+  shouldTriggerGameOverEmails,
+  buildGameOverStandings,
+  collectGameOverEmailRecipients,
+  buildGameOverEmailPayload,
+} from './src/engine/rules/gameOverNotification.ts';
 
 function bugReportPlugin(): Plugin {
   const handler = (req: any, res: any, next: any) => {
@@ -253,6 +261,7 @@ function tableStoragePlugin(): Plugin {
   };
   const recentReminders: any[] = [];
   const lastTurnReminderSent = new Map<string, number>(); // `${tableId}:${seat}:${round}:${phase}` -> timestamp
+  const gameOverNotifiedTables = new Set<string>();
 
   function getEnvConfig(): Record<string, string> {
     const envFile = path.resolve(process.cwd(), '.env');
@@ -310,6 +319,19 @@ function tableStoragePlugin(): Plugin {
     return result;
   }
 
+  function getMailTransportContext() {
+    const env = getEnvConfig();
+    const host = env.SMTP_HOST || 'smtp-relay.brevo.com';
+    const port = parseInt(env.SMTP_PORT || '587', 10);
+    const secure = env.SMTP_SECURE === 'true' || port === 465;
+    const user = env.SMTP_USER;
+    const pass = env.SMTP_PASS;
+    const from = env.SMTP_FROM || `"Eclipse High Command" <${user}>`;
+    const appUrl = env.APP_URL || 'http://localhost:3000';
+    const transporter = user && pass ? nodemailer.createTransport({ host, port, secure, auth: { user, pass } }) : null;
+    return { transporter, from, appUrl };
+  }
+
   async function sendTurnReminderEmail({
     toEmail,
     username,
@@ -331,27 +353,13 @@ function tableStoragePlugin(): Plugin {
     phase?: string;
     diplomacyFromName?: string;
   }) {
-    const env = getEnvConfig();
-    const host = env.SMTP_HOST || 'smtp-relay.brevo.com';
-    const port = parseInt(env.SMTP_PORT || '587', 10);
-    const secure = env.SMTP_SECURE === 'true' || port === 465;
-    const user = env.SMTP_USER;
-    const pass = env.SMTP_PASS;
-    const from = env.SMTP_FROM || `"Eclipse High Command" <${user}>`;
-    const appUrl = env.APP_URL || 'http://localhost:3000';
+    const { transporter, from, appUrl } = getMailTransportContext();
     const directLink = `${appUrl}/?table=${tableId || tableNumber}&seat=${seatIndex}`;
 
-    if (!user || !pass) {
+    if (!transporter) {
       console.log(`[Turn Reminder] (Mock Mode - No SMTP credentials) To: ${toEmail} | Link: ${directLink}`);
       return { success: true, mock: true };
     }
-
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: { user, pass },
-    });
 
     const isDiplomacyReminder = Boolean(diplomacyFromName);
     const mailOptions = {
@@ -445,6 +453,40 @@ function tableStoragePlugin(): Plugin {
     }
   }
 
+  async function sendGameOverSummaryEmail(opts: {
+    recipient: ReturnType<typeof collectGameOverEmailRecipients>[number];
+    tableNumber: number | string;
+    tableId: string;
+    standings: ReturnType<typeof buildGameOverStandings>;
+    round?: number;
+    maxRounds?: number;
+  }) {
+    const { transporter, from, appUrl } = getMailTransportContext();
+    const { subject, html, directLink } = buildGameOverEmailPayload({
+      ...opts,
+      appUrl,
+    });
+
+    if (!transporter) {
+      console.log(`[Game Over Mail] (Mock Mode - No SMTP credentials) To: ${opts.recipient.toEmail} | Link: ${directLink}`);
+      return { success: true, mock: true };
+    }
+
+    try {
+      const info = await transporter.sendMail({
+        from,
+        to: opts.recipient.toEmail,
+        subject,
+        html,
+      });
+      console.log(`[Game Over Mail] ✉️ Dispatched summary to ${opts.recipient.toEmail} for Table #${opts.tableNumber} (Seat ${opts.recipient.seatIndex + 1}): ${info.messageId}`);
+      return { success: true, messageId: info.messageId };
+    } catch (err: any) {
+      console.error(`[Game Over Mail] ❌ Error sending email to ${opts.recipient.toEmail}:`, err?.message || err);
+      return { success: false, error: err?.message || 'Email delivery failed' };
+    }
+  }
+
   function mergeChatMessageLists(existingMsgs: any[], incomingMsgs: any[]): any[] {
     const map = new Map<string, any>();
     for (const list of [existingMsgs, incomingMsgs]) {
@@ -495,6 +537,37 @@ function tableStoragePlugin(): Plugin {
     ensureTurnBackupsDir();
     const fp = getTurnCheckpointsFilePath(tableId);
     fs.writeFileSync(fp, JSON.stringify(checkpoints), { encoding: 'utf-8', mode: 0o644 });
+  }
+
+  let turnBackupCleanupIntervalStarted = false;
+  function cleanupExpiredTurnBackups(nowTs: number = Date.now()) {
+    try {
+      if (!fs.existsSync(TURN_BACKUPS_DIR)) return;
+      const files = fs.readdirSync(TURN_BACKUPS_DIR).filter((f) => f.endsWith('.json'));
+      if (files.length === 0) return;
+      for (const f of files) {
+        try {
+          const baseId = f.slice(0, -5);
+          const found = findTableByParam(baseId);
+          if (found && shouldCleanupFinishedTurnBackup(found.tableData, nowTs)) {
+            fs.unlinkSync(path.join(TURN_BACKUPS_DIR, f));
+            console.log(`[TurnBackups] Cleaned expired backup for finished table ${found.tableData.id || baseId}`);
+          }
+        } catch {}
+      }
+    } catch {}
+  }
+
+  function startTurnBackupCleanupSchedule() {
+    cleanupExpiredTurnBackups();
+    if (turnBackupCleanupIntervalStarted) return;
+    turnBackupCleanupIntervalStarted = true;
+    const timer = setInterval(() => {
+      cleanupExpiredTurnBackups();
+    }, 6 * 60 * 60 * 1000);
+    if (typeof (timer as any).unref === 'function') {
+      (timer as any).unref();
+    }
   }
 
   function ensureUsersDir() {
@@ -2022,6 +2095,9 @@ function tableStoragePlugin(): Plugin {
                 // Lightweight chat-only sync (preserves existing confirmed board state when sender is previewing an unconfirmed action)
                 if (data.chatOnly) {
                   existing.chatMessages = mergeChatMessageLists(existing.chatMessages, data.chatMessages);
+                  if (existing.phase === 'GAME_OVER' && !existing.finishedAt) {
+                    existing.finishedAt = existing.savedAt || data.savedAt;
+                  }
                   existing.savedAt = data.savedAt;
                   saveTableFile(filePath, existing);
                   res.statusCode = 200;
@@ -2105,6 +2181,18 @@ function tableStoragePlugin(): Plugin {
                 }
               } catch {}
             }
+            const canonicalTableId = data.id || resolvedTableId || tableId;
+            const resolvedFinishedAt = resolveUpdatedFinishedAt(existing, data, data.savedAt);
+            if (resolvedFinishedAt !== undefined) {
+              data.finishedAt = resolvedFinishedAt;
+            } else {
+              delete data.finishedAt;
+            }
+            const triggerGameOverMail = shouldTriggerGameOverEmails(existing, data, gameOverNotifiedTables);
+            if (triggerGameOverMail) {
+              data.gameOverEmailsSent = true;
+              gameOverNotifiedTables.add(canonicalTableId);
+            }
             saveTableFile(filePath, data);
             try {
               const checkpointTableId = data.id || resolvedTableId;
@@ -2114,6 +2202,34 @@ function tableStoragePlugin(): Plugin {
                 writeTurnCheckpoints(checkpointTableId, updatedCheckpoints);
               }
             } catch {}
+
+            if (triggerGameOverMail) {
+              const standings = buildGameOverStandings(data);
+              const recipients = collectGameOverEmailRecipients(data, resolveMemberContact);
+              const tblNum = data.tableNumber || tableId;
+              for (const recipient of recipients) {
+                sendGameOverSummaryEmail({
+                  recipient,
+                  tableNumber: tblNum,
+                  tableId: canonicalTableId,
+                  standings,
+                  round: data.round,
+                  maxRounds: data.maxRounds,
+                }).then((res) => {
+                  recentReminders.push({
+                    id: `gameover_${Date.now()}_${recipient.seatIndex}`,
+                    to: recipient.toEmail,
+                    username: recipient.username,
+                    tableNumber: tblNum,
+                    seat: recipient.seatIndex,
+                    round: data.round,
+                    phase: 'GAME_OVER',
+                    sentAt: Date.now(),
+                    success: res.success,
+                  });
+                });
+              }
+            }
 
             // BGA-style Turn Reminder Trigger
             if (
@@ -2235,9 +2351,11 @@ function tableStoragePlugin(): Plugin {
   return {
     name: 'table-storage-plugin',
     configureServer(server) {
+      startTurnBackupCleanupSchedule();
       server.middlewares.use(handler);
     },
     configurePreviewServer(server) {
+      startTurnBackupCleanupSchedule();
       server.middlewares.use(handler);
     },
   };

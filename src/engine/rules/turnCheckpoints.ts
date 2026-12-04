@@ -531,3 +531,69 @@ export function mergeCombatPlans<
   }
   return Object.keys(merged).length > 0 ? (merged as T) : undefined;
 }
+
+export const TURN_BACKUP_FINISHED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Determines the timestamp when a `GAME_OVER` table finished, falling back to `savedAt`
+ * or the final replay step timestamp for legacy tables created before `finishedAt`.
+ */
+export function resolveGameFinishedTimestamp(tableData: any): number | null {
+  if (!tableData || tableData.phase !== 'GAME_OVER') return null;
+  if (typeof tableData.finishedAt === 'number' && Number.isFinite(tableData.finishedAt) && tableData.finishedAt > 0) {
+    return tableData.finishedAt;
+  }
+  if (typeof tableData.savedAt === 'number' && Number.isFinite(tableData.savedAt) && tableData.savedAt > 0) {
+    return tableData.savedAt;
+  }
+  if (Array.isArray(tableData.replaySteps) && tableData.replaySteps.length > 0) {
+    const lastStep = tableData.replaySteps[tableData.replaySteps.length - 1];
+    if (typeof lastStep?.timestamp === 'number' && Number.isFinite(lastStep.timestamp) && lastStep.timestamp > 0) {
+      return lastStep.timestamp;
+    }
+  }
+  return null;
+}
+
+/**
+ * Computes the `finishedAt` timestamp to persist when saving table state, preserving the
+ * original completion time once a game enters `GAME_OVER`.
+ */
+export function resolveUpdatedFinishedAt(
+  existingState: any,
+  incomingState: any,
+  nowTs: number = Date.now()
+): number | undefined {
+  if (!incomingState || incomingState.phase !== 'GAME_OVER') {
+    return undefined;
+  }
+  if (existingState?.phase === 'GAME_OVER') {
+    const existingFinished = Number(existingState.finishedAt || existingState.savedAt);
+    if (Number.isFinite(existingFinished) && existingFinished > 0) {
+      return existingFinished;
+    }
+  }
+  const incomingFinished = Number(incomingState.finishedAt);
+  if (Number.isFinite(incomingFinished) && incomingFinished > 0) {
+    return incomingFinished;
+  }
+  const savedAt = Number(incomingState.savedAt);
+  if (Number.isFinite(savedAt) && savedAt > 0) {
+    return savedAt;
+  }
+  return nowTs;
+}
+
+/**
+ * Returns true if a finished game's turn backup has exceeded the post-finish retention window
+ * (default 7 days) and can be deleted safely.
+ */
+export function shouldCleanupFinishedTurnBackup(
+  tableData: any,
+  nowTs: number = Date.now(),
+  retentionMs: number = TURN_BACKUP_FINISHED_RETENTION_MS
+): boolean {
+  const finishedAt = resolveGameFinishedTimestamp(tableData);
+  if (finishedAt === null) return false;
+  return nowTs - finishedAt >= retentionMs;
+}

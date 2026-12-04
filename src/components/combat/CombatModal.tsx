@@ -15,6 +15,7 @@ import {
   getPendingTechnoMagicPlayerId,
   getPendingDivineInspirationPlayerId,
   getDefaultShiftPortMode,
+  resolvePlayerAutoAssignPreference,
 } from '../../engine/rules/combatEngine';
 import {
   canBlueprintPowerShiftMode,
@@ -235,6 +236,7 @@ interface CombatModalProps {
   ) => void;
   onRerollDie?: (rollIndex: number) => void;
   onAutoResolve?: (playerId?: string) => void;
+  onSetAutoAssign?: (autoAssign: boolean, playerId?: string) => void;
   onConfigureSpiralShiftPort?: (
     sectorId: string,
     choices: Partial<Record<ShipType, ShiftPortMode>>,
@@ -251,6 +253,7 @@ interface CombatModalProps {
     playerId?: string
   ) => void;
   currentSeat?: number | 'all' | 'spectator';
+  isReplay?: boolean;
 }
 
 export const CombatModal: React.FC<CombatModalProps> = ({
@@ -259,10 +262,12 @@ export const CombatModal: React.FC<CombatModalProps> = ({
   onStepCombat,
   onRerollDie,
   onAutoResolve,
+  onSetAutoAssign,
   onConfigureSpiralShiftPort,
   onSetTechnoMagicUpgrades,
   onSetDivineInspiration,
   currentSeat = 'all',
+  isReplay = false,
 }) => {
   const { l, language } = useLanguage();
   const sector = state.sectors.find((s) => s.id === combat.sectorId);
@@ -376,10 +381,11 @@ export const CombatModal: React.FC<CombatModalProps> = ({
   const isPlayerShip = !isResolved && !!(effectiveAttackerOwnerId && attackerOwner && effectiveAttackerOwnerId.startsWith('player_'));
   const isNpcShip = !isResolved && !isPlayerShip;
   const isSpectator = currentSeat === 'spectator';
+  const isReadOnlyObserver = isSpectator || isReplay;
   const isSeatedPlayer = typeof currentSeat === 'number';
   const myPlayer = isSeatedPlayer ? state.players[currentSeat] : null;
   const isMyShip = isPlayerShip && myPlayer ? effectiveAttackerOwnerId === myPlayer.id : false;
-  const canCommandActiveShip = !isSpectator && (isResolved || currentSeat === 'all' || isNpcShip || isMyShip);
+  const canCommandActiveShip = !isReadOnlyObserver && (isResolved || currentSeat === 'all' || isNpcShip || isMyShip);
   const autoResolvePlayerIds = combat.autoResolvePlayerIds || [];
   const participatingHumanPlayers = React.useMemo(() => {
     const ids = new Set<string>(
@@ -409,20 +415,38 @@ export const CombatModal: React.FC<CombatModalProps> = ({
     actingAutoResolvePlayerId && autoResolvePlayerIds.includes(actingAutoResolvePlayerId)
   );
 
-  const [autoAssignDamage, setAutoAssignDamage] = useState<boolean>(() => {
+  const readSavedAutoAssign = (): string | null => {
     try {
-      const saved = localStorage.getItem('eclipse_auto_assign_damage');
-      return saved !== null ? saved === 'true' : true;
+      return localStorage.getItem('eclipse_auto_assign_damage');
     } catch {
-      return true;
+      return null;
     }
-  });
+  };
+
+  const autoAssignPrefPlayer =
+    myPlayer ||
+    (isPlayerShip ? attackerOwner : null) ||
+    participatingHumanPlayers.find((p) => !p.isBot) ||
+    null;
+
+  const [autoAssignDamage, setAutoAssignDamage] = useState<boolean>(() =>
+    resolvePlayerAutoAssignPreference(autoAssignPrefPlayer, readSavedAutoAssign())
+  );
+
+  useEffect(() => {
+    setAutoAssignDamage(
+      resolvePlayerAutoAssignPreference(autoAssignPrefPlayer, readSavedAutoAssign())
+    );
+  }, [combat.sectorId, combat.subsector, autoAssignPrefPlayer?.id, autoAssignPrefPlayer?.autoAssignDamage]);
 
   const handleToggleAutoAssign = (val: boolean) => {
     setAutoAssignDamage(val);
     try {
       localStorage.setItem('eclipse_auto_assign_damage', String(val));
     } catch {}
+    if (onSetAutoAssign && !isReadOnlyObserver) {
+      onSetAutoAssign(val, autoAssignPrefPlayer?.id);
+    }
   };
 
   const eligibleEnemyTargets = React.useMemo(() => {
@@ -644,7 +668,13 @@ export const CombatModal: React.FC<CombatModalProps> = ({
 
   if (isMinimized) {
     return (
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-top-4 duration-200">
+      <div
+        className={
+          isReplay
+            ? 'absolute top-3 left-1/2 -translate-x-1/2 z-20 animate-in fade-in slide-in-from-top-4 duration-200'
+            : 'fixed top-4 left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-top-4 duration-200'
+        }
+      >
         <div className="flex items-center gap-3 px-4 py-2.5 bg-slate-950/95 border-2 border-rose-500 rounded-full shadow-2xl backdrop-blur-md text-white">
           <div className="flex items-center gap-2">
             <span className="relative flex h-3 w-3">
@@ -874,8 +904,18 @@ export const CombatModal: React.FC<CombatModalProps> = ({
 
   return (
     <>
-      <div className="fixed top-18 right-2 sm:right-4 z-40 w-[calc(100vw-1rem)] sm:w-[620px] md:w-[700px] lg:w-[780px] max-w-4xl pointer-events-auto shadow-2xl animate-in slide-in-from-right duration-200">
-      <div className="bg-slate-900/95 border-2 border-rose-600/80 rounded-2xl shadow-2xl backdrop-blur-md overflow-hidden text-slate-100 flex flex-col max-h-[calc(100vh-90px)]">
+      <div
+        className={
+          isReplay
+            ? 'absolute top-3 right-3 z-20 w-[calc(100vw-1.5rem)] sm:w-[560px] md:w-[660px] lg:w-[740px] max-w-4xl pointer-events-auto shadow-2xl animate-in slide-in-from-right duration-200'
+            : 'fixed top-18 right-2 sm:right-4 z-40 w-[calc(100vw-1rem)] sm:w-[620px] md:w-[700px] lg:w-[780px] max-w-4xl pointer-events-auto shadow-2xl animate-in slide-in-from-right duration-200'
+        }
+      >
+      <div
+        className={`bg-slate-900/95 border-2 border-rose-600/80 rounded-2xl shadow-2xl backdrop-blur-md overflow-hidden text-slate-100 flex flex-col ${
+          isReplay ? 'max-h-[calc(100%-24px)]' : 'max-h-[calc(100vh-90px)]'
+        }`}
+      >
         {/* Combat Header */}
         <div className="flex items-center justify-between p-4 border-b border-rose-950 bg-slate-950">
           <div className="flex items-center gap-3">
@@ -901,11 +941,18 @@ export const CombatModal: React.FC<CombatModalProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {isSpectator && (
+            {isReplay ? (
+              <span
+                data-testid="combat-replay-badge"
+                className="text-[10px] font-bold text-indigo-300 bg-indigo-500/15 px-2 py-0.5 rounded border border-indigo-500/40"
+              >
+                {l('Replay Mode', '回放模式')}
+              </span>
+            ) : isSpectator ? (
               <span className="text-[10px] font-bold text-sky-400 bg-sky-500/10 px-2 py-0.5 rounded border border-sky-500/30">
                 {l('Spectator Observing', '旁观中')}
               </span>
-            )}
+            ) : null}
             <span
               className={`text-xs font-bold px-2.5 py-1 rounded border uppercase ${
                 isResolved
@@ -1916,11 +1963,19 @@ export const CombatModal: React.FC<CombatModalProps> = ({
                   : 'bg-slate-950 border-slate-800'
               }`}
             >
-              <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+              <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5 flex-wrap">
                 <Dices className={`w-4 h-4 ${isResolved ? 'text-emerald-400' : 'text-cyan-400'}`} />{' '}
-                {isResolved
-                  ? l('Final Salvo Lethal Dice Results', '终结齐射致命投骰结果')
-                  : l('Recent Salvo Dice Results', '本轮齐射投骰结果')}
+                <span>
+                  {isResolved
+                    ? l('Final Salvo Lethal Dice Results', '终结齐射致命投骰结果')
+                    : l('Recent Salvo Dice Results', '本轮齐射投骰结果')}
+                </span>
+                {combat.lastRolls[0]?.shipType && (
+                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300 font-mono text-[10px]">
+                    {translateShipType(combat.lastRolls[0].shipType, language)}
+                    {combat.lastRolls[0].isMissile ? ` • ${l('Missile', '导弹')}` : ''}
+                  </span>
+                )}
               </h3>
               <div className="flex flex-wrap gap-2">
                  {combat.lastRolls.map((roll, idx) => {
@@ -2080,10 +2135,14 @@ export const CombatModal: React.FC<CombatModalProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
             {isResolved ? (
-              isSpectator ? (
+              isReadOnlyObserver ? (
                 <div className="flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800/90 border border-slate-700 text-xs text-slate-300 shadow">
                   <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>{l('Engagement resolved. Observing commanders...', '交火已结算，观战中...')}</span>
+                  <span>
+                    {isReplay
+                      ? l('Engagement resolved.', '交火已结算。')
+                      : l('Engagement resolved. Observing commanders...', '交火已结算，观战中...')}
+                  </span>
                 </div>
               ) : (
                 <button
@@ -2184,17 +2243,20 @@ export const CombatModal: React.FC<CombatModalProps> = ({
                   )
                 ) : (
                   <>
-                    {/* Auto-assign damage toggle */}
-                    <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 transition">
-                      <input
-                        type="checkbox"
-                        checked={autoAssignDamage}
-                        onChange={(e) => handleToggleAutoAssign(e.target.checked)}
-                        className="rounded border-slate-700 bg-slate-950 text-cyan-500 focus:ring-0 w-3.5 h-3.5 cursor-pointer"
-                      />
-                      <span className="text-[11px] font-medium text-slate-300">{l('Auto-assign', '自动分配伤害')}</span>
-                    </label>
-                    {!isSpectator &&
+                    {/* Auto-assign damage toggle (hidden in read-only / replay view) */}
+                    {!isReadOnlyObserver && (
+                      <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 transition">
+                        <input
+                          data-testid="combat-auto-assign-checkbox"
+                          type="checkbox"
+                          checked={autoAssignDamage}
+                          onChange={(e) => handleToggleAutoAssign(e.target.checked)}
+                          className="rounded border-slate-700 bg-slate-950 text-cyan-500 focus:ring-0 w-3.5 h-3.5 cursor-pointer"
+                        />
+                        <span className="text-[11px] font-medium text-slate-300">{l('Auto-assign', '自动分配伤害')}</span>
+                      </label>
+                    )}
+                    {!isReadOnlyObserver &&
                       autoAssignDamage &&
                       participatingHumanPlayers.some(
                         (p) =>
@@ -2215,7 +2277,7 @@ export const CombatModal: React.FC<CombatModalProps> = ({
                           </span>
                         </span>
                       )}
-                    {!isSpectator &&
+                    {!isReadOnlyObserver &&
                       autoAssignDamage &&
                       participatingHumanPlayers.some(
                         (p) =>
@@ -2238,7 +2300,7 @@ export const CombatModal: React.FC<CombatModalProps> = ({
                       )}
 
                     {/* Auto-Resolve Option (per-player opt-in) */}
-                    {onAutoResolve && !isSpectator && actingAutoResolvePlayerId && (!isAlreadyRetreating || isMyAutoResolveOn) && (
+                    {onAutoResolve && !isReadOnlyObserver && actingAutoResolvePlayerId && (!isAlreadyRetreating || isMyAutoResolveOn) && (
                       <button
                         type="button"
                         onClick={() => onAutoResolve(actingAutoResolvePlayerId)}
@@ -2260,7 +2322,11 @@ export const CombatModal: React.FC<CombatModalProps> = ({
                     <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800/90 border border-slate-700 text-xs text-slate-300 shadow">
                       <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
                       <span>
-                        {isSpectator
+                        {isReplay
+                          ? language === 'zh'
+                            ? `回放：正在查看${isNpcShip ? '战斗步骤' : attackerOwner ? `${getPlayerDisplayName(attackerOwner)} 的行动阶段` : '交战态势'}...`
+                            : `Replay: Viewing ${isNpcShip ? 'tactical engagement' : attackerOwner ? `${getPlayerDisplayName(attackerOwner)}'s combat turn` : 'tactical engagement'}...`
+                          : isSpectator
                           ? language === 'zh'
                             ? `观战模式：正在等待${isNpcShip ? '双方指挥官' : attackerOwner ? `指挥官 ${getPlayerDisplayName(attackerOwner)}` : '当前舰船'}行动...`
                             : `Spectator Mode: Waiting for ${isNpcShip ? 'commanders' : attackerOwner ? `Commander ${getPlayerDisplayName(attackerOwner)}` : 'active ship'} to resolve...`

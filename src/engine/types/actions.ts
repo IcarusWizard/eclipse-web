@@ -213,6 +213,7 @@ export interface TradeAction extends BaseAction {
 export interface PassAction extends BaseAction {
   type: 'PASS';
   enableAutoPass?: boolean;
+  forceAutoPass?: boolean;
 }
 
 export interface DiscoveryChoiceAction extends BaseAction {
@@ -406,6 +407,7 @@ export interface DraftFactionAction extends BaseAction {
 export interface SetAutoPassAction extends BaseAction {
   type: 'SET_AUTO_PASS';
   enabled: boolean;
+  force?: boolean;
 }
 
 export interface SetPassInAdvanceAction extends BaseAction {
@@ -417,6 +419,11 @@ export interface SetCombatAutoResolveAction extends BaseAction {
   type: 'SET_COMBAT_AUTO_RESOLVE';
   enabled: boolean;
   sectorId?: string;
+}
+
+export interface SetCombatAutoAssignAction extends BaseAction {
+  type: 'SET_COMBAT_AUTO_ASSIGN';
+  autoAssign: boolean;
 }
 
 export interface SetCombatPlanAction extends BaseAction {
@@ -521,6 +528,7 @@ export type GameAction =
   | SetAutoPassAction
   | SetPassInAdvanceAction
   | SetCombatAutoResolveAction
+  | SetCombatAutoAssignAction
   | SetCombatPlanAction
   | SetDivineInspirationAction
   | ResolveHolyCommunionAction

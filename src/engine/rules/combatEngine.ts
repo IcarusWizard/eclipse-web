@@ -892,7 +892,10 @@ export function applyManualDamageAssignments(
   const resultRolls: CombatRoll[] = [];
 
   for (let idx = 0; idx < pendingSalvo.rolls.length; idx++) {
-    const roll = { ...pendingSalvo.rolls[idx]! };
+    const roll = {
+      ...pendingSalvo.rolls[idx]!,
+      shipType: pendingSalvo.rolls[idx]!.shipType || pendingSalvo.attackerShipType,
+    };
     const assign = assignments.find((a) => a.rollIndex === idx);
 
     if (roll.dieColor === 'purple' && roll.selfDamage && roll.selfDamage > 0) {
@@ -1160,6 +1163,7 @@ export function executeCombatStep(
               salvoRolls.push({
                 shipId: ship.id,
                 shipOwner: activeGroup.ownerId,
+                shipType: ship.type,
                 dieColor: 'purple',
                 roll: res.rawRoll,
                 modifiedRoll: res.rawRoll,
@@ -1178,6 +1182,7 @@ export function executeCombatStep(
               salvoRolls.push({
                 shipId: ship.id,
                 shipOwner: activeGroup.ownerId,
+                shipType: ship.type,
                 dieColor: weapon.color,
                 roll: raw,
                 modifiedRoll: raw + activeGroup.computerBonus,
@@ -1389,6 +1394,7 @@ export function executeCombatStep(
           salvoRolls.push({
             shipId: ship.id,
             shipOwner: activeGroup.ownerId,
+            shipType: ship.type,
             dieColor: 'purple',
             roll: res.rawRoll,
             modifiedRoll: res.rawRoll,
@@ -1407,6 +1413,7 @@ export function executeCombatStep(
           salvoRolls.push({
             shipId: ship.id,
             shipOwner: activeGroup.ownerId,
+            shipType: ship.type,
             dieColor: weapon.color,
             roll: raw,
             modifiedRoll: raw + activeGroup.computerBonus,
@@ -1471,5 +1478,23 @@ export function executeCombatStep(
     winnerOwnerId: remainingOwners.length === 1 ? remainingOwners[0] : undefined,
     regeneratedShips: regeneratedShips.length > 0 ? regeneratedShips : undefined,
   };
+}
+
+/**
+ * Resolves the initial/inherited Auto-assign damage toggle for a player at combat start:
+ * prefers the player's persisted `autoAssignDamage` flag across previous combats, falling back
+ * to `localStorage` across tables, and defaults to `true` only when no preference exists yet.
+ */
+export function resolvePlayerAutoAssignPreference(
+  player?: { autoAssignDamage?: boolean } | null,
+  localStorageSaved?: string | null
+): boolean {
+  if (player && typeof player.autoAssignDamage === 'boolean') {
+    return player.autoAssignDamage;
+  }
+  if (localStorageSaved === 'true' || localStorageSaved === 'false') {
+    return localStorageSaved === 'true';
+  }
+  return true;
 }
 

@@ -32,7 +32,7 @@ import { ShipBlueprintSlotsLayout } from '../blueprints/ShipBlueprintSlotsLayout
 import { MegaWarModularStrip } from '../blueprints/MegaWarModularStrip';
 import { ShipTypeIcon, shouldShowShipTypeIcon } from '../common/ShipTypeIcon';
 import { getPlayerReputationTrackSlots, getPlayerReputationVP } from '../../engine/rules/setup';
-import { getPlayerShortName, getPlayerDisplayName, getTraitorTilePenalty, playerHasWormholeGenerator, canExchangeAmbassadors } from '../../engine/rules/gameReducer';
+import { getPlayerShortName, getPlayerDisplayName, getTraitorTilePenalty, playerHasWormholeGenerator, canExchangeAmbassadors, computeSecretReputationScoreSummary } from '../../engine/rules/gameReducer';
 import {
   X,
   Zap,
@@ -89,6 +89,7 @@ interface PhysicalPlayerBoardModalProps {
   onConvertColonyShip?: (resource: 'money' | 'science' | 'materials') => void;
   activeExpansions?: string[];
   initialTab?: 'all' | 'tracks' | 'reputation' | 'tech' | 'blueprints';
+  isReplay?: boolean;
 }
 
 export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> = ({
@@ -108,6 +109,7 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
   onConvertColonyShip,
   activeExpansions,
   initialTab = 'all',
+  isReplay = false,
 }) => {
   const { language, l } = useLanguage();
   const [activeTab, setActiveTab] = useState<'all' | 'tracks' | 'reputation' | 'tech' | 'blueprints'>(initialTab);
@@ -652,9 +654,22 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                   <div>
                     <h2 className="text-sm sm:text-base font-bold text-slate-100 font-display flex items-center gap-2">
                       {l(`REPUTATION TRACK (${player.faction.reputationSlots ?? 5} SLOTS)`, `声望轨道 (${player.faction.reputationSlots ?? 5} 槽位)`)}
-                      <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-amber-950/60 border border-amber-600/60 text-amber-300">
+                      <span
+                        className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-amber-950/60 border border-amber-600/60 text-amber-300"
+                        title={
+                          hideOpponentReputation && player.reputationTiles.length > 0
+                            ? (() => {
+                                const rs = computeSecretReputationScoreSummary(player);
+                                return l(
+                                  `${rs.repTileCount} secret reputation tile(s) • Range: ${rs.minRepVP}–${rs.maxRepVP} Rep VP`,
+                                  `${rs.repTileCount} 枚暗置声望板块 • 声望范围：${rs.minRepVP}–${rs.maxRepVP} VP`
+                                );
+                              })()
+                            : undefined
+                        }
+                      >
                         {l('Total:', '总计:')} {hideOpponentReputation
-                          ? l(`${player.ambassadorTiles?.length || 0} Amb VP + ? Rep VP`, `${player.ambassadorTiles?.length || 0} 大使 VP + ? 声望 VP`)
+                          ? l(`${player.ambassadorTiles?.length || 0} Amb VP + ${player.reputationTiles?.length || 0}? Rep VP`, `${player.ambassadorTiles?.length || 0} 大使 VP + ${player.reputationTiles?.length || 0}? 声望 VP`)
                           : `${(player.ambassadorTiles?.length || 0) + getPlayerReputationVP(player)} VP`}
                       </span>
                     </h2>
@@ -1644,13 +1659,15 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                   </div>
                 </div>
 
-                <button
-                  onClick={() => onOpenBlueprintEditor()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-950/60 hover:bg-cyan-900/80 border border-cyan-600/70 text-cyan-300 text-xs font-bold transition-all shadow"
-                >
-                  <Wrench className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>{l('Open Ship Upgrade Designer', '打开飞船改装设计器')}</span>
-                </button>
+                {!isReplay && (
+                  <button
+                    onClick={() => onOpenBlueprintEditor()}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-950/60 hover:bg-cyan-900/80 border border-cyan-600/70 text-cyan-300 text-xs font-bold transition-all shadow"
+                  >
+                    <Wrench className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>{l('Open Ship Upgrade Designer', '打开飞船改装设计器')}</span>
+                  </button>
+                )}
               </div>
 
               {/* Mega War Inc.: Physical-Board Continuous 11-Module Strip above Ship Cards */}

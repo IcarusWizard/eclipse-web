@@ -18587,6 +18587,9 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           t101Data.players.forEach((p: any) => {
             p.hasPassed = false;
             p.autoPassReactions = false;
+            if (p.influenceTrack && p.influenceTrack.discsOnTrack <= 0) {
+              p.influenceTrack.discsOnTrack = 2;
+            }
           });
           expect(t101Data.activePlayerIndex).toBe(0);
 
@@ -33958,8 +33961,8 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           })
         )
       );
-      expect(headerHtml).toContain(`${p1Known}★+?`);
-      expect(headerHtml).toContain(`${p2Known}★+?`);
+      expect(headerHtml).toContain(`${p1Known} + 1?★`);
+      expect(headerHtml).toContain(`${p2Known} + 1?★`);
       expect(headerHtml).not.toContain(`${p1Known + 4}★`);
       expect(headerHtml).not.toContain(`${p2Known + 3}★`);
 
@@ -37962,6 +37965,1104 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         deleteSavedTable('local-L192');
         deleteSavedTable('local-809');
       }
+    });
+
+    it('330. automatically passes players with 0 influence discs left and no usable Pulsar on both normal and reactive turns', () => {
+      // Case 1: Normal turn with 0 discs and NO pulsar -> auto-passes cleanly
+      const g1 = createInitialGame(3, ['terran_federation', 'orion_hegemony', 'planta']);
+      const p1 = g1.players[0]!;
+      const p2 = g1.players[1]!;
+      const p3 = g1.players[2]!;
+      p2.influenceTrack.discsOnTrack = 0;
+      const p2MoneyBefore = p2.resources.money;
+
+      // P1 passes manually -> turn advances to P2 (0 discs, no pulsar) -> P2 auto-passes -> turn lands on P3!
+      const res1 = executeAction(g1, { type: 'PASS', playerId: p1.id });
+      expect(res1.success).toBe(true);
+      expect(res1.newState.players[1]!.hasPassed).toBe(true);
+      expect(res1.newState.passedPlayerIds).toEqual([p1.id, p2.id]);
+      expect(res1.newState.players[1]!.resources.money).toBe(p2MoneyBefore); // P1 got first passer
+      expect(res1.newState.activePlayerIndex).toBe(2); // P3 is now active
+
+      // Case 1b: If P2 IS the first passer via 0-disc auto-pass, P2 receives the +2 first-passer bonus
+      const g1b = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      g1b.players[1]!.influenceTrack.discsOnTrack = 0;
+      const p2bMoneyBefore = g1b.players[1]!.resources.money;
+      const res1b = executeAction(g1b, {
+        type: 'UPGRADE',
+        playerId: g1b.players[0]!.id,
+        upgrades: [{ shipType: 'interceptor', slotIndex: 3, partId: 'hull' }],
+      });
+      expect(res1b.success).toBe(true);
+      expect(res1b.newState.players[1]!.hasPassed).toBe(true);
+      expect(res1b.newState.players[1]!.isFirstPasser).toBe(true);
+      expect(res1b.newState.players[1]!.resources.money).toBe(p2bMoneyBefore + 2);
+      expect(res1b.newState.activePlayerIndex).toBe(0); // Back to P1!
+
+      // Case 2: Normal turn with 0 discs + unactivated controlled Pulsar -> does NOT auto-pass until Pulsar is used
+      const g2 = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const a1 = g2.players[0]!;
+      const a2 = g2.players[1]!;
+      a2.influenceTrack.discsOnTrack = 0;
+      const pulsarSec = g2.sectors.find((s) => s.ownerId !== a1.id && s.ownerId !== a2.id) || g2.sectors[1]!;
+      pulsarSec.isPulsar = true;
+      pulsarSec.pulsarSlot = 'move';
+      pulsarSec.discOwner = a2.id;
+      pulsarSec.ownerId = a2.id;
+      g2.galacticEvents = {
+        active: true,
+        pulsars: { [pulsarSec.id]: { currentSlot: 'move', activatedThisRound: false } },
+        blackHoleDelayedShips: [],
+        triggeredEvents: [],
+      };
+
+      // A1 acts -> A2 has an unactivated Pulsar so A2 still gets their turn
+      const res2a = executeAction(g2, {
+        type: 'UPGRADE',
+        playerId: a1.id,
+        upgrades: [{ shipType: 'interceptor', slotIndex: 3, partId: 'hull' }],
+      });
+      expect(res2a.success).toBe(true);
+      expect(res2a.newState.activePlayerIndex).toBe(1);
+      expect(res2a.newState.players[1]!.hasPassed).toBe(false);
+
+      // A2 uses their Pulsar (upgrade slot) -> turn moves to A1 -> A1 acts -> now A2 has 0 discs AND Pulsar already activated -> A2 auto-passes!
+      const res2b = executeAction(res2a.newState, {
+        type: 'ACTIVATE_PULSAR',
+        playerId: a2.id,
+        sectorId: pulsarSec.id,
+        targetSlot: 'upgrade',
+        upgrade: { shipType: 'interceptor', slotIndex: 3, partId: 'hull' },
+      });
+      expect(res2b.success).toBe(true);
+      expect(res2b.newState.activePlayerIndex).toBe(0);
+
+      const res2c = executeAction(res2b.newState, {
+        type: 'UPGRADE',
+        playerId: a1.id,
+        upgrades: [{ shipType: 'cruiser', slotIndex: 5, partId: 'hull' }],
+      });
+      expect(res2c.success).toBe(true);
+      expect(res2c.newState.players[1]!.hasPassed).toBe(true);
+      expect(res2c.newState.activePlayerIndex).toBe(0);
+
+      // Case 3: Reactive turn (already passed) with 0 discs -> auto-passes reaction even with autoPassReactions = false
+      // AND even if controlling an unactivated Pulsar (Pulsars cannot be used in reactions!)
+      const g3 = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const r1 = g3.players[0]!;
+      const r2 = g3.players[1]!;
+      r2.hasPassed = true;
+      r2.autoPassReactions = false;
+      r2.influenceTrack.discsOnTrack = 0;
+      g3.passedPlayerIds = [r2.id];
+      const rPulsar = g3.sectors.find((s) => s.ownerId !== r1.id && s.ownerId !== r2.id) || g3.sectors[1]!;
+      rPulsar.isPulsar = true;
+      rPulsar.pulsarSlot = 'move';
+      rPulsar.discOwner = r2.id;
+      rPulsar.ownerId = r2.id;
+      g3.galacticEvents = {
+        active: true,
+        pulsars: { [rPulsar.id]: { currentSlot: 'move', activatedThisRound: false } },
+        blackHoleDelayedShips: [],
+        triggeredEvents: [],
+      };
+
+      // R1 acts -> R2 has 0 discs on reactive turn -> auto-passes R2's reaction back to R1!
+      const res3a = executeAction(g3, {
+        type: 'UPGRADE',
+        playerId: r1.id,
+        upgrades: [{ shipType: 'interceptor', slotIndex: 3, partId: 'hull' }],
+      });
+      expect(res3a.success).toBe(true);
+      expect(res3a.newState.activePlayerIndex).toBe(0);
+      expect(res3a.newState.consecutivePasses).toBe(1);
+
+      // Then R1 passes -> all players have now passed -> transitions through Combat/Upkeep!
+      const res3b = executeAction(res3a.newState, { type: 'PASS', playerId: r1.id });
+      expect(res3b.success).toBe(true);
+      expect(res3b.newState.phase).toBe('UPKEEP_PHASE');
+    });
+
+    it('331. supports Force Auto-Pass (unconditional reaction auto-pass even when invaded), switching back to Reactive Auto-Pass, Chronicle translation, and UI controls', async () => {
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { FirstPassHintModal } = await import('../../components/actions/FirstPassHintModal');
+      const { ActionBar } = await import('../../components/layout/ActionBar');
+      const { translateChronicleMessage } = await import('../../i18n/chronicleTranslator');
+
+      const game = createInitialGame(2, ['orion_hegemony', 'terran_federation']);
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+
+      // P1 passes with Force Auto-Pass enabled (even with spare discs left on track!)
+      const passForceRes = executeAction(game, {
+        type: 'PASS',
+        playerId: p1.id,
+        enableAutoPass: true,
+        forceAutoPass: true,
+      });
+      expect(passForceRes.success).toBe(true);
+      expect(passForceRes.newState.players[0]!.autoPassReactions).toBe(true);
+      expect(passForceRes.newState.players[0]!.forceAutoPassReactions).toBe(true);
+
+      // Simulate P2 invading P1's controlled home sector during P2's turn
+      const stateWithInvasion = JSON.parse(JSON.stringify(passForceRes.newState));
+      const p1Home = stateWithInvasion.sectors.find((s: any) => s.discOwner === p1.id)!;
+      p1Home.ships.push({ id: 'p2_invader_int', ownerId: p2.id, type: 'interceptor', damage: 0 });
+
+      // P2 takes a normal action -> turn moves to P1 (who IS invaded, but has Force Auto-Pass ON!)
+      // P1 MUST still auto-pass unconditionally back to P2 without pausing!
+      const p2ActRes = executeAction(stateWithInvasion, {
+        type: 'UPGRADE',
+        playerId: p2.id,
+        upgrades: [{ shipType: 'cruiser', slotIndex: 5, partId: 'hull' }],
+      });
+      expect(p2ActRes.success).toBe(true);
+      expect(p2ActRes.newState.activePlayerIndex).toBe(1); // Returned directly to P2!
+      expect(p2ActRes.newState.players[0]!.forceAutoPassReactions).toBe(true);
+      expect(
+        p2ActRes.newState.log.some((l: any) =>
+          l.message.includes('unconditionally auto-passed reaction turn (Force Auto-Pass)')
+        )
+      ).toBe(true);
+
+      // P1 can switch BACK to Reactive Auto-Pass (default) via SET_AUTO_PASS { enabled: true, force: false }
+      const logLenBeforeToggle = p2ActRes.newState.log.length;
+      const switchBackRes = executeAction(p2ActRes.newState, {
+        type: 'SET_AUTO_PASS',
+        playerId: p1.id,
+        enabled: true,
+        force: false,
+      });
+      expect(switchBackRes.success).toBe(true);
+      expect(switchBackRes.newState.players[0]!.autoPassReactions).toBe(true);
+      expect(switchBackRes.newState.players[0]!.forceAutoPassReactions).toBe(false);
+      // Privacy check (Bug 185): switching back does not leak to public Chronicle
+      expect(switchBackRes.newState.log.length).toBe(logLenBeforeToggle);
+
+      // Now when P2 acts again while P1 is invaded, Reactive Auto-Pass pauses at P1 as normal!
+      const p2Act2Res = executeAction(switchBackRes.newState, {
+        type: 'UPGRADE',
+        playerId: p2.id,
+        upgrades: [{ shipType: 'dreadnought', slotIndex: 7, partId: 'hull' }],
+      });
+      expect(p2Act2Res.success).toBe(true);
+      expect(p2Act2Res.newState.activePlayerIndex).toBe(0); // Paused on P1 so P1 can react!
+      expect(p2Act2Res.newState.players[0]!.autoPassReactions).toBe(false);
+
+      // Chronicle translation check for Force Auto-Pass log line
+      expect(
+        translateChronicleMessage(
+          `⚡ ${p1.name} unconditionally auto-passed reaction turn (Force Auto-Pass).`,
+          'zh'
+        )
+      ).toContain('强制跳过');
+
+      // UI verification: FirstPassHintModal shows Reactive Auto-Pass (Default) and Force Auto-Pass option
+      const firstPassHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(FirstPassHintModal, {
+            player: p1,
+            round: 1,
+            isOpen: true,
+            onConfirmPass: () => {},
+            onCancel: () => {},
+          })
+        )
+      );
+      expect(firstPassHtml).toContain('Reactive Auto-Pass (Default)');
+      expect(firstPassHtml).toContain('Force Auto-Pass (Always)');
+
+      // ActionBar renders FORCE badge and Force toggle when enabled
+      const actionBarHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(ActionBar, {
+            activePlayer: p1,
+            isExploreMode: false,
+            onToggleExplore: () => {},
+            onOpenResearch: () => {},
+            onOpenUpgrade: () => {},
+            onOpenBuild: () => {},
+            onOpenMove: () => {},
+            onOpenInfluence: () => {},
+            onPass: () => {},
+            autoPassReactions: true,
+            forceAutoPassReactions: true,
+            onToggleAutoPass: () => {},
+            onToggleForceAutoPass: () => {},
+          })
+        )
+      );
+      expect(actionBarHtml).toContain('FORCE');
+      expect(actionBarHtml).toContain('Force: ON');
+    });
+
+    it('332. includes firing ship type in combat salvo Chronicle logs, replay summaries, Chinese translator, and CombatModal dice header', async () => {
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { CombatModal } = await import('../../components/combat/CombatModal');
+      const { translateChronicleMessage } = await import('../../i18n/chronicleTranslator');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+
+      // Ensure P2 cruiser fires first or add plasma_missile to P1 interceptor so we cover both missile and regular stages
+      p1.blueprints.interceptor.slots[3] = SHIP_PARTS['flux_missile']!;
+      p1.blueprints.cruiser.slots[2] = SHIP_PARTS['tachyon_drive']!;
+
+      const sector = game.sectors.find((s) => s.id === 'sector_201') || game.sectors[1]!;
+      sector.ships = [
+        { id: 'p1_int_m', ownerId: p1.id, type: 'interceptor', damage: 0 },
+        { id: 'p1_cru_c', ownerId: p1.id, type: 'cruiser', damage: 0 },
+        { id: 'p2_cru_t', ownerId: p2.id, type: 'cruiser', damage: 0 },
+      ];
+      sector.ownerId = p2.id;
+
+      game.phase = 'COMBAT_PHASE';
+      game.activeCombat = {
+        sectorId: sector.id,
+        stage: 'missile',
+        roundNumber: 1,
+        currentTurnIndex: 0,
+        defenderOwnerId: p2.id,
+        participatingPlayerIds: [p1.id, p2.id],
+        retreatDeclared: {},
+        lastRolls: [],
+        destroyedShips: [],
+        missileFiredShipIds: [],
+        roundActedGroupKeys: [],
+        pendingDamageAssignment: null,
+      };
+
+      // 1. Missile stage salvo log includes INTERCEPTOR missile salvo
+      const missileRes = executeAction(game, {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: p1.id,
+        sectorId: sector.id,
+        autoAssign: true,
+      });
+      expect(missileRes.success).toBe(true);
+      const missileLog = missileRes.newState.log.find((l) => l.message.includes('salvo ['));
+      expect(missileLog).toBeDefined();
+      expect(missileLog!.message).toContain(`${p1.name} INTERCEPTOR missile salvo [`);
+      expect(missileRes.newState.activeCombat?.lastRolls?.[0]?.shipType).toBe('interceptor');
+      const lastReplay = missileRes.newState.replaySteps?.[missileRes.newState.replaySteps.length - 1];
+      expect(lastReplay?.summary).toContain('INTERCEPTOR missile salvo [');
+
+      // 2. Manual assign regular stage salvo (P1 cruiser) preserves shipType through confirmation and logs CRUISER salvo
+      const regularPending = executeAction(missileRes.newState, {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: p1.id,
+        sectorId: sector.id,
+        autoAssign: false,
+      });
+      expect(regularPending.success).toBe(true);
+      expect(regularPending.newState.activeCombat?.pendingDamageAssignment?.rolls?.[0]?.shipType).toBe('cruiser');
+
+      const regularConfirm = executeAction(regularPending.newState, {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: p1.id,
+        sectorId: sector.id,
+        autoAssign: false,
+        damageAssignments: regularPending.newState.activeCombat!.pendingDamageAssignment!.rolls.map((_, idx) => ({
+          rollIndex: idx,
+          targetShipId: 'p2_cru_t',
+        })),
+      });
+      expect(regularConfirm.success).toBe(true);
+      const regularLog = regularConfirm.newState.log.find((l) => l.message.includes('CRUISER salvo ['));
+      expect(regularLog).toBeDefined();
+
+      // 3. Chinese translation handles ship-typed cannon, missile, and legacy salvo logs
+      expect(
+        translateChronicleMessage(
+          `⚔️ Sector ${sector.sectorNumber}: ${p1.name} CRUISER salvo [5✓ 2✗] ➔ 1 hit(s), 1 dmg.`,
+          'zh'
+        )
+      ).toContain('巡洋舰 齐射 [5✓ 2✗]');
+      expect(
+        translateChronicleMessage(
+          `⚔️ Sector ${sector.sectorNumber}: ${p1.name} INTERCEPTOR missile salvo [6✓] ➔ 1 hit(s), 1 dmg.`,
+          'zh'
+        )
+      ).toContain('拦截机 导弹齐射 [6✓]');
+      expect(
+        translateChronicleMessage(
+          `⚔️ Sector ${sector.sectorNumber}: ${p1.name} salvo [4✗] ➔ 0 hit(s), 0 dmg.`,
+          'zh'
+        )
+      ).toContain('齐射 [4✗]');
+
+      // 4. CombatModal renders shipType badge in Recent Salvo Dice Results
+      const combatHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatModal, {
+            state: missileRes.newState,
+            combat: missileRes.newState.activeCombat!,
+            currentSeat: 'all',
+            onStepCombat: () => {},
+          })
+        )
+      );
+      expect(combatHtml).toContain('interceptor • Missile');
+    });
+
+    it('333. lists players in descending final score order in GameOverModal and places the minimized Game Over banner below the top header (top-20)', async () => {
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const fs = await import('fs');
+      const path = await import('path');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { GameOverModal } = await import('../../components/gameover/GameOverModal');
+
+      const game = createInitialGame(3, ['orion_hegemony', 'planta', 'terran_federation']);
+      game.phase = 'GAME_OVER';
+      game.winnerId = game.players[1]!.id;
+      game.players[0]!.name = 'Low Orion';
+      game.players[1]!.name = 'Top Planta';
+      game.players[2]!.name = 'Mid Terran';
+      game.finalScores = {
+        [game.players[0]!.id]: {
+          sectors: 5,
+          monoliths: 0,
+          reputation: 2,
+          techs: 1,
+          ambassadors: 2,
+          discoveries: 0,
+          speciesBonus: 0,
+          total: 10,
+        },
+        [game.players[1]!.id]: {
+          sectors: 18,
+          monoliths: 6,
+          reputation: 4,
+          techs: 5,
+          ambassadors: 2,
+          discoveries: 4,
+          speciesBonus: 5,
+          total: 44,
+        },
+        [game.players[2]!.id]: {
+          sectors: 12,
+          monoliths: 3,
+          reputation: 5,
+          techs: 2,
+          ambassadors: 1,
+          discoveries: 2,
+          speciesBonus: 0,
+          total: 25,
+        },
+      };
+
+      const html = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(GameOverModal, { state: game })
+        )
+      );
+
+      const tbodyPart = html.split('<tbody')[1]!;
+      const idxTop = tbodyPart.indexOf('Top Planta');
+      const idxMid = tbodyPart.indexOf('Mid Terran');
+      const idxLow = tbodyPart.indexOf('Low Orion');
+      expect(idxTop).toBeGreaterThan(-1);
+      expect(idxMid).toBeGreaterThan(idxTop);
+      expect(idxLow).toBeGreaterThan(idxMid);
+
+      const gameOverSrc = fs.readFileSync(
+        path.join(process.cwd(), 'src', 'components', 'gameover', 'GameOverModal.tsx'),
+        'utf-8'
+      );
+      expect(gameOverSrc).toContain('fixed top-20 left-1/2 -translate-x-1/2 z-50');
+    });
+
+    it('334. triggers end-of-game summary emails once to all opted-in seated players with descending standings and excludes opted-out or email-less members', async () => {
+      const {
+        shouldTriggerGameOverEmails,
+        buildGameOverStandings,
+        collectGameOverEmailRecipients,
+        buildGameOverEmailPayload,
+      } = await import('../rules/gameOverNotification');
+
+      const notified = new Set<string>();
+      const prevRunning = { id: 'galaxy-192', phase: 'UPKEEP_PHASE', players: [{}, {}, {}] };
+      const nextGameOver = {
+        id: 'galaxy-192',
+        tableNumber: 192,
+        round: 8,
+        maxRounds: 8,
+        phase: 'GAME_OVER',
+        winnerId: 'player_2',
+        players: [
+          { id: 'player_1', name: 'Alice', faction: { name: 'Orion Hegemony' } },
+          { id: 'player_2', name: 'Bob', faction: { name: 'Planta' } },
+          { id: 'player_3', name: 'Charlie', faction: { name: 'Terran Federation' } },
+        ],
+        members: [
+          { seat: 0, userId: 'u1', username: 'alice', email: 'alice@example.com', emailNotifications: true },
+          { seat: 1, userId: 'u2', username: 'bob', email: 'bob@example.com', emailNotifications: true },
+          { seat: 2, userId: 'u3', username: 'charlie', email: 'charlie@example.com', emailNotifications: false },
+          { seat: 'spectator', userId: 'u4', username: 'spec', email: 'spec@example.com', emailNotifications: true },
+        ],
+        finalScores: {
+          player_1: { total: 10 },
+          player_2: { total: 44 },
+          player_3: { total: 25 },
+        },
+      };
+
+      // Triggers on transition into GAME_OVER (and blocks local games or duplicate transitions)
+      expect(shouldTriggerGameOverEmails(prevRunning, nextGameOver, notified)).toBe(true);
+      expect(shouldTriggerGameOverEmails(prevRunning, { ...nextGameOver, isLocalGame: true }, notified)).toBe(false);
+      expect(shouldTriggerGameOverEmails(nextGameOver, nextGameOver, notified)).toBe(false);
+      notified.add('galaxy-192');
+      expect(shouldTriggerGameOverEmails(prevRunning, nextGameOver, notified)).toBe(false);
+
+      // Standings are sorted descending by VP
+      const standings = buildGameOverStandings(nextGameOver);
+      expect(standings.map((r) => r.playerName)).toEqual(['Bob', 'Charlie', 'Alice']);
+
+      // Recipients include all opted-in seated players (Alice & Bob), excluding Charlie (opted out) & spectators
+      const recipients = collectGameOverEmailRecipients(nextGameOver, (member, fallback) => ({
+        targetEmail: member.email,
+        targetUserId: member.userId,
+        targetUsername: member.username || fallback,
+        emailNotifications: member.emailNotifications !== false,
+      }));
+      expect(recipients.map((r) => r.toEmail)).toEqual(['alice@example.com', 'bob@example.com']);
+      expect(recipients[0]!.rank).toBe(3); // Alice is #3 (10 VP)
+      expect(recipients[1]!.rank).toBe(1); // Bob is #1 (44 VP)
+
+      // Formatted email contains subject, winner, descending table rows, and direct table seat link
+      const payload = buildGameOverEmailPayload({
+        recipient: recipients[0]!,
+        tableNumber: 192,
+        tableId: 'galaxy-192',
+        appUrl: 'https://eclipse.example.com',
+        standings,
+        round: 8,
+        maxRounds: 8,
+      });
+      expect(payload.subject).toContain('Table #192');
+      expect(payload.subject).toContain('Bob Victorious (44 VP)');
+      expect(payload.directLink).toBe('https://eclipse.example.com/?table=galaxy-192&seat=0');
+      expect(payload.html.indexOf('Bob')).toBeLessThan(payload.html.indexOf('Charlie'));
+      expect(payload.html.indexOf('Charlie')).toBeLessThan(payload.html.indexOf('Alice'));
+    });
+
+    it('335. sanitizes sparse undefined array holes in replay resolveStepState and records full deltas across CONFIRM_TURN_ACTION', async () => {
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { HexGalaxyMap } = await import('../../components/map/HexGalaxyMap');
+      const { createCleanSnapshot, resolveStepState } = await import('../rules/replay');
+
+      // 1. Reproduce sparse array delta hole from older saved replays (e.g. Table 192 Step 8)
+      const g = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const baseLen = g.sectors.length;
+      const extraSector = { ...g.sectors[0]!, id: 'sector_extra_214', sectorNumber: 214, coord: { q: 2, r: 0 } };
+      const sparseSteps: any[] = [
+        {
+          stepIndex: 0,
+          timestamp: 1000,
+          round: 1,
+          phase: 'ACTION_PHASE',
+          actionType: 'GAME_SETUP',
+          summary: 'Setup',
+          isKeyframe: true,
+          snapshot: createCleanSnapshot(g),
+        },
+        {
+          stepIndex: 1,
+          timestamp: 2000,
+          round: 1,
+          phase: 'ACTION_PHASE',
+          actionType: 'EXPLORE',
+          summary: 'Explored Sector 214 with sparse gap',
+          isKeyframe: false,
+          delta: {
+            sectors: {
+              _t: 'arr',
+              len: baseLen + 3,
+              items: {
+                [baseLen + 2]: extraSector,
+              },
+            },
+          },
+        },
+      ];
+
+      const resolved = resolveStepState(sparseSteps, 1, new Map());
+      expect(resolved.sectors.every((s) => Boolean(s && s.coord))).toBe(true);
+      expect(resolved.sectors.some((s) => s.id === 'sector_extra_214')).toBe(true);
+      // HexGalaxyMap must render the resolved step without throwing on missing .coord
+      const mapHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(HexGalaxyMap, {
+            state: resolved,
+            selectedSectorId: null,
+            onSelectSector: () => {},
+          })
+        )
+      );
+      expect(mapHtml).toContain('SEC 214');
+
+      // 2. Confirmed action (requireConfirmation + CONFIRM_TURN_ACTION) preserves the pre-action delta
+      const gConfirm = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = gConfirm.players[0]!;
+      const initialReplayLen = gConfirm.replaySteps!.length;
+      const upgRes = executeAction(gConfirm, {
+        type: 'UPGRADE',
+        playerId: p1.id,
+        upgrades: [{ shipType: 'interceptor', slotIndex: 3, partId: 'hull' }],
+        requireConfirmation: true,
+      });
+      expect(upgRes.success).toBe(true);
+      expect(upgRes.newState.replaySteps!.length).toBe(initialReplayLen);
+
+      const confirmedRes = executeAction(upgRes.newState, {
+        type: 'CONFIRM_TURN_ACTION',
+        playerId: p1.id,
+      });
+      expect(confirmedRes.success).toBe(true);
+      const lastIdx = confirmedRes.newState.replaySteps!.length - 1;
+      const replayedAfterConfirm = resolveStepState(confirmedRes.newState.replaySteps!, lastIdx);
+      expect(replayedAfterConfirm.players[0]!.blueprints.interceptor.slots[3]?.id).toBe('hull');
+    });
+
+    it('336. computes round-start timeline markers and renders clickable round markers on GameReplayModal scrubber', async () => {
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { GameReplayModal } = await import('../../components/replay/GameReplayModal');
+      const { createCleanSnapshot, getReplayRoundStartMarkers } = await import('../rules/replay');
+
+      const g = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const snapR1 = createCleanSnapshot(g);
+      const gR2 = { ...g, round: 2 };
+      const snapR2 = createCleanSnapshot(gR2);
+      const gR3 = { ...g, round: 3 };
+      const snapR3 = createCleanSnapshot(gR3);
+
+      const multiRoundGame = {
+        ...gR3,
+        replaySteps: [
+          { stepIndex: 0, timestamp: 1, round: 1, phase: 'ACTION_PHASE', actionType: 'GAME_SETUP', summary: 'Setup', isKeyframe: true, snapshot: snapR1 },
+          { stepIndex: 1, timestamp: 2, round: 1, phase: 'ACTION_PHASE', actionType: 'PASS', summary: 'R1 Pass', isKeyframe: false, delta: {} },
+          { stepIndex: 2, timestamp: 3, round: 2, phase: 'ACTION_PHASE', actionType: 'READY_FOR_UPKEEP', summary: 'Round 2 start', isKeyframe: true, snapshot: snapR2 },
+          { stepIndex: 3, timestamp: 4, round: 2, phase: 'ACTION_PHASE', actionType: 'PASS', summary: 'R2 Pass', isKeyframe: false, delta: {} },
+          { stepIndex: 4, timestamp: 5, round: 3, phase: 'ACTION_PHASE', actionType: 'READY_FOR_UPKEEP', summary: 'Round 3 start', isKeyframe: true, snapshot: snapR3 },
+        ],
+      } as any;
+
+      const markers = getReplayRoundStartMarkers(multiRoundGame.replaySteps);
+      expect(markers).toEqual([
+        { round: 1, stepIndex: 0, percent: 0 },
+        { round: 2, stepIndex: 2, percent: 50 },
+        { round: 3, stepIndex: 4, percent: 100 },
+      ]);
+
+      const html = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(GameReplayModal, {
+            state: multiRoundGame,
+            tableNumber: 192,
+            onClose: () => {},
+          })
+        )
+      );
+      expect(html).toContain('data-testid="replay-round-markers"');
+      expect(html).toContain('data-testid="replay-round-marker-1"');
+      expect(html).toContain('data-testid="replay-round-marker-2"');
+      expect(html).toContain('data-testid="replay-round-marker-3"');
+      expect(html).toContain('Jump to start of Round 2 (Step 2)');
+    });
+
+    it('337. cleans up finished-game turn backups only after 7 days past GAME_OVER', async () => {
+      const {
+        TURN_BACKUP_FINISHED_RETENTION_MS,
+        resolveGameFinishedTimestamp,
+        resolveUpdatedFinishedAt,
+        shouldCleanupFinishedTurnBackup,
+      } = await import('../rules/turnCheckpoints');
+
+      const weekMs = 7 * 24 * 60 * 60 * 1000;
+      expect(TURN_BACKUP_FINISHED_RETENTION_MS).toBe(weekMs);
+
+      const tFinish = 1_800_000_000_000;
+
+      // Active games (even if untouched for > 1 week) must never purge turn backups
+      expect(
+        shouldCleanupFinishedTurnBackup({ phase: 'ACTION_PHASE', savedAt: tFinish - weekMs * 2 }, tFinish)
+      ).toBe(false);
+      expect(resolveGameFinishedTimestamp({ phase: 'DRAFT_PHASE', savedAt: tFinish })).toBeNull();
+
+      // Within 1 week of completion -> keep backup
+      expect(
+        shouldCleanupFinishedTurnBackup({ phase: 'GAME_OVER', finishedAt: tFinish }, tFinish + weekMs - 1)
+      ).toBe(false);
+
+      // At/after 1 week of completion -> eligible for cleanup
+      expect(
+        shouldCleanupFinishedTurnBackup({ phase: 'GAME_OVER', finishedAt: tFinish }, tFinish + weekMs)
+      ).toBe(true);
+
+      // Legacy GAME_OVER tables without finishedAt fall back to savedAt, then last replay step timestamp
+      expect(
+        shouldCleanupFinishedTurnBackup({ phase: 'GAME_OVER', savedAt: tFinish }, tFinish + weekMs + 1000)
+      ).toBe(true);
+      expect(
+        shouldCleanupFinishedTurnBackup(
+          { phase: 'GAME_OVER', replaySteps: [{ timestamp: tFinish }] },
+          tFinish + weekMs + 500
+        )
+      ).toBe(true);
+
+      // resolveUpdatedFinishedAt sets finishedAt once on transition and preserves it on subsequent saves
+      const initialFinish = resolveUpdatedFinishedAt(
+        { phase: 'UPKEEP_PHASE', savedAt: tFinish - 5000 },
+        { phase: 'GAME_OVER', savedAt: tFinish },
+        tFinish
+      );
+      expect(initialFinish).toBe(tFinish);
+
+      const preservedFinish = resolveUpdatedFinishedAt(
+        { phase: 'GAME_OVER', finishedAt: tFinish, savedAt: tFinish },
+        { phase: 'GAME_OVER', savedAt: tFinish + 86_400_000 },
+        tFinish + 86_400_000
+      );
+      expect(preservedFinish).toBe(tFinish);
+
+      const legacyPreservedFinish = resolveUpdatedFinishedAt(
+        { phase: 'GAME_OVER', savedAt: tFinish },
+        { phase: 'GAME_OVER', savedAt: tFinish + 86_400_000 },
+        tFinish + 86_400_000
+      );
+      expect(legacyPreservedFinish).toBe(tFinish);
+
+      expect(resolveUpdatedFinishedAt({ phase: 'GAME_OVER', finishedAt: tFinish }, { phase: 'ACTION_PHASE' })).toBeUndefined();
+    });
+
+    it('338. renders View Map minimize button in CombatConquestModal during bombardment and conquest', async () => {
+      const React = await import('react');
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { CombatConquestModal } = await import('../../components/combat/CombatConquestModal');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+      const sec = game.sectors.find((s) => s.discOwner === p2.id) || game.sectors[1]!;
+
+      const htmlBombard = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatConquestModal, {
+            state: game,
+            conquest: {
+              sectorId: sec.id,
+              winnerPlayerId: p1.id,
+              canClaimInfluence: true,
+              bombardmentSummary: {
+                attackerName: p1.name,
+                defenderName: p2.name,
+                rolls: [],
+                totalDamage: 0,
+                cubesDestroyed: 0,
+                cubesRemaining: 1,
+                hasNeutronBombs: false,
+                sectorAbandoned: false,
+                isPendingConfirm: true,
+              },
+            },
+            canControl: true,
+            onConfirm: () => {},
+          })
+        )
+      );
+      expect(htmlBombard).toContain('data-testid="combat-conquest-minimize-btn"');
+      expect(htmlBombard).toContain('View Map');
+
+      const htmlConquest = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatConquestModal, {
+            state: game,
+            conquest: {
+              sectorId: sec.id,
+              winnerPlayerId: p1.id,
+              canClaimInfluence: true,
+            },
+            canControl: true,
+            onConfirm: () => {},
+          })
+        )
+      );
+      expect(htmlConquest).toContain('data-testid="combat-conquest-minimize-btn"');
+      expect(htmlConquest).toContain('View Map');
+    });
+
+    it('339. persists per-player autoAssignDamage preference across combats and inherits it in CombatModal', async () => {
+      const React = await import('react');
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { CombatModal } = await import('../../components/combat/CombatModal');
+      const { resolvePlayerAutoAssignPreference } = await import('../rules/combatEngine');
+
+      expect(resolvePlayerAutoAssignPreference(undefined, null)).toBe(true);
+      expect(resolvePlayerAutoAssignPreference(undefined, 'false')).toBe(false);
+      expect(resolvePlayerAutoAssignPreference({ autoAssignDamage: false }, 'true')).toBe(false);
+      expect(resolvePlayerAutoAssignPreference({ autoAssignDamage: true }, 'false')).toBe(true);
+
+      let game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      const stepsBefore = game.replaySteps?.length || 0;
+
+      // Toggle off via SET_COMBAT_AUTO_ASSIGN: saves on player without recording a replay step
+      const setOffRes = executeAction(game, {
+        type: 'SET_COMBAT_AUTO_ASSIGN',
+        playerId: p1.id,
+        autoAssign: false,
+      });
+      expect(setOffRes.success).toBe(true);
+      game = setOffRes.newState;
+      expect(game.players[0]!.autoAssignDamage).toBe(false);
+      expect(game.replaySteps?.length || 0).toBe(stepsBefore);
+
+      // Start a brand-new combat and verify CombatModal initializes Auto-assign as unchecked for seated player
+      const combatSec = game.sectors.find((s) => s.id === game.players[1]!.homeSectorId || s.ownerId === game.players[1]!.id) || game.sectors[0]!;
+      combatSec.ships.push(
+        { id: 'ship_p1_test', type: 'interceptor', ownerId: p1.id, damage: 0 },
+        { id: 'ship_anc_test', type: 'ancient', ownerId: 'ancient', damage: 0 }
+      );
+      game.phase = 'COMBAT_PHASE';
+      game.activeCombat = {
+        sectorId: combatSec.id,
+        roundNumber: 1,
+        stage: 'engagement',
+        roundActedGroupKeys: [],
+        participatingPlayerIds: [p1.id],
+      };
+
+      const modalHtmlOff = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatModal, {
+            state: game,
+            combat: game.activeCombat,
+            currentSeat: 0,
+            onStepCombat: () => {},
+          })
+        )
+      );
+      expect(modalHtmlOff).toContain('data-testid="combat-auto-assign-checkbox"');
+      expect(modalHtmlOff).not.toMatch(/data-testid="combat-auto-assign-checkbox"[^>]*checked/);
+
+      // Auto-Resolve internally passes autoAssign=true with skipAutoCombatAdvance=true; must NOT clobber player's false preference
+      const autoResolveRes = executeAction(
+        game,
+        {
+          type: 'RESOLVE_COMBAT_STEP',
+          playerId: p1.id,
+          sectorId: combatSec.id,
+          autoAssign: true,
+        },
+        true
+      );
+      expect(autoResolveRes.success).toBe(true);
+      expect(autoResolveRes.newState.players[0]!.autoAssignDamage).toBe(false);
+
+      // Turning it back on reflects checked in CombatModal
+      const setOnRes = executeAction(autoResolveRes.newState, {
+        type: 'SET_COMBAT_AUTO_ASSIGN',
+        playerId: p1.id,
+        autoAssign: true,
+      });
+      expect(setOnRes.success).toBe(true);
+      const modalHtmlOn = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(CombatModal, {
+            state: setOnRes.newState,
+            combat: {
+              sectorId: combatSec.id,
+              roundNumber: 1,
+              stage: 'engagement',
+              roundActedGroupKeys: [],
+              participatingPlayerIds: [p1.id],
+            },
+            currentSeat: 0,
+            onStepCombat: () => {},
+          })
+        )
+      );
+      expect(modalHtmlOn).toMatch(/data-testid="combat-auto-assign-checkbox"[^>]*checked/);
+    });
+
+    it('340. formats secret reputation scores as base + N? VP with zero-leakage min-max range tooltips', async () => {
+      const React = await import('react');
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { Header } = await import('../../components/layout/Header');
+      const { LiveScoreboardModal } = await import('../../components/dashboard/LiveScoreboardModal');
+      const { computeCurrentScores, computeSecretReputationScoreSummary } = await import('../rules/gameReducer');
+
+      const game = createInitialGame(2, ['terran_federation', 'kurita_prefecture']);
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+
+      // Viewer holds two 4-VP tiles; opponent holds 3 tiles (and bag only has 3 fours total -> at most one 4 + two 3s = 10)
+      p1.reputationTiles = [4, 4];
+      p2.reputationTiles = [2, 1, 3]; // actual sum 6 + (+1 win -1 loss = 0) = 6
+      p2.reputationBattleOutcomes = ['win', 'loss'];
+      p2.hasAncientMight = true; // floor(6 / 3) = +2 in discoveries
+
+      const b2 = computeCurrentScores(game).scores[p2.id]!;
+      const summaryForP1 = computeSecretReputationScoreSummary(p2, b2, p1);
+      // knownTotal = b2.total - 6 (rep) - 2 (ancientMight)
+      expect(summaryForP1.knownTotalVP).toBe(b2.total - 8);
+      expect(summaryForP1.repTileCount).toBe(3);
+      // Remaining available after subtracting p1's [4, 4]: min 3x1 = 3, max 4+3+3 = 10; outcomeDelta = +1 -1 = 0
+      expect(summaryForP1.minRepVP).toBe(3);
+      expect(summaryForP1.maxRepVP).toBe(10);
+      // With Ancient Might: min = known + 3 + floor(3/3) = known + 4; max = known + 10 + floor(10/3) = known + 13
+      expect(summaryForP1.minTotalVP).toBe(summaryForP1.knownTotalVP + 4);
+      expect(summaryForP1.maxTotalVP).toBe(summaryForP1.knownTotalVP + 13);
+
+      const headerHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(Header, {
+            state: game,
+            currentUser: { id: 'u1', username: 'u1', name: 'P1', role: 'user', createdAt: 0, lastActiveAt: 0 },
+            currentSeat: 0,
+            selectedViewIndex: 0,
+            onSelectActiveViewPlayer: () => {},
+            onNewGame: () => {},
+            onOpenGallery: () => {},
+          })
+        )
+      );
+      expect(headerHtml).toContain(`${summaryForP1.knownTotalVP} + 3?★`);
+      expect(headerHtml).toContain(`Range: ${summaryForP1.minTotalVP}–${summaryForP1.maxTotalVP} VP from 3 secret reputation tiles`);
+
+      const scoreboardHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(LiveScoreboardModal, {
+            state: game,
+            viewerPlayerId: p1.id,
+            onClose: () => {},
+          })
+        )
+      );
+      expect(scoreboardHtml).toContain(`${summaryForP1.knownTotalVP} + 3? VP`);
+      expect(scoreboardHtml).toContain(`Possible total: ${summaryForP1.minTotalVP}–${summaryForP1.maxTotalVP} VP`);
+      expect(scoreboardHtml).toContain(`Range: ${summaryForP1.minRepVP}–${summaryForP1.maxRepVP} VP`);
+      expect(scoreboardHtml).toMatch(/data-testid="scoreboard-secret-total-[^"]+"[^>]*whitespace-nowrap/);
+      expect(scoreboardHtml).toContain("special end-game scoring rules");
+      expect(scoreboardHtml).not.toContain('Planta Species Trait');
+      expect(scoreboardHtml).not.toContain('Draco Species Trait');
+      expect(scoreboardHtml).toContain('max-w-7xl');
+      expect(scoreboardHtml).toContain('Victory Points unlocked on each Technology Track based on how many technologies you researched on that track');
+      expect(scoreboardHtml).not.toContain('victory point crest icon');
+    });
+
+    it('341. reuses full read-only CombatModal inside GameReplayModal during activeCombat steps', async () => {
+      const React = await import('react');
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { GameReplayModal } = await import('../../components/replay/GameReplayModal');
+      const { createCleanSnapshot } = await import('../rules/replay');
+
+      const g = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = g.players[0]!;
+      const p2 = g.players[1]!;
+      const sec = g.sectors.find((s) => s.discOwner === p2.id) || g.sectors[1]!;
+      sec.ships.push({ id: 'ship_p1_replay_int', type: 'interceptor', ownerId: p1.id, damage: 0 });
+      g.phase = 'COMBAT_PHASE';
+      g.activeCombat = {
+        sectorId: sec.id,
+        roundNumber: 1,
+        stage: 'regular',
+        roundActedGroupKeys: [],
+        participatingPlayerIds: [p1.id, p2.id],
+        lastRolls: [
+          {
+            shipId: 'ship_p1_replay_int',
+            shipType: 'interceptor',
+            shipOwner: p1.id,
+            dieColor: 'yellow',
+            roll: 6,
+            modifiedRoll: 6,
+            isHit: true,
+            damage: 1,
+          },
+        ],
+      };
+
+      const snap = createCleanSnapshot(g);
+      const replayGame: any = {
+        ...g,
+        replaySteps: [
+          {
+            stepIndex: 0,
+            timestamp: 1000,
+            round: 1,
+            phase: 'COMBAT_PHASE',
+            actionType: 'RESOLVE_COMBAT_STEP',
+            summary: '⚔️ Interceptor salvo [6✓]',
+            isKeyframe: true,
+            snapshot: snap,
+          },
+        ],
+      };
+
+      const html = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(GameReplayModal, {
+            state: replayGame,
+            tableNumber: 192,
+            onClose: () => {},
+          })
+        )
+      );
+
+      expect(html).toContain(`FLEET ENGAGEMENT: SECTOR ${sec.sectorNumber}`);
+      expect(html).toContain('data-testid="combat-replay-badge"');
+      expect(html).toContain('Replay Mode');
+      expect(html).toContain('Recent Salvo Dice Results');
+      expect(html).toContain('Replay: Viewing');
+      expect(html).not.toContain('data-testid="combat-auto-assign-checkbox"');
+      expect(html).not.toContain('Fire Salvo');
+      expect(html).not.toContain('Combat Salvo');
+    });
+
+    it('342. renders standard resource symbols and Tech Tray / Player Board inspection controls in GameReplayModal', async () => {
+      const React = await import('react');
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { GameReplayModal } = await import('../../components/replay/GameReplayModal');
+      const { TechMarketModal } = await import('../../components/tech/TechMarketModal');
+      const { PhysicalPlayerBoardModal } = await import('../../components/dashboard/PhysicalPlayerBoardModal');
+      const { createCleanSnapshot } = await import('../rules/replay');
+
+      const g = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = g.players[0]!;
+      const p2 = g.players[1]!;
+      p1.resources = { money: 7, science: 4, materials: 9 };
+      p2.resources = { money: 3, science: 6, materials: 2 };
+
+      const snap = createCleanSnapshot(g);
+      const replayGame: any = {
+        ...g,
+        replaySteps: [
+          {
+            stepIndex: 0,
+            timestamp: 1000,
+            round: 1,
+            phase: 'ACTION_PHASE',
+            actionType: 'GAME_SETUP',
+            summary: 'Game initialized',
+            isKeyframe: true,
+            snapshot: snap,
+          },
+        ],
+      };
+
+      const replayHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(GameReplayModal, {
+            state: replayGame,
+            tableNumber: 192,
+            onClose: () => {},
+          })
+        )
+      );
+
+      // Standard Lucide SVG resource icons & test IDs instead of emojis 💰🧪🔨
+      expect(replayHtml).not.toContain('💰');
+      expect(replayHtml).not.toContain('🧪');
+      expect(replayHtml).not.toContain('🔨');
+      expect(replayHtml).toContain(`data-testid="replay-res-money-${p1.id}"`);
+      expect(replayHtml).toContain(`data-testid="replay-res-science-${p1.id}"`);
+      expect(replayHtml).toContain(`data-testid="replay-res-materials-${p1.id}"`);
+
+      // Top header buttons and clickable player board strip chips
+      expect(replayHtml).toContain('data-testid="replay-tech-tray-btn"');
+      expect(replayHtml).toContain('Tech Tray');
+      expect(replayHtml).toContain('data-testid="replay-player-board-btn"');
+      expect(replayHtml).toContain('Player Board');
+      expect(replayHtml).toContain(`data-testid="replay-player-chip-${p1.id}"`);
+      expect(replayHtml).toContain(`data-testid="replay-player-chip-${p2.id}"`);
+
+      // TechMarketModal & PhysicalPlayerBoardModal render cleanly in isReplay mode without stripped bag / upgrade clutter
+      const techHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(TechMarketModal, {
+            player: p1,
+            activePlayer: p1,
+            players: g.players,
+            sectors: g.sectors,
+            currentSeat: 'spectator',
+            phase: 'ACTION_PHASE',
+            techSupply: g.techSupply,
+            techBagCount: 0,
+            isReplay: true,
+            onResearchTech: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(techHtml).toContain('data-testid="tech-tray-replay-badge"');
+      expect(techHtml).toContain('Replay Mode');
+      expect(techHtml).not.toContain('Cloth Bag: 0 tiles');
+
+      const boardHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(PhysicalPlayerBoardModal, {
+            player: p1,
+            players: g.players,
+            activePlayerId: p1.id,
+            sectors: g.sectors,
+            onClose: () => {},
+            onSelectPlayer: () => {},
+            onOpenBlueprintEditor: () => {},
+            onOpenTechMarket: () => {},
+            isReplay: true,
+          })
+        )
+      );
+      expect(boardHtml).toContain('INFLUENCE DISC &amp; UPKEEP TRACK');
+      expect(boardHtml).not.toContain('Open Ship Upgrade Designer');
     });
   });
 });

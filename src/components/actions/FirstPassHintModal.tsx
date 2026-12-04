@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { PlayerState } from '../../engine/types/player';
-import { CircleOff, Zap, ShieldAlert, Check, X, Info } from 'lucide-react';
+import { CircleOff, Zap, ShieldAlert, AlertTriangle, Check, X, Info } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 
 interface FirstPassHintModalProps {
   player: PlayerState;
   round: number;
   isOpen: boolean;
-  onConfirmPass: (enableAutoPass: boolean) => void;
+  onConfirmPass: (enableAutoPass: boolean, forceAutoPass?: boolean) => void;
   onCancel: () => void;
 }
 
@@ -20,6 +20,7 @@ export const FirstPassHintModal: React.FC<FirstPassHintModalProps> = ({
 }) => {
   const { language, l } = useLanguage();
   const [autoPassEnabled, setAutoPassEnabled] = useState<boolean>(true);
+  const [forceAutoPass, setForceAutoPass] = useState<boolean>(false);
   const firstPassGold = player.faction.id === 'legion_of_midas' ? 1 : 2;
 
   if (!isOpen) return null;
@@ -119,24 +120,91 @@ export const FirstPassHintModal: React.FC<FirstPassHintModalProps> = ({
           </div>
         </div>
 
-        {/* Checkbox / Toggle Option */}
-        <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-950 border border-indigo-500/40 hover:border-indigo-400 transition-colors cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={autoPassEnabled}
-            onChange={(e) => setAutoPassEnabled(e.target.checked)}
-            className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 bg-slate-900 border-slate-700"
-          />
-          <div className="flex flex-col">
-            <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-amber-400" />
-              {l('Enable Auto-Pass for subsequent reaction turns', '对后续响应回合启用自动跳过')}
-            </span>
-            <span className="text-[11px] text-slate-400">
-              {l('You can toggle this ON or OFF anytime using the switch on the action bar.', '你可以随时通过底部操作栏开关开启或关闭此功能。')}
-            </span>
-          </div>
-        </label>
+        {/* Checkbox / Mode Selection */}
+        <div className="space-y-2.5">
+          <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-950 border border-indigo-500/40 hover:border-indigo-400 transition-colors cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoPassEnabled}
+              onChange={(e) => {
+                setAutoPassEnabled(e.target.checked);
+                if (!e.target.checked) setForceAutoPass(false);
+              }}
+              className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 bg-slate-900 border-slate-700"
+            />
+            <div className="flex flex-col">
+              <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
+                <Zap className="w-3.5 h-3.5 text-amber-400" />
+                {l('Enable Auto-Pass for subsequent reaction turns', '对后续响应回合启用自动跳过')}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {l('You can switch Auto-Pass modes or turn it OFF anytime using the switch on the action bar.', '你可以随时通过底部操作栏切换自动跳过模式或关闭此功能。')}
+              </span>
+            </div>
+          </label>
+
+          {autoPassEnabled && (
+            <div className="pl-3 space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setForceAutoPass(false)}
+                  className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                    !forceAutoPass
+                      ? 'bg-emerald-950/50 border-emerald-500/80 text-emerald-100'
+                      : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="font-bold flex items-center gap-1.5">
+                    <ShieldAlert className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>{l('Reactive Auto-Pass (Default)', '防御响应跳过（默认）')}</span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    {l('Pauses automatically if enemies invade your territory.', '敌方入侵你的星区时自动暂停提醒。')}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setForceAutoPass(true)}
+                  className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                    forceAutoPass
+                      ? 'bg-amber-950/60 border-amber-500/90 text-amber-100 ring-1 ring-amber-500/40'
+                      : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="font-bold flex items-center gap-1.5">
+                    <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0" />
+                    <span>{l('Force Auto-Pass (Always)', '强制跳过（无条件）')}</span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    {l('Passes every reaction turn even if invaded or the board changes.', '无视入侵或局势变化，始终自动跳过所有反应回合。')}
+                  </p>
+                </button>
+              </div>
+
+              {forceAutoPass && (
+                <div
+                  data-testid="force-auto-pass-warning"
+                  className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/70 text-amber-200 text-[11px] flex items-start gap-2"
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold block text-amber-300">
+                      {l('Warning: No Invasion Pause in Force Auto-Pass', '警告：强制跳过模式不会因入侵而暂停')}
+                    </span>
+                    <span className="text-amber-100/90 leading-snug block mt-0.5">
+                      {l(
+                        'You will NOT pause or react to enemy invasions or board changes for the rest of this round. You can switch back to Reactive Auto-Pass or Manual anytime on the action bar.',
+                        '本轮剩余时间内，即便发生敌军入侵或地图局势变化，系统也不会暂停让你反应。你仍可随时在底部操作栏切换回防御响应模式或关闭自动跳过。'
+                      )}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Buttons */}
         <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-800">
@@ -149,15 +217,24 @@ export const FirstPassHintModal: React.FC<FirstPassHintModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onConfirmPass(autoPassEnabled)}
+            onClick={() => onConfirmPass(autoPassEnabled, autoPassEnabled ? forceAutoPass : false)}
             className={`flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-bold shadow-lg transition-all ${
-              autoPassEnabled
+              autoPassEnabled && forceAutoPass
+                ? 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-slate-950 shadow-amber-950/60 hover:scale-105'
+                : autoPassEnabled
                 ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white shadow-indigo-900/50 hover:scale-105'
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
             }`}
           >
             <Check className="w-4 h-4" />
-            <span>{l('Pass Turn', '确认跳过')} {autoPassEnabled ? l('(with Auto-Pass)', '（含自动跳过）') : l('(Manual Reactions)', '（手动响应）')}</span>
+            <span>
+              {l('Pass Turn', '确认跳过')}{' '}
+              {autoPassEnabled
+                ? forceAutoPass
+                  ? l('(Force Auto-Pass)', '（强制自动跳过）')
+                  : l('(with Reactive Auto-Pass)', '（含防御自动跳过）')
+                : l('(Manual Reactions)', '（手动响应）')}
+            </span>
           </button>
         </div>
       </div>

@@ -149,6 +149,37 @@ export function applyStateDelta(base: any, delta: any): any {
 }
 
 /**
+ * Returns a non-mutating view of a reconstructed replay state with any sparse `undefined`
+ * array holes (caused by legacy skipped confirmation deltas) stripped out so map renderers
+ * never dereference `undefined.coord`.
+ */
+export function sanitizeReplayResolvedState(state: GameState): GameState {
+  if (!state || typeof state !== 'object') return state;
+  const sanitized: GameState = { ...state };
+  if (Array.isArray(state.sectors)) {
+    sanitized.sectors = state.sectors
+      .filter((s) => Boolean(s && typeof s === 'object' && s.coord && typeof s.coord.q === 'number' && typeof s.coord.r === 'number'))
+      .map((s) => ({
+        ...s,
+        ships: Array.isArray(s.ships) ? s.ships.filter(Boolean) : [],
+        planets: Array.isArray(s.planets) ? s.planets.filter(Boolean) : [],
+      }));
+  }
+  if (Array.isArray(state.players)) {
+    sanitized.players = state.players.filter(Boolean);
+  }
+  if (state.warpedUniverse && Array.isArray(state.warpedUniverse.conduits)) {
+    sanitized.warpedUniverse = {
+      ...state.warpedUniverse,
+      conduits: state.warpedUniverse.conduits.filter(
+        (c) => Boolean(c && c.coordA && c.coordB)
+      ),
+    };
+  }
+  return sanitized;
+}
+
+/**
  * Resolves the full GameState at a given replay step index.
  * If the step has a keyframe snapshot, it parses it directly.
  * Otherwise, it seeks to the nearest preceding keyframe and applies deltas sequentially.
@@ -165,14 +196,14 @@ export function resolveStepState(
   const safeIdx = Math.max(0, Math.min(targetIndex, steps.length - 1));
 
   if (cache && cache.has(safeIdx)) {
-    return cache.get(safeIdx)!;
+    return sanitizeReplayResolvedState(cache.get(safeIdx)!);
   }
 
   const targetStep = steps[safeIdx];
   if (targetStep.snapshot) {
     const parsed = JSON.parse(targetStep.snapshot) as GameState;
     if (cache) cache.set(safeIdx, parsed);
-    return parsed;
+    return sanitizeReplayResolvedState(parsed);
   }
 
   // Find nearest preceding step with snapshot or cached state
@@ -208,7 +239,7 @@ export function resolveStepState(
     if (cache) cache.set(i, currentState);
   }
 
-  return currentState;
+  return sanitizeReplayResolvedState(currentState);
 }
 
 /**
@@ -363,6 +394,35 @@ export function compactReplaySteps(steps: ReplayStep[]): ReplayStep[] {
   }
 
   return compacted;
+}
+
+export interface ReplayRoundMarker {
+  round: number;
+  stepIndex: number;
+  percent: number;
+}
+
+/**
+ * Returns one timeline marker for the first step of each round in chronological replay order.
+ */
+export function getReplayRoundStartMarkers(steps: ReplayStep[]): ReplayRoundMarker[] {
+  if (!Array.isArray(steps) || steps.length === 0) return [];
+  const markers: ReplayRoundMarker[] = [];
+  const totalDenominator = Math.max(1, steps.length - 1);
+  let maxSeenRound = 0;
+
+  for (let i = 0; i < steps.length; i++) {
+    const roundNum = Number(steps[i]?.round);
+    if (!Number.isFinite(roundNum) || roundNum <= maxSeenRound) continue;
+    maxSeenRound = roundNum;
+    markers.push({
+      round: roundNum,
+      stepIndex: i,
+      percent: steps.length <= 1 ? 0 : (i / totalDenominator) * 100,
+    });
+  }
+
+  return markers;
 }
 
 /**

@@ -32,7 +32,7 @@ import { calculateBlueprintStats } from './engine/rules/shipValidation';
 import { getRingFromCoord, findLegalExploreRotation, findNextLegalExploreRotation, findPreviousLegalExploreRotation, areCoordsEqual } from './engine/rules/hexMath';
 import { buildCombatUnitsForSector, getSectorDefenderOwnerId, sortUnitsByInitiative, getCombatShipTypeGroups, getActiveCombatGroup, getPendingSpiralShiftPlayerId, getPendingTechnoMagicPlayerId, getPendingDivineInspirationPlayerId } from './engine/rules/combatEngine';
 import type { NeutralShipSelectionConfig } from './engine/rules/neutralShips';
-import { X, Sparkles, Coins, Rocket, CheckCircle2, Check } from 'lucide-react';
+import { X, Sparkles, Coins, Rocket, CheckCircle2, Check, AlertTriangle } from 'lucide-react';
 
 // UI Components
 import { Header } from './components/layout/Header';
@@ -246,6 +246,7 @@ const AppContent: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [newRoundHint, setNewRoundHint] = useState<{ round: number } | null>(null);
   const [showFirstPassModal, setShowFirstPassModal] = useState<boolean>(false);
+  const [forceAutoPassWarningPlayerId, setForceAutoPassWarningPlayerId] = useState<string | null>(null);
   const [showBetrayalConfirmModal, setShowBetrayalConfirmModal] = useState<boolean>(false);
   const [replayState, setReplayState] = useState<GameState | null>(null);
   const [replayTableNumber, setReplayTableNumber] = useState<number | undefined>(undefined);
@@ -3007,7 +3008,7 @@ const AppContent: React.FC = () => {
   };
 
   // Pass turn
-  const handlePass = (forceWithoutModal = false, enableAutoPass?: boolean) => {
+  const handlePass = (forceWithoutModal = false, enableAutoPass?: boolean, forceAutoPass?: boolean) => {
     if (!canActForPlayer(activePlayer.id)) {
       showToast('Spectators cannot perform actions.');
       return;
@@ -3028,6 +3029,12 @@ const AppContent: React.FC = () => {
       playerId: activePlayer.id,
       requireConfirmation: true,
       enableAutoPass: enableAutoPass !== undefined ? enableAutoPass : activePlayer.autoPassReactions,
+      forceAutoPass:
+        forceAutoPass !== undefined
+          ? forceAutoPass
+          : enableAutoPass === false
+          ? false
+          : activePlayer.forceAutoPassReactions,
     });
     if (res.success) {
       setState(res.newState);
@@ -3045,11 +3052,12 @@ const AppContent: React.FC = () => {
     const targetPlayer = state.players.find((p) => p.id === pId);
     if (!targetPlayer) return;
 
-    const newSetting = !targetPlayer.autoPassReactions;
+    const newSetting = !(targetPlayer.autoPassReactions || targetPlayer.forceAutoPassReactions);
     const res = executeAction(state, {
       type: 'SET_AUTO_PASS',
       playerId: pId,
       enabled: newSetting,
+      force: false,
     });
     if (res.success) {
       setState(res.newState);
@@ -3064,13 +3072,58 @@ const AppContent: React.FC = () => {
       } else {
         showToast(
           l(
-            `Auto-Pass Reactions ${newSetting ? 'ENABLED' : 'DISABLED'} for ${targetPlayer.name}.`,
-            `已为 ${targetPlayer.name} ${newSetting ? '开启' : '关闭'}自动跳过反应。`
+            `Reactive Auto-Pass ${newSetting ? 'ENABLED' : 'DISABLED'} for ${targetPlayer.name}.`,
+            `已为 ${targetPlayer.name} ${newSetting ? '开启' : '关闭'}防御自动跳过。`
           )
         );
       }
     } else {
       showToast(res.error || l('Failed to update auto-pass.', '更新自动跳过设置失败。'));
+    }
+  };
+
+  const applyForceAutoPassSetting = (pId: string, enableForce: boolean) => {
+    const targetPlayer = state.players.find((p) => p.id === pId);
+    if (!targetPlayer) return;
+    const res = executeAction(state, {
+      type: 'SET_AUTO_PASS',
+      playerId: pId,
+      enabled: true,
+      force: enableForce,
+    });
+    if (res.success) {
+      setState(res.newState);
+      showToast(
+        enableForce
+          ? l(
+              `Force Auto-Pass ENABLED for ${targetPlayer.name}: will pass all reaction turns unconditionally.`,
+              `已为 ${targetPlayer.name} 开启强制跳过：将无条件跳过所有反应回合。`
+            )
+          : l(
+              `Switched back to Reactive Auto-Pass (default) for ${targetPlayer.name}.`,
+              `已为 ${targetPlayer.name} 切换回防御响应自动跳过模式（默认）。`
+            )
+      );
+    } else {
+      showToast(res.error || l('Failed to update Force Auto-Pass.', '更新强制跳过设置失败。'));
+    }
+  };
+
+  const handleToggleForceAutoPass = (targetPlayerId?: string) => {
+    const pId = targetPlayerId || (typeof currentSeat === 'number' ? state.players[currentSeat]?.id : activePlayer.id);
+    if (!pId || !canActForPlayer(pId)) {
+      showToast(l('Cannot change auto-pass settings for this player.', '无法修改该玩家的自动跳过设置。'));
+      return;
+    }
+    const targetPlayer = state.players.find((p) => p.id === pId);
+    if (!targetPlayer) return;
+
+    if (targetPlayer.forceAutoPassReactions) {
+      // Switching back to safe Reactive Auto-Pass takes effect immediately without extra confirmation
+      applyForceAutoPassSetting(pId, false);
+    } else {
+      // Remind the player before enabling unconditional Force Auto-Pass
+      setForceAutoPassWarningPlayerId(pId);
     }
   };
 
@@ -3635,6 +3688,24 @@ const AppContent: React.FC = () => {
       }
     } else {
       showToast(res.error || 'Combat action failed.');
+    }
+  };
+
+  // Persist player's Auto-assign combat preference across combats
+  const handleSetCombatAutoAssign = (autoAssign: boolean, targetPlayerId?: string) => {
+    if (isSpectator) return;
+    const actorId =
+      targetPlayerId ||
+      (typeof currentSeat === 'number' ? state.players[currentSeat]?.id : undefined) ||
+      activePlayer.id;
+    if (!actorId || !canActForPlayer(actorId)) return;
+    const res = executeAction(state, {
+      type: 'SET_COMBAT_AUTO_ASSIGN',
+      playerId: actorId,
+      autoAssign,
+    });
+    if (res.success) {
+      setState(res.newState);
     }
   };
 
@@ -4711,7 +4782,9 @@ const AppContent: React.FC = () => {
               setBlackHoleTargetSectorId(def);
             }}
             autoPassReactions={myControlledPlayer?.autoPassReactions}
+            forceAutoPassReactions={myControlledPlayer?.forceAutoPassReactions}
             onToggleAutoPass={() => handleToggleAutoPass(myControlledPlayer?.id)}
+            onToggleForceAutoPass={() => handleToggleForceAutoPass(myControlledPlayer?.id)}
             isInvaded={myControlledPlayer ? isPlayerInvaded(state, myControlledPlayer.id) : false}
             canToggleAutoPass={Boolean(myControlledPlayer && canActForPlayer(myControlledPlayer.id))}
             passInAdvance={myControlledPlayer?.passInAdvance}
@@ -5134,6 +5207,7 @@ const AppContent: React.FC = () => {
           onStepCombat={handleStepCombat}
           onRerollDie={handleRerollCombatDie}
           onAutoResolve={handleAutoResolveCombat}
+          onSetAutoAssign={handleSetCombatAutoAssign}
           onConfigureSpiralShiftPort={handleConfigureSpiralShiftPort}
           onSetTechnoMagicUpgrades={handleSetTechnoMagicUpgrades}
           onSetDivineInspiration={handleSetDivineInspiration}
@@ -5827,12 +5901,65 @@ const AppContent: React.FC = () => {
         player={activePlayer}
         round={state.round}
         isOpen={showFirstPassModal}
-        onConfirmPass={(enableAutoPass) => {
+        onConfirmPass={(enableAutoPass, forceAutoPass) => {
           setShowFirstPassModal(false);
-          handlePass(true, enableAutoPass);
+          handlePass(true, enableAutoPass, forceAutoPass);
         }}
         onCancel={() => setShowFirstPassModal(false)}
       />
+
+      {/* Force Auto-Pass Confirmation Warning Modal */}
+      {forceAutoPassWarningPlayerId && (
+        <div
+          data-testid="force-auto-pass-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-150"
+        >
+          <div className="w-full max-w-md bg-slate-900 border-2 border-amber-500/80 rounded-2xl shadow-2xl shadow-amber-950/50 p-5 sm:p-6 flex flex-col gap-4 text-slate-100">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-400 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-amber-300 tracking-wide">
+                  {l('Enable Force Auto-Pass?', '确认开启「强制跳过」模式？')}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                  {l(
+                    'In Force Auto-Pass mode, you will automatically pass ALL reaction turns for the rest of this round no matter what happens — you will NOT pause or react to potential enemy invasions or changes on the map.',
+                    '开启「强制跳过」后，本轮剩余时间内无论发生什么情况，你在每个反应回合都会无条件自动跳过——即便发生敌军入侵或地图局势变化，系统也不会暂停让你反应。'
+                  )}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-2">
+                  {l(
+                    'You can switch back to Reactive Auto-Pass (default) or Manual anytime using the toggle on the action bar.',
+                    '你可随时通过底部操作栏切换回防御响应自动跳过（默认）或手动模式。'
+                  )}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setForceAutoPassWarningPlayerId(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 transition cursor-pointer"
+              >
+                {l('Cancel', '取消')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = forceAutoPassWarningPlayerId;
+                  setForceAutoPassWarningPlayerId(null);
+                  applyForceAutoPassSetting(targetId, true);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-black bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg shadow-amber-950/60 transition cursor-pointer"
+              >
+                {l('Confirm Force Auto-Pass', '确认强制跳过')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Act of Aggression / Betrayal Final Confirmation Modal */}
       <BetrayalConfirmationModal
@@ -5887,6 +6014,7 @@ const AppContent: React.FC = () => {
         !isTurnGated &&
         !isSpectator &&
         activePlayer.hasPassed &&
+        !activePlayer.forceAutoPassReactions &&
         isPlayerInvaded(state, activePlayer.id) && (
           <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 max-w-lg w-[calc(100vw-24px)] px-4 py-2.5 rounded-2xl bg-rose-950/95 border-2 border-rose-500 text-rose-200 shadow-2xl flex items-center justify-between gap-3 animate-bounce">
             <div className="flex items-center gap-3">

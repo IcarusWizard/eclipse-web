@@ -17,6 +17,8 @@ import {
   Flame,
   Sparkles,
   RotateCcw,
+  Minimize2,
+  Maximize2,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { translateResourceType, translateShipType } from '../../i18n/catalogTranslations';
@@ -62,6 +64,7 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
   const [currentStep, setCurrentStep] = useState<'bombardment' | 'conquest'>(
     conquest.bombardmentSummary ? 'bombardment' : 'conquest'
   );
+  const [isMinimized, setIsMinimized] = useState<boolean>(false);
 
   const alreadyControls = Boolean(sector && winner && sector.discOwner === winner.id);
   const hasDiscsAvailable = Boolean(winner && winner.influenceTrack.discsOnTrack > 0);
@@ -85,6 +88,7 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
     setCurrentStep(conquest.bombardmentSummary ? 'bombardment' : 'conquest');
     setSelectedPlanetIndices([]);
     setPlanetResourceChoices({});
+    setIsMinimized(false);
   }, [conquest.sectorId, conquest.winnerPlayerId, Boolean(conquest.bombardmentSummary)]);
 
   const isPendingTargets = Boolean(conquest.bombardmentSummary?.isPendingTargetSelection);
@@ -219,6 +223,53 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
 
   const willControl = canClaim && (alreadyControls || claimInfluence);
 
+  if (isMinimized) {
+    return (
+      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-top-4 duration-200">
+        <div className="flex items-center gap-3 px-4 py-2.5 bg-slate-950/95 border-2 border-amber-500 rounded-full shadow-2xl backdrop-blur-md text-white">
+          <div className="flex items-center gap-2">
+            {currentStep === 'bombardment' ? (
+              <Crosshair className="w-4 h-4 text-rose-400" />
+            ) : (
+              <Trophy className="w-4 h-4 text-amber-400" />
+            )}
+            <span className="font-bold text-xs sm:text-sm tracking-wide text-amber-300">
+              {currentStep === 'bombardment'
+                ? l(`BOMBARDMENT: SECTOR ${sector.sectorNumber}`, `轨道轰炸：星区 ${sector.sectorNumber}`)
+                : l(`CONQUEST: SECTOR ${sector.sectorNumber}`, `星区征服：星区 ${sector.sectorNumber}`)}
+            </span>
+            <span
+              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                canClaim
+                  ? 'bg-amber-950 text-amber-300 border-amber-800'
+                  : 'bg-rose-950 text-rose-300 border-rose-800'
+              }`}
+            >
+              {canClaim ? `${sector.victoryPoints} VP` : l('CONTESTED', '争夺中')}
+            </span>
+          </div>
+
+          <div className="h-4 w-px bg-slate-800" />
+
+          <button
+            type="button"
+            data-testid="combat-conquest-restore-btn"
+            onClick={() => setIsMinimized(false)}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-600 hover:bg-amber-500 text-slate-950 text-xs font-bold transition shadow-md cursor-pointer"
+            title={
+              currentStep === 'bombardment'
+                ? l('Restore bombardment window', '恢复轨道轰炸窗口')
+                : l('Restore conquest window', '恢复星区征服窗口')
+            }
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>{l('Expand', '展开')}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed top-18 right-4 z-40 w-full max-w-lg pointer-events-auto shadow-2xl animate-in slide-in-from-right duration-200">
       <div className="bg-slate-900/95 border-2 border-amber-500/80 rounded-2xl shadow-2xl backdrop-blur-md overflow-hidden text-slate-100 flex flex-col max-h-[calc(100vh-90px)]">
@@ -278,20 +329,32 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
             </div>
           </div>
 
-          {!canControl && (
-            <div
-              data-testid="combat-conquest-observer-badge"
-              className="px-3 py-1.5 rounded-xl bg-amber-950/70 border border-amber-600/70 text-amber-300 text-xs font-bold animate-pulse shrink-0"
+          <div className="flex items-center gap-2 shrink-0">
+            {!canControl && (
+              <div
+                data-testid="combat-conquest-observer-badge"
+                className="px-3 py-1.5 rounded-xl bg-amber-950/70 border border-amber-600/70 text-amber-300 text-xs font-bold animate-pulse shrink-0"
+              >
+                {currentSeat === 'spectator'
+                  ? currentStep === 'bombardment'
+                    ? l(`Spectator Mode (Observing Bombardment by ${winner.name})`, `旁观模式（正在观察 ${winner.name} 的轰炸结算）`)
+                    : l(`Spectator Mode (Observing Conquest by ${winner.name})`, `旁观模式（正在观察 ${winner.name} 的征服行动）`)
+                  : currentStep === 'bombardment'
+                  ? l(`Waiting for ${winner.name} to confirm bombardment...`, `等待 ${winner.name} 确认轰炸结果...`)
+                  : l(`Waiting for ${winner.name} to choose control options...`, `等待 ${winner.name} 选择控制选项...`)}
+              </div>
+            )}
+            <button
+              type="button"
+              data-testid="combat-conquest-minimize-btn"
+              onClick={() => setIsMinimized(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold border border-slate-700 transition-colors shadow-sm cursor-pointer"
+              title={l('Minimize window to view galaxy map', '最小化窗口以查看星系地图')}
             >
-              {currentSeat === 'spectator'
-                ? currentStep === 'bombardment'
-                  ? l(`Spectator Mode (Observing Bombardment by ${winner.name})`, `旁观模式（正在观察 ${winner.name} 的轰炸结算）`)
-                  : l(`Spectator Mode (Observing Conquest by ${winner.name})`, `旁观模式（正在观察 ${winner.name} 的征服行动）`)
-                : currentStep === 'bombardment'
-                ? l(`Waiting for ${winner.name} to confirm bombardment...`, `等待 ${winner.name} 确认轰炸结果...`)
-                : l(`Waiting for ${winner.name} to choose control options...`, `等待 ${winner.name} 选择控制选项...`)}
-            </div>
-          )}
+              <Minimize2 className="w-3.5 h-3.5 text-slate-400" />
+              <span>{l('View Map', '查看地图')}</span>
+            </button>
+          </div>
         </div>
 
         {/* Modal Body */}

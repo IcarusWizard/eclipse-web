@@ -61,7 +61,9 @@ interface ActionBarProps {
   delayedBlackHoleShips?: import('../../engine/rules/galacticEvents').BlackHoleDelayedShip[];
   onOpenBlackHoleReturn?: (ship: import('../../engine/rules/galacticEvents').BlackHoleDelayedShip) => void;
   autoPassReactions?: boolean;
+  forceAutoPassReactions?: boolean;
   onToggleAutoPass?: () => void;
+  onToggleForceAutoPass?: () => void;
   isInvaded?: boolean;
   canToggleAutoPass?: boolean;
   passInAdvance?: boolean;
@@ -96,7 +98,9 @@ export const ActionBar: React.FC<ActionBarProps> = ({
   delayedBlackHoleShips = [],
   onOpenBlackHoleReturn,
   autoPassReactions = false,
+  forceAutoPassReactions = false,
   onToggleAutoPass,
+  onToggleForceAutoPass,
   isInvaded = false,
   canToggleAutoPass = true,
   passInAdvance = false,
@@ -294,42 +298,85 @@ export const ActionBar: React.FC<ActionBarProps> = ({
             <span>{activePlayer.influenceTrack.discsOnTrack} {l('Discs', '圆片')}</span>
           </div>
 
-          {/* Auto-Pass Reactions Toggle */}
+          {/* Auto-Pass Reactions Toggles: Reactive (default) & Force Auto-Pass */}
           {onToggleAutoPass && (
-            <button
-              type="button"
-              disabled={!canToggleAutoPass && (isSpectator || isTurnGated)}
-              onClick={onToggleAutoPass}
-              title={
-                isInvaded
-                  ? l(
-                      "Hostile invasion detected! Auto-pass is paused so you can react and defend.",
-                      "检测到敌军入侵！自动跳过反应已暂停，以便你做出防御反应。"
-                    )
-                  : autoPassReactions
-                  ? l(
-                      "Auto-Pass Reactions is ON: automatically passes subsequent reaction turns, and pauses if any of your sectors come under attack (click to turn OFF)",
-                      "自动跳过反应已开启：将自动跳过后续反应回合，若你的星区遭到攻击会自动暂停并提醒（点击关闭）"
-                    )
-                  : l(
-                      "Auto-Pass Reactions is OFF: enable to automatically pass subsequent reaction turns; pauses automatically if any of your sectors come under attack (click to turn ON)",
-                      "自动跳过反应已关闭：开启后将自动跳过后续反应回合，若你的星区遭到攻击会自动暂停并提醒（点击开启）"
-                    )
-              }
-              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border transition-all cursor-pointer ${
-                isInvaded
-                  ? 'bg-rose-950/90 border-rose-500/80 text-rose-300 animate-pulse'
-                  : autoPassReactions
-                  ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300 hover:border-emerald-400'
-                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-              }`}
-            >
-              <Zap className={`w-3 h-3 ${autoPassReactions ? 'text-amber-400 fill-amber-400' : 'text-slate-500'}`} />
-              <span className="hidden sm:inline">{l('Auto-Pass:', '自动跳过:')}</span>
-              <span className={isInvaded ? 'text-rose-400 font-black' : autoPassReactions ? 'text-emerald-400 font-black' : 'text-slate-500'}>
-                {isInvaded ? l('PAUSED', '暂停') : autoPassReactions ? l('ON', '开') : l('OFF', '关')}
-              </span>
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={!canToggleAutoPass && (isSpectator || isTurnGated)}
+                onClick={onToggleAutoPass}
+                title={
+                  isInvaded && !forceAutoPassReactions
+                    ? l(
+                        "Hostile invasion detected! Reactive Auto-Pass is paused so you can react and defend.",
+                        "检测到敌军入侵！防御自动跳过已暂停，以便你做出防御反应。"
+                      )
+                    : forceAutoPassReactions
+                    ? l(
+                        "Force Auto-Pass is ACTIVE (passes unconditionally). Click to turn Auto-Pass OFF.",
+                        "强制自动跳过已开启（无条件跳过所有反应回合）。点击关闭自动跳过。"
+                      )
+                    : autoPassReactions
+                    ? l(
+                        "Reactive Auto-Pass is ON: automatically passes subsequent reaction turns, and pauses if any of your sectors come under attack (click to turn OFF)",
+                        "防御自动跳过已开启：将自动跳过后续反应回合，若你的星区遭到攻击会自动暂停并提醒（点击关闭）"
+                      )
+                    : l(
+                        "Reactive Auto-Pass is OFF: enable to automatically pass subsequent reaction turns; pauses automatically if any of your sectors come under attack (click to turn ON)",
+                        "防御自动跳过已关闭：开启后将自动跳过后续反应回合，若你的星区遭到攻击会自动暂停并提醒（点击开启）"
+                      )
+                }
+                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border transition-all cursor-pointer ${
+                  forceAutoPassReactions
+                    ? 'bg-amber-950/80 border-amber-500/80 text-amber-200 hover:border-amber-400'
+                    : isInvaded
+                    ? 'bg-rose-950/90 border-rose-500/80 text-rose-300 animate-pulse'
+                    : autoPassReactions
+                    ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300 hover:border-emerald-400'
+                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                }`}
+              >
+                <Zap className={`w-3 h-3 ${forceAutoPassReactions || autoPassReactions ? 'text-amber-400 fill-amber-400' : 'text-slate-500'}`} />
+                <span className="hidden sm:inline">{l('Auto-Pass:', '自动跳过:')}</span>
+                <span className={forceAutoPassReactions ? 'text-amber-300 font-black' : isInvaded ? 'text-rose-400 font-black' : autoPassReactions ? 'text-emerald-400 font-black' : 'text-slate-500'}>
+                  {forceAutoPassReactions
+                    ? l('FORCE', '强制')
+                    : isInvaded
+                    ? l('PAUSED', '暂停')
+                    : autoPassReactions
+                    ? l('ON', '开')
+                    : l('OFF', '关')}
+                </span>
+              </button>
+
+              {onToggleForceAutoPass && (
+                <button
+                  type="button"
+                  data-testid="force-auto-pass-toggle"
+                  disabled={!canToggleAutoPass && (isSpectator || isTurnGated)}
+                  onClick={onToggleForceAutoPass}
+                  title={
+                    forceAutoPassReactions
+                      ? l(
+                          "Force Auto-Pass is ON: click to switch back to Reactive Auto-Pass (pauses on invasion).",
+                          "强制跳过已开启：点击切换回防御自动跳过模式（入侵时暂停）。"
+                        )
+                      : l(
+                          "Force Auto-Pass: pass ALL reaction turns unconditionally even if invaded or the board changes.",
+                          "强制跳过：无视入侵或地图变化，无条件自动跳过所有反应回合。"
+                        )
+                  }
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border transition-all cursor-pointer ${
+                    forceAutoPassReactions
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-200 hover:bg-amber-500/30'
+                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-amber-300 hover:border-amber-500/50'
+                  }`}
+                >
+                  <AlertTriangle className={`w-3 h-3 ${forceAutoPassReactions ? 'text-amber-400' : 'text-slate-500'}`} />
+                  <span>{forceAutoPassReactions ? l('Force: ON', '强跳:开') : l('Force', '强跳')}</span>
+                </button>
+              )}
+            </div>
           )}
 
           {/* Spacetime Anomaly Indicator (Bug 145) */}

@@ -61,6 +61,7 @@ interface TechMarketModalProps {
   phase?: string;
   techSupply: Technology[];
   techBagCount?: number;
+  isReplay?: boolean;
   onResearchTech: (
     researches: { techId: string; targetTrack?: 'military' | 'grid' | 'nano' }[] | string,
     targetTrack?: 'military' | 'grid' | 'nano',
@@ -83,6 +84,7 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
   phase = 'ACTION_PHASE',
   techSupply,
   techBagCount = 0,
+  isReplay = false,
   onResearchTech,
   onClose,
 }) => {
@@ -735,20 +737,30 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
 
           {/* Cloth Bag & Science Balance Counters */}
           <div className="flex items-center gap-3 flex-wrap">
-            {currentSeat === 'spectator' && (
+            {isReplay ? (
+              <div
+                data-testid="tech-tray-replay-badge"
+                className="flex items-center gap-1.5 bg-indigo-950/80 border border-indigo-600/80 px-3 py-1.5 rounded-xl text-xs text-indigo-300 font-bold"
+              >
+                <Eye className="w-4 h-4 text-indigo-400" />
+                <span>{l('Replay Mode', '回放模式')}</span>
+              </div>
+            ) : currentSeat === 'spectator' ? (
               <div className="flex items-center gap-1.5 bg-amber-950/80 border border-amber-600/80 px-3 py-1.5 rounded-xl text-xs text-amber-300 font-bold">
                 <Eye className="w-4 h-4 text-amber-400" />
                 <span>{l('Spectator Mode (Observing)', '观战模式（旁观中）')}</span>
               </div>
-            )}
+            ) : null}
             {/* Cloth Bag Counter */}
-            <div
-              className="flex items-center gap-2 bg-indigo-950/60 border border-indigo-800/80 px-3 py-1.5 rounded-xl text-xs text-indigo-300 font-bold"
-              title={l('Official Rule: Every Cleanup Phase, tiles are drawn until (N+3) regular tiles are drawn. Rare tiles do not count against the limit.', '官方规则：每个清理阶段从布袋抽取板块，直到抽满 (N+3) 枚常规科技；稀有科技不计入该上限。')}
-            >
-              <Package className="w-4 h-4 text-indigo-400" />
-              <span>{l(`Cloth Bag: ${techBagCount} tiles`, `科技布袋：${techBagCount} 枚`)}</span>
-            </div>
+            {(!isReplay || techBagCount > 0) && (
+              <div
+                className="flex items-center gap-2 bg-indigo-950/60 border border-indigo-800/80 px-3 py-1.5 rounded-xl text-xs text-indigo-300 font-bold"
+                title={l('Official Rule: Every Cleanup Phase, tiles are drawn until (N+3) regular tiles are drawn. Rare tiles do not count against the limit.', '官方规则：每个清理阶段从布袋抽取板块，直到抽满 (N+3) 枚常规科技；稀有科技不计入该上限。')}
+              >
+                <Package className="w-4 h-4 text-indigo-400" />
+                <span>{l(`Cloth Bag: ${techBagCount} tiles`, `科技布袋：${techBagCount} 枚`)}</span>
+              </div>
+            )}
 
             {/* Commander Science Balance */}
             <div className="flex items-center gap-2 bg-pink-950/70 border border-pink-700/80 px-3 py-1.5 rounded-xl text-xs text-pink-300 font-bold">

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { GameState } from '../../engine/types/state';
-import { computeCurrentScores, getPlayerShortName, getPlayerDisplayName } from '../../engine/rules/gameReducer';
+import { computeCurrentScores, computeSecretReputationScoreSummary, getPlayerShortName, getPlayerDisplayName } from '../../engine/rules/gameReducer';
 import {
   getTableNumber,
   getTableDisplayCode,
@@ -276,13 +276,17 @@ export const Header: React.FC<HeaderProps> = ({
                   : currentSeat === 'spectator'
                   ? '__spectator__'
                   : state.players[selectedViewIndex]?.id;
+              const viewerPlayer =
+                viewerPlayerId && viewerPlayerId !== '__spectator__'
+                  ? state.players.find((pl) => pl.id === viewerPlayerId)
+                  : null;
               const isSecretRep =
                 state.phase !== 'GAME_OVER' &&
                 Boolean(viewerPlayerId) &&
                 p.id !== viewerPlayerId &&
                 p.reputationTiles.length > 0;
-              const knownVP = (b?.total ?? 0) - (b?.reputation ?? 0);
-              const displayVP = isSecretRep ? `${knownVP}★+?` : `${b?.total ?? 0}★`;
+              const repSummary = computeSecretReputationScoreSummary(p, b, viewerPlayer);
+              const displayVP = isSecretRep ? `${repSummary.knownTotalVP} + ${repSummary.repTileCount}?★` : `${b?.total ?? 0}★`;
               const passIdx = state.passedPlayerIds?.indexOf(p.id) ?? -1;
               const nextTile = passIdx !== -1 ? passIdx + 1 : null;
               const seatOccupant = (state.members || []).find((m) => m.seat === idx);
@@ -306,7 +310,7 @@ export const Header: React.FC<HeaderProps> = ({
               const traitorTag = isTraitor ? ' [TRAITOR]' : '';
               const passedTag = isPassed ? (isNextStartPlayer ? ' [PASSED 1st • NEXT START]' : ' [PASSED]') : '';
               const titleText = isSecretRep
-                ? `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag} (${knownVP} VP + ${p.reputationTiles.length} secret reputation tile(s))${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`
+                ? `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag} (${repSummary.knownTotalVP} + ${repSummary.repTileCount}? VP • Range: ${repSummary.minTotalVP}–${repSummary.maxTotalVP} VP from ${repSummary.repTileCount} secret reputation ${repSummary.repTileCount === 1 ? 'tile' : 'tiles'})${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`
                 : `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag} (${b?.total ?? 0} VP)${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`;
 
               return (
@@ -346,7 +350,7 @@ export const Header: React.FC<HeaderProps> = ({
                       🗡️
                     </span>
                   )}
-                  <span className="text-[10px] text-amber-400 font-mono font-bold">
+                  <span className="text-[10px] text-amber-400 font-mono font-bold whitespace-nowrap">
                     {displayVP}
                   </span>
                   {state.expansions?.includes('turn_order') && nextTile ? (

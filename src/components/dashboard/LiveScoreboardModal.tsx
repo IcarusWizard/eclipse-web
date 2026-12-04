@@ -1,6 +1,6 @@
 import React from 'react';
 import { GameState } from '../../engine/types/state';
-import { computeCurrentScores } from '../../engine/rules/gameReducer';
+import { computeCurrentScores, computeSecretReputationScoreSummary } from '../../engine/rules/gameReducer';
 import {
   Trophy,
   X,
@@ -46,7 +46,7 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
-      <div className="bg-slate-950 border border-slate-800 rounded-2xl w-full max-w-5xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden text-slate-100">
+      <div className="bg-slate-950 border border-slate-800 rounded-2xl w-full max-w-7xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden text-slate-100">
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-slate-800 bg-slate-900/80 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -83,10 +83,10 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-800 bg-slate-900/90 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  <th className="py-3 px-4 text-center w-14">{l('Rank', '排名')}</th>
-                  <th className="py-3 px-4">{l('Commander & Faction', '指挥官与种族')}</th>
+                  <th className="py-3 px-3 text-center w-12">{l('Rank', '排名')}</th>
+                  <th className="py-3 px-4 min-w-[180px]">{l('Commander & Faction', '指挥官与种族')}</th>
                   <th
-                    className="py-3 px-3 text-center"
+                    className="py-3 px-2.5 text-center whitespace-nowrap"
                     title={l('Victory Points from Controlled Sectors & Rare Warp Portals (+1 VP)', '已控制星区及罕见跃迁门 (+1 VP) 的得分')}
                   >
                     <div className="flex items-center justify-center gap-1">
@@ -94,45 +94,45 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
                       <span>{l('Sectors', '星区')}</span>
                     </div>
                   </th>
-                  <th className="py-3 px-3 text-center" title={l('3 VP per Monolith in controlled sectors', '已控制星区内每座纪念碑 3 VP')}>
+                  <th className="py-3 px-2.5 text-center whitespace-nowrap" title={l('3 VP per Monolith in controlled sectors', '已控制星区内每座纪念碑 3 VP')}>
                     <div className="flex items-center justify-center gap-1">
                       <Building2 className="w-3.5 h-3.5 text-indigo-400" />
                       <span>{l('Monoliths', '纪念碑')}</span>
                     </div>
                   </th>
-                  <th className="py-3 px-3 text-center" title={l('Reputation Tiles placed on the track', '声望轨上放置的声望板块得分')}>
+                  <th className="py-3 px-2.5 text-center whitespace-nowrap" title={l('Reputation Tiles placed on the track', '声望轨上放置的声望板块得分')}>
                     <div className="flex items-center justify-center gap-1">
                       <Award className="w-3.5 h-3.5 text-rose-400" />
                       <span>{l('Reputation', '声望')}</span>
                     </div>
                   </th>
-                  <th className="py-3 px-3 text-center" title={l('Victory Points printed on Researched Techs', '已研发科技自带的胜利分')}>
+                  <th className="py-3 px-2.5 text-center whitespace-nowrap" title={l('Victory Points from your Technology Tracks (1/2/3/5 VP for 4/5/6/7 techs on each track)', '科技轨道胜利分（每条轨道研发 4/5/6/7 项科技分别得 1/2/3/5 VP）')}>
                     <div className="flex items-center justify-center gap-1">
                       <Cpu className="w-3.5 h-3.5 text-pink-400" />
                       <span>{l('Techs', '科技')}</span>
                     </div>
                   </th>
-                  <th className="py-3 px-3 text-center" title={l('1 VP per Ambassador Tile', '每枚大使板块 1 VP')}>
+                  <th className="py-3 px-2.5 text-center whitespace-nowrap" title={l('1 VP per Ambassador Tile', '每枚大使板块 1 VP')}>
                     <div className="flex items-center justify-center gap-1">
                       <Users2 className="w-3.5 h-3.5 text-emerald-400" />
                       <span>{l('Ambass.', '大使')}</span>
                     </div>
                   </th>
-                  <th className="py-3 px-3 text-center" title={l('2 VP per Kept Discovery Tile & Discovery Warp Portals', '每枚保留为分数的探索板块 2 VP 及探索跃迁门加分')}>
+                  <th className="py-3 px-2.5 text-center whitespace-nowrap" title={l('2 VP per Kept Discovery Tile & Discovery Warp Portals', '每枚保留为分数的探索板块 2 VP 及探索跃迁门加分')}>
                     <div className="flex items-center justify-center gap-1">
                       <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                       <span>{l('Discoveries', '探索板块')}</span>
                     </div>
                   </th>
                   <th
-                    className="py-3 px-3 text-center"
-                    title={l('Species-specific endgame bonuses (Planta sector VP, Draco Ancient VP)', '种族专属终局加分（植物人星区加分、天龙族远古船加分）')}
+                    className="py-3 px-2.5 text-center whitespace-nowrap"
+                    title={l('Species-specific special end-game scoring bonuses', '部分种族专属的终局特殊计分加成')}
                   >
                     <div className="flex items-center justify-center gap-1">
                       <span>{l('Species Trait', '种族特性')}</span>
                     </div>
                   </th>
-                  <th className="py-3 px-4 text-right font-black text-amber-400">{l('Total VP', '总分 VP')}</th>
+                  <th className="py-3 px-4 text-right font-black text-amber-400 whitespace-nowrap">{l('Total VP', '总分 VP')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/80">
@@ -149,10 +149,16 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
                   };
                   const isLeader = rankIdx === 0;
                   const originalIndex = state.players.findIndex((p) => p.id === player.id);
+                  const viewerPlayer =
+                    viewerPlayerId && viewerPlayerId !== '__spectator__'
+                      ? state.players.find((pl) => pl.id === viewerPlayerId)
+                      : null;
                   const isSecretReputation =
                     state.phase !== 'GAME_OVER' &&
                     Boolean(viewerPlayerId) &&
                     player.id !== viewerPlayerId;
+                  const repSummary = computeSecretReputationScoreSummary(player, b, viewerPlayer);
+                  const displayedDiscoveries = isSecretReputation ? repSummary.knownDiscoveriesVP : b.discoveries;
 
                   return (
                     <tr
@@ -181,15 +187,15 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
                             style={{ backgroundColor: player.color }}
                           />
                           <div>
-                            <div className="font-bold text-white flex items-center gap-1.5">
-                              <span>{player.name}</span>
+                            <div className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                              <span className="whitespace-nowrap">{player.name}</span>
                               {isLeader && (
-                                <span className="text-[10px] text-amber-400 font-semibold px-1.5 py-0.2 bg-amber-950/80 border border-amber-800 rounded">
+                                <span className="text-[10px] text-amber-400 font-semibold px-1.5 py-0.2 bg-amber-950/80 border border-amber-800 rounded shrink-0">
                                   {l('Leader', '领先')}
                                 </span>
                               )}
                               {Boolean(b.traitor && b.traitor < 0) && (
-                                <span className="text-[10px] text-rose-300 font-semibold px-1.5 py-0.2 bg-rose-950/80 border border-rose-800 rounded">
+                                <span className="text-[10px] text-rose-300 font-semibold px-1.5 py-0.2 bg-rose-950/80 border border-rose-800 rounded shrink-0">
                                   {l(`Traitor (${b.traitor} VP)`, `叛徒 (${b.traitor} VP)`)}
                                 </span>
                               )}
@@ -220,15 +226,15 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
                         {isSecretReputation ? (
                           player.reputationTiles.length > 0 ? (
                             <span
-                              className="text-slate-400 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 text-[11px]"
+                              className="text-slate-400 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 text-[11px] whitespace-nowrap inline-block"
                               title={l(
-                                `${player.reputationTiles.length} secret reputation tile(s)`,
-                                `${player.reputationTiles.length} 枚暗置声望板块`
+                                `${repSummary.repTileCount} secret reputation tile(s) • Range: ${repSummary.minRepVP}–${repSummary.maxRepVP} VP`,
+                                `${repSummary.repTileCount} 枚暗置声望板块 • 范围：${repSummary.minRepVP}–${repSummary.maxRepVP} VP`
                               )}
                             >
                               {l(
-                                `? (${player.reputationTiles.length} ${player.reputationTiles.length === 1 ? 'tile' : 'tiles'})`,
-                                `? (${player.reputationTiles.length} 枚)`
+                                `? (${repSummary.repTileCount} ${repSummary.repTileCount === 1 ? 'tile' : 'tiles'})`,
+                                `? (${repSummary.repTileCount} 枚)`
                               )}
                             </span>
                           ) : (
@@ -261,8 +267,13 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
 
                       {/* Discoveries */}
                       <td className="py-3.5 px-3 text-center font-mono font-semibold text-slate-200">
-                        {b.discoveries > 0 ? (
-                          <span className="text-amber-400 font-bold">+{b.discoveries}</span>
+                        {displayedDiscoveries > 0 ? (
+                          <span className="text-amber-400 font-bold">
+                            +{displayedDiscoveries}
+                            {isSecretReputation && player.hasAncientMight && repSummary.repTileCount > 0 ? ' + ?' : ''}
+                          </span>
+                        ) : isSecretReputation && player.hasAncientMight && repSummary.repTileCount > 0 ? (
+                          <span className="text-amber-400 font-bold">?</span>
                         ) : (
                           '0'
                         )}
@@ -280,16 +291,20 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
                       </td>
 
                       {/* Total VP */}
-                      <td className="py-3.5 px-4 text-right">
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         {isSecretReputation && player.reputationTiles.length > 0 ? (
                           <span
-                            className="font-display font-black text-base text-amber-300 drop-shadow"
-                            title={l('Total known VP plus secret opponent reputation tiles', '已知胜利分加上对手暗置声望板块分数')}
+                            data-testid={`scoreboard-secret-total-${player.id}`}
+                            className="font-display font-black text-base text-amber-300 drop-shadow cursor-help whitespace-nowrap inline-block"
+                            title={l(
+                              `Known: ${repSummary.knownTotalVP} VP + ${repSummary.repTileCount} secret reputation ${repSummary.repTileCount === 1 ? 'tile' : 'tiles'} (Possible total: ${repSummary.minTotalVP}–${repSummary.maxTotalVP} VP)`,
+                              `已知：${repSummary.knownTotalVP} VP + ${repSummary.repTileCount} 枚暗置声望板块（预计总分：${repSummary.minTotalVP}–${repSummary.maxTotalVP} VP）`
+                            )}
                           >
-                            {b.total - b.reputation} + ? VP
+                            {repSummary.knownTotalVP} + {repSummary.repTileCount}? VP
                           </span>
                         ) : (
-                          <span className="font-display font-black text-base text-amber-400 drop-shadow">
+                          <span className="font-display font-black text-base text-amber-400 drop-shadow whitespace-nowrap inline-block">
                             {b.total} VP
                           </span>
                         )}
@@ -326,8 +341,8 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
               <div>
                 <strong className="text-slate-200">{l('• Technologies:', '• 科技：')}</strong>{' '}
                 {l(
-                  'Researched technologies displaying a victory point crest icon (e.g. Advanced Labs +1 VP, Warp Portal, etc.).',
-                  '已研发且带有胜利分徽章图标的科技（例如高级实验室 +1 VP、跃迁门等）。'
+                  'Victory Points unlocked on each Technology Track based on how many technologies you researched on that track (typically 1 / 2 / 3 / 5 VP for 4 / 5 / 6 / 7 techs).',
+                  '根据各科技轨道上已研发科技数量解锁的板面胜利分（通常每条轨道研发 4 / 5 / 6 / 7 项科技分别为 1 / 2 / 3 / 5 VP）。'
                 )}
               </div>
               <div>
@@ -338,13 +353,12 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
                 <strong className="text-slate-200">{l('• Kept Discoveries:', '• 保留的探索板块：')}</strong>{' '}
                 {l('2 VP per Discovery tile flipped and claimed for victory points.', '每枚翻面并作为胜利分保留的探索板块提供 2 VP。')}
               </div>
-              <div>
-                <strong className="text-slate-200">{l('• Planta Species Trait:', '• 植物人种族特性：')}</strong>{' '}
-                {l('+1 additional bonus VP for each sector controlled with an Influence Disc.', '每用影响力圆片控制 1 个星区，额外获得 +1 VP。')}
-              </div>
-              <div>
-                <strong className="text-slate-200">{l('• Draco Species Trait:', '• 天龙族种族特性：')}</strong>{' '}
-                {l('+1 additional bonus VP for every Ancient ship surviving on the galaxy board.', '银河版图上每艘存活的远古舰船额外提供 +1 VP。')}
+              <div className="md:col-span-2">
+                <strong className="text-slate-200">{l('• Species Trait:', '• 种族特性：')}</strong>{' '}
+                {l(
+                  "Bonus Victory Points granted by some species' special end-game scoring rules.",
+                  '部分种族专属的终局特殊计分规则所提供的额外胜利分。'
+                )}
               </div>
             </div>
           </div>

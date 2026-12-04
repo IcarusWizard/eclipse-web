@@ -17,11 +17,19 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ state, onExitToLob
   const [isMinimized, setIsMinimized] = useState<boolean>(false);
   const winner = state.players.find((p) => p.id === state.winnerId);
   const scores = state.finalScores || {};
+  const rankedPlayers = [...state.players].sort((a, b) => {
+    const scoreA = scores[a.id]?.total ?? 0;
+    const scoreB = scores[b.id]?.total ?? 0;
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    if (a.id === state.winnerId && b.id !== state.winnerId) return -1;
+    if (b.id === state.winnerId && a.id !== state.winnerId) return 1;
+    return 0;
+  });
 
-  // Minimized floating banner allowing players to inspect the map and boards (Bug 124)
+  // Minimized floating banner allowing players to inspect the map and boards below the h-16 Header (Bug 124)
   if (isMinimized) {
     return (
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-top-4 duration-200">
+      <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-top-4 duration-200">
         <div className="flex items-center gap-3 px-4 py-2.5 bg-slate-950/95 border-2 border-amber-500 rounded-full shadow-2xl backdrop-blur-md text-white">
           <Trophy className="w-4 h-4 text-amber-400" />
           <span className="font-bold text-xs sm:text-sm tracking-wide text-amber-300 font-display">
@@ -109,7 +117,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ state, onExitToLob
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
-              {state.players.map((p) => {
+              {rankedPlayers.map((p) => {
                 const s = scores[p.id];
                 const isWinner = p.id === state.winnerId;
 

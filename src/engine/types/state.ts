@@ -22,6 +22,7 @@ export type GamePhase =
 export interface CombatRoll {
   shipId: string;
   shipOwner: string;
+  shipType?: string;
   dieColor: 'yellow' | 'orange' | 'blue' | 'red' | 'purple';
   roll: number;
   modifiedRoll: number;

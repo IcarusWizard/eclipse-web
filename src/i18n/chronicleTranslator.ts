@@ -298,6 +298,9 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^⚠️ Auto-pass cannot be activated: enemy fleet invasion detected!$/);
   if (m) return '⚠️ 无法开启自动跳过：检测到敌方舰队入侵！';
 
+  m = message.match(/^⚡ (.+?) unconditionally auto-passed reaction turn \(Force Auto-Pass\)\.$/);
+  if (m) return `⚡ ${m[1]} 已通过「强制跳过」无条件跳过了反应回合。`;
+
   m = message.match(/^⚡ (.+?) auto-passed reaction turn \(no invasion detected\)\.$/);
   if (m) return `⚡ ${m[1]} 自动跳过了反应回合（未检测到入侵）。`;
 
@@ -661,6 +664,12 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^🎯 (.+?) dealt (\d+) bombardment damage against (\d+) population cubes in Sector (\d+) — awaiting attacker's selection of cubes to destroy\.$/);
   if (m) {
     return `🎯 ${m[1]} 在星区 ${m[4]} 对 ${m[3]} 枚人口方块造成了 ${m[2]} 点轰炸伤害——等待进攻方选择要摧毁的人口方块。`;
+  }
+
+  m = message.match(/^⚔️ Sector (\d+): (.+?) (\S+) (missile )?salvo \[([^\]]*)\] ➔ (\d+) hit\(s\), (\d+) dmg\.$/);
+  if (m) {
+    const missileZh = m[4] ? '导弹' : '';
+    return `⚔️ 星区 ${m[1]}：${trActorLabel(m[2])} ${trEntity(m[3])} ${missileZh}齐射 [${m[5]}] ➔ ${m[6]} 次命中，共 ${m[7]} 点伤害。`;
   }
 
   m = message.match(/^⚔️ Sector (\d+): (.+?) salvo \[([^\]]*)\] ➔ (\d+) hit\(s\), (\d+) dmg\.$/);
