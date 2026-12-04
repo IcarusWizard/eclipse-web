@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { GameState } from '../../engine/types/state';
 import { UserSession, RegisteredUserProfile, TableMember } from '../../engine/types/user';
 import type { AdminTurnCheckpointInfo } from '../../engine/rules/persistence';
+import { getTableDisplayCode } from '../../engine/rules/persistence';
 import { adminListUsers } from '../../engine/rules/userSession';
 import { getPlayerDisplayName, isBlackFaction, getFactionDisplayColor } from '../../engine/rules/gameReducer';
 import {
@@ -111,7 +112,7 @@ export const AdminManageSeatsModal: React.FC<AdminManageSeatsModalProps> = ({
 
   if (!isOpen) return null;
 
-  const tableNumber = (state as any).tableNumber || state.id;
+  const tableNumber = getTableDisplayCode(state);
   const members = (state.members || []) as TableMember[];
 
   const handleConfirmReassign = async (seatIdx: number) => {

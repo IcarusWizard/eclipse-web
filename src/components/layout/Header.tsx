@@ -3,6 +3,8 @@ import { GameState } from '../../engine/types/state';
 import { computeCurrentScores, getPlayerShortName, getPlayerDisplayName } from '../../engine/rules/gameReducer';
 import {
   getTableNumber,
+  getTableDisplayCode,
+  getTableUrlToken,
   isSeatTaken,
   canUserUseHotseat,
   listSavedTables,
@@ -133,7 +135,7 @@ export const Header: React.FC<HeaderProps> = ({
         const allSummaries = mergeTableSummaries(localTables, remoteTables);
 
         const otherTurnTables = allSummaries.filter((t) => {
-          if (t.id === state.id || getTableNumber(t) === tableNum) return false;
+          if (t.id === state.id) return false;
           return isPlayerTurnAtTable(t, currentUser);
         });
 
@@ -159,7 +161,7 @@ export const Header: React.FC<HeaderProps> = ({
     if (typeof window === 'undefined') return;
     const origin = window.location.origin;
     const pathname = window.location.pathname;
-    const tableParam = `table=${tableNum}`;
+    const tableParam = `table=${getTableUrlToken(state)}`;
     const seatParam =
       state.isLocalGame || currentSeat === 'all'
         ? ''
@@ -243,13 +245,13 @@ export const Header: React.FC<HeaderProps> = ({
               }}
               className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-lg bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-black shadow-lg shadow-amber-950/40 border border-amber-300 animate-pulse transition-all cursor-pointer shrink-0"
               title={l(
-                `Switch to Table #${getTableNumber(waitingTables[0])} where it is your turn!${waitingTables.length > 1 ? ` (${waitingTables.length} tables waiting)` : ''}`,
-                `切换至 #${getTableNumber(waitingTables[0])} 号牌桌（轮到你行动）${waitingTables.length > 1 ? `（共 ${waitingTables.length} 个牌桌等待中）` : ''}`
+                `Switch to Table #${getTableDisplayCode(waitingTables[0])} where it is your turn!${waitingTables.length > 1 ? ` (${waitingTables.length} tables waiting)` : ''}`,
+                `切换至 #${getTableDisplayCode(waitingTables[0])} 号牌桌（轮到你行动）${waitingTables.length > 1 ? `（共 ${waitingTables.length} 个牌桌等待中）` : ''}`
               )}
             >
               <Zap className="w-3.5 h-3.5 fill-current" />
               <span>
-                {l(`Table #${getTableNumber(waitingTables[0])} (Your Turn)`, `#${getTableNumber(waitingTables[0])} 桌（你的回合）`)}
+                {l(`Table #${getTableDisplayCode(waitingTables[0])} (Your Turn)`, `#${getTableDisplayCode(waitingTables[0])} 桌（你的回合）`)}
                 {waitingTables.length > 1 ? ` +${waitingTables.length - 1}` : ''}
               </span>
               <ChevronRight className="w-3.5 h-3.5 stroke-[3]" />

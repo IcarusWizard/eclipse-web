@@ -4,6 +4,8 @@ import { UserSession } from '../../engine/types/user';
 import { FactionInfo } from '../../engine/types/faction';
 import {
   getTableNumber,
+  getTableDisplayCode,
+  getTableUrlToken,
   getTableOccupiedSeats,
   isSeatTaken,
   saveGameState,
@@ -159,7 +161,7 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
 
   const handleCopyLink = () => {
     if (typeof window === 'undefined') return;
-    const url = `${window.location.origin}${window.location.pathname}?table=${state.id}`;
+    const url = `${window.location.origin}${window.location.pathname}?table=${getTableUrlToken(state)}`;
     navigator.clipboard.writeText(url).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
@@ -527,7 +529,7 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
               <span>{l('Game Table Room Menu (Waiting for Players)', '牌桌准备室（等待玩家加入）')}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-display font-black text-white tracking-tight">
-              {l(`Table #${tableNumber}`, `#${tableNumber} 号桌`)}
+              {l(`Table #${getTableDisplayCode(state)}`, `#${getTableDisplayCode(state)} 号桌`)}
               <span className="text-slate-500 text-lg font-mono font-normal ml-2.5">
                 ({state.id})
               </span>

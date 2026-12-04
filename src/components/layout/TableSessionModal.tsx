@@ -2,8 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { GameState } from '../../engine/types/state';
 import {
   getTableNumber,
+  getTableDisplayCode,
+  getTableUrlToken,
+  isExplicitLocalTableToken,
   listSavedTables,
-  loadTableByNumber,
+  loadTable,
   deleteSavedTable,
   canUserDeleteTable,
   getPersonalTablesForUser,
@@ -54,7 +57,8 @@ export const TableSessionModal: React.FC<TableSessionModalProps> = ({
   onClose,
 }) => {
   const { l, language } = useLanguage();
-  const currentTableNumber = getTableNumber(currentState);
+  const currentTableCode = getTableDisplayCode(currentState);
+  const currentTableUrlToken = getTableUrlToken(currentState);
   const [currentUser, setCurrentUser] = useState<UserSession>(() => getCurrentUser());
   const [showUserModal, setShowUserModal] = useState<boolean>(false);
   const [inputTableNum, setInputTableNum] = useState<string>('');
@@ -77,7 +81,7 @@ export const TableSessionModal: React.FC<TableSessionModalProps> = ({
   }, [currentUser]);
 
   const handleCopyLink = () => {
-    const url = `${window.location.origin}${window.location.pathname}?table=${currentTableNumber}`;
+    const url = `${window.location.origin}${window.location.pathname}?table=${currentTableUrlToken}`;
     navigator.clipboard.writeText(url);
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
@@ -86,17 +90,23 @@ export const TableSessionModal: React.FC<TableSessionModalProps> = ({
   const handleJoinByInput = async (e: React.FormEvent) => {
     e.preventDefault();
     setJoinError(null);
-    const num = parseInt(inputTableNum.trim(), 10);
-    if (isNaN(num)) {
-      setJoinError(l('Please enter a valid numeric table number.', '请输入有效的数字桌号。'));
+    const trimmed = inputTableNum.trim();
+    if (!trimmed) {
+      setJoinError(l('Please enter a valid table number (e.g. 742 or L101).', '请输入有效的桌号（例如 742 或 L101）。'));
       return;
     }
-    let loaded = loadTableByNumber(num);
-    if (!loaded) {
-      loaded = await fetchTableFromServer(String(num));
+    const isExplicitLocal = isExplicitLocalTableToken(trimmed);
+    const num = parseInt(trimmed.replace(/\D/g, ''), 10);
+    if (!isExplicitLocal && isNaN(num)) {
+      setJoinError(l('Please enter a valid table number (e.g. 742 or L101).', '请输入有效的桌号（例如 742 或 L101）。'));
+      return;
+    }
+    let loaded = isExplicitLocal ? loadTable(trimmed) : await fetchTableFromServer(trimmed);
+    if (!loaded && !isExplicitLocal) {
+      loaded = loadTable(trimmed);
     }
     if (!loaded) {
-      setJoinError(l(`Table #${num} does not exist.`, `桌号 #${num} 不存在。`));
+      setJoinError(l(`Table #${trimmed} does not exist.`, `桌号 #${trimmed} 不存在。`));
       return;
     }
     saveGameState(loaded, true);
@@ -105,7 +115,7 @@ export const TableSessionModal: React.FC<TableSessionModalProps> = ({
   };
 
   const handleRejoin = (entry: SavedTableSummary) => {
-    const loaded = loadTableByNumber(entry.tableNumber);
+    const loaded = loadTable(entry.id || entry.tableNumber);
     if (loaded) {
       onJoinTable(loaded);
       onClose();
@@ -132,7 +142,7 @@ export const TableSessionModal: React.FC<TableSessionModalProps> = ({
               <h2 className="text-base font-extrabold text-white flex items-center gap-2 font-display">
                 <span>{l('Game Tables & Auto-Save Session', '游戏牌桌与自动存档会话')}</span>
                 <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-cyan-950 border border-cyan-700 text-cyan-300">
-                  {l(`Table #${currentTableNumber}`, `桌号 #${currentTableNumber}`)}
+                  {l(`Table #${currentTableCode}`, `桌号 #${currentTableCode}`)}
                 </span>
               </h2>
               <p className="text-xs text-slate-400">
@@ -209,7 +219,7 @@ export const TableSessionModal: React.FC<TableSessionModalProps> = ({
                 {l('Current Table Session', '当前牌桌会话')}
               </div>
               <div className="text-lg font-mono font-black text-white flex items-center gap-2 mt-0.5">
-                <span>{l(`Table #${currentTableNumber}`, `桌号 #${currentTableNumber}`)}</span>
+                <span>{l(`Table #${currentTableCode}`, `桌号 #${currentTableCode}`)}</span>
                 <span className="text-xs font-sans font-semibold px-2 py-0.5 rounded bg-cyan-900/60 border border-cyan-700 text-cyan-200">
                   {l(`Round ${currentState.round}`, `第 ${currentState.round} 轮`)} •{' '}
                   {translateGamePhase(currentState.phase, language)}
@@ -238,8 +248,8 @@ export const TableSessionModal: React.FC<TableSessionModalProps> = ({
             </div>
             <div className="flex items-center gap-2">
               <input
-                type="number"
-                placeholder={l('Enter Table # (e.g. 742)', '输入桌号（例如 742）')}
+                type="text"
+                placeholder={l('Enter Table # (e.g. 742 or L101)', '输入桌号（例如 742 或 L101）')}
                 value={inputTableNum}
                 onChange={(e) => setInputTableNum(e.target.value)}
                 className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono text-sm focus:outline-none focus:border-cyan-400"
@@ -308,7 +318,8 @@ export const TableSessionModal: React.FC<TableSessionModalProps> = ({
                   ) : (
                     <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                       {displayed.map((entry) => {
-                        const isCurrent = entry.tableNumber === currentTableNumber;
+                        const isCurrent = entry.id === currentState.id;
+                        const entryCode = getTableDisplayCode(entry);
                         const isMyTurn = isPlayerTurnAtTable(entry, currentUser);
                         const dateStr = new Date(entry.savedAt).toLocaleTimeString([], {
                           hour: '2-digit',
@@ -340,11 +351,11 @@ export const TableSessionModal: React.FC<TableSessionModalProps> = ({
                                     : 'bg-slate-800 text-slate-300 border border-slate-700'
                                 }`}
                               >
-                                #{entry.tableNumber}
+                                #{entryCode}
                               </div>
                               <div className="min-w-0">
                                 <div className="font-bold text-white flex items-center gap-2 flex-wrap">
-                                  <span>{l(`Table #${entry.tableNumber}`, `桌号 #${entry.tableNumber}`)}</span>
+                                  <span>{l(`Table #${entryCode}`, `桌号 #${entryCode}`)}</span>
                                   {isMyTurn && (
                                     <span className="text-[10px] font-black px-1.5 py-0.5 bg-amber-400 text-slate-950 rounded flex items-center gap-0.5 shadow-sm animate-pulse">
                                       <Zap className="w-2.5 h-2.5 fill-slate-950" />

@@ -23,6 +23,11 @@ import {
   areTableSummariesEqual,
   getTableExpansions,
   getTableSeatsInfo,
+  allocateNextTableId,
+  getTableDisplayCode,
+  getTableUrlToken,
+  isExplicitLocalTableToken,
+  isLocalTableId,
 } from '../../engine/rules/persistence';
 import {
   getCurrentUser,
@@ -205,7 +210,9 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   // Create Table State
   const [playerCount, setPlayerCount] = useState<number>(2);
   const [isDraftMode, setIsDraftMode] = useState<boolean>(false);
-  const [customTableId, setCustomTableId] = useState<string>(() => `galaxy-${Math.floor(100 + Math.random() * 900)}`);
+  const [customTableId, setCustomTableId] = useState<string>(() =>
+    allocateNextTableId(listSavedTables(), currentUser.role === 'guest').tableId
+  );
   const [selectedFactions, setSelectedFactions] = useState<string[]>([
     'terran_federation', // Blue
     'orion_hegemony',    // Black
@@ -376,8 +383,23 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       guardian: !hasRemnants && neutralShipSelections.guardian === 'expert' ? 'default' : neutralShipSelections.guardian,
       gcds: !hasRemnants && neutralShipSelections.gcds === 'expert' ? 'default' : neutralShipSelections.gcds,
     };
-    const prefix = isLocal ? 'local' : 'galaxy';
-    const tableId = customTableId.trim() || `${prefix}-${Date.now() % 1000}`;
+    const rawCustom = customTableId.trim();
+    let tableId: string;
+    if (!rawCustom) {
+      tableId = allocateNextTableId(savedTables, isLocal).tableId;
+    } else if (isLocal) {
+      if (isLocalTableId(rawCustom)) {
+        tableId = rawCustom;
+      } else if (/^l\d+$/i.test(rawCustom)) {
+        tableId = `local-L${rawCustom.slice(1)}`;
+      } else if (/^\d+$/.test(rawCustom)) {
+        tableId = `local-L${rawCustom}`;
+      } else {
+        tableId = `local-${rawCustom.replace(/^galaxy[-_]/i, '')}`;
+      }
+    } else {
+      tableId = rawCustom;
+    }
     const effectiveSeat = isLocal ? 'all' : mySeat;
 
     if (effectiveSeat === 'all' && !canUserUseHotseat(currentUser.role, isLocal)) {
@@ -414,16 +436,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       setShowUserModal(true);
       return;
     }
-    const existingNums = new Set(
-      savedTables
-        .map((t) => t.tableNumber || parseInt(t.id.replace(/\D/g, ''), 10))
-        .filter((n) => !isNaN(n) && n > 0)
-    );
-    let nextNum = 101;
-    while (existingNums.has(nextNum)) {
-      nextNum++;
-    }
-    const tableId = isLocal ? `local-${nextNum}` : `galaxy-${nextNum}`;
+    const { tableId } = allocateNextTableId(savedTables, isLocal);
     const effectiveSeat = isLocal ? 'all' : 0;
 
     if (effectiveSeat === 'all' && !canUserUseHotseat(currentUser.role, isLocal)) {
@@ -463,14 +476,14 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
     try {
       const num = parseInt(id.replace(/\D/g, ''), 10);
-      const isExplicitLocalId = id.startsWith('local-') || id.startsWith('local_');
+      const isExplicitLocalId = isExplicitLocalTableToken(id);
       let loaded = isExplicitLocalId
-        ? loadTable(id) || (num ? loadTableByNumber(num) : null)
+        ? loadTable(id)
         : await fetchTableFromServer(id);
       if (!loaded && !isExplicitLocalId && num) {
         loaded = await fetchTableFromServer(String(num));
       }
-      if (!loaded) {
+      if (!loaded && !isExplicitLocalId) {
         const localFallback = loadTable(id) || (num ? loadTableByNumber(num) : null);
         if (localFallback?.isLocalGame) {
           loaded = localFallback;
@@ -482,7 +495,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
         return;
       }
       const targetId = loaded.id || id;
-      const isLocal = Boolean(loaded.isLocalGame || id.startsWith('local-') || id.startsWith('local_'));
+      const isLocal = Boolean(loaded.isLocalGame || isLocalTableId(id) || isLocalTableId(targetId));
       const effectiveSeat = isLocal ? 'all' : joinSeat;
 
       if (!isLocal && currentUser.role === 'guest' && effectiveSeat !== 'spectator') {
@@ -596,8 +609,11 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   const handleCopyShareLink = (tableId: string, seatNum?: number) => {
     if (typeof window === 'undefined') return;
     const base = window.location.origin + window.location.pathname;
-    const seatQuery = typeof seatNum === 'number' ? `&seat=${seatNum}` : '';
-    const shareUrl = `${base}?table=${tableId}${seatQuery}`;
+    const tableSummary = savedTables.find((t) => t.id === tableId);
+    const isLocal = Boolean(tableSummary?.isLocalGame || isLocalTableId(tableId));
+    const tableToken = isLocal ? getTableUrlToken(tableSummary || { id: tableId, isLocalGame: true }) : tableId;
+    const seatQuery = isLocal ? '' : typeof seatNum === 'number' ? `&seat=${seatNum}` : '';
+    const shareUrl = `${base}?table=${tableToken}${seatQuery}`;
     navigator.clipboard.writeText(shareUrl).then(() => {
       const key = typeof seatNum === 'number' ? `${tableId}_${seatNum}` : tableId;
       setCopiedLinkTableId(key);
@@ -986,6 +1002,11 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   onClick={() => {
                     setGameMode('local');
                     setMySeat('all');
+                    setCustomTableId((prev) =>
+                      !prev || prev.startsWith('galaxy-')
+                        ? allocateNextTableId(savedTables, true).tableId
+                        : prev
+                    );
                   }}
                   className={`p-3.5 rounded-xl border text-left transition flex flex-col gap-1 cursor-pointer ${
                     gameMode === 'local'
@@ -1022,6 +1043,11 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       return;
                     }
                     setGameMode('normal');
+                    setCustomTableId((prev) =>
+                      !prev || isLocalTableId(prev)
+                        ? allocateNextTableId(savedTables, false).tableId
+                        : prev
+                    );
                     if (mySeat === 'all' && currentUser.role !== 'admin') {
                       setMySeat(0);
                     }
@@ -1066,7 +1092,11 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     type="text"
                     value={customTableId}
                     onChange={(e) => setCustomTableId(e.target.value)}
-                    placeholder={l('e.g. galaxy-101', '例如 galaxy-101')}
+                    placeholder={
+                      gameMode === 'local'
+                        ? l('e.g. local-L101', '例如 local-L101')
+                        : l('e.g. galaxy-101', '例如 galaxy-101')
+                    }
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-mono text-cyan-300 focus:outline-none focus:border-cyan-400 transition"
                     required
                   />
@@ -1506,8 +1536,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     setJoinTableInput(e.target.value);
                     if (joinError) setJoinError(null);
                   }}
-                  placeholder={l('Code (e.g. 101)', '房间号（如 101）')}
-                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs font-mono text-cyan-300 focus:outline-none focus:border-blue-400 w-32"
+                  placeholder={l('Code (e.g. 101 or L101)', '桌号（如 101 或 L101）')}
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs font-mono text-cyan-300 focus:outline-none focus:border-blue-400 w-36"
                 />
                 <select
                   value={joinSeat.toString()}
@@ -1605,7 +1635,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="text-sm font-display font-black text-white">
-                            {l(`Table #${table.tableNumber || table.id}`, `#${table.tableNumber || table.id} 号桌`)}
+                            {l(`Table #${getTableDisplayCode(table)}`, `#${getTableDisplayCode(table)} 号桌`)}
                           </span>
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 border border-amber-500/30 text-amber-300">
                             {occupiedSeats.size} / {table.playerCount} {l('Seated', '已入座')}
@@ -1887,7 +1917,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="text-base font-display font-black text-white flex items-center gap-2">
-                            {l(`Table #${table.tableNumber || table.id}`, `#${table.tableNumber || table.id} 号桌`)}
+                            {l(`Table #${getTableDisplayCode(table)}`, `#${getTableDisplayCode(table)} 号桌`)}
                             {table.isLocalGame && (
                               <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-purple-950 text-purple-300 border border-purple-700">
                                 {l('Local Hotseat', '本地热座')}

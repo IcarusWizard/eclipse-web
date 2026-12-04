@@ -81,6 +81,54 @@ export function getStorage() {
 }
 
 /**
+ * Returns true if a table ID follows a browser-local naming scheme (`local-*` or `local_*`).
+ */
+export function isLocalTableId(id?: string | null): boolean {
+  if (!id || typeof id !== 'string') return false;
+  const lower = id.trim().toLowerCase();
+  return lower.startsWith('local-') || lower.startsWith('local_');
+}
+
+/**
+ * Returns true when an identifier explicitly addresses a local table (`local-L101`, `local-101`, `L101`).
+ */
+export function isExplicitLocalTableToken(rawIdentifier?: string | null): boolean {
+  if (!rawIdentifier || typeof rawIdentifier !== 'string') return false;
+  const trimmed = rawIdentifier.trim();
+  if (!trimmed) return false;
+  if (isLocalTableId(trimmed)) return true;
+  return /^l\d+$/i.test(trimmed);
+}
+
+/**
+ * Allocates the next non-colliding table ID within its namespace:
+ * - Local games: `local-L101`, `local-L102`, ... (only checks existing local games)
+ * - Online server games: `galaxy-101`, `galaxy-102`, ... (only checks existing online games)
+ */
+export function allocateNextTableId(
+  savedTables: Array<Pick<SavedTableSummary, 'id' | 'tableNumber' | 'isLocalGame'>>,
+  isLocal: boolean
+): { tableId: string; tableNumber: number } {
+  const existingNums = new Set(
+    savedTables
+      .filter((t) => {
+        const entryIsLocal = Boolean(t.isLocalGame || isLocalTableId(t.id));
+        return entryIsLocal === isLocal;
+      })
+      .map((t) => t.tableNumber || parseInt(String(t.id || '').replace(/\D/g, ''), 10))
+      .filter((n) => !isNaN(n) && n > 0)
+  );
+  let nextNum = 101;
+  while (existingNums.has(nextNum)) {
+    nextNum++;
+  }
+  return {
+    tableId: isLocal ? `local-L${nextNum}` : `galaxy-${nextNum}`,
+    tableNumber: nextNum,
+  };
+}
+
+/**
  * Computes a deterministic 3-digit table number from game ID.
  */
 export function getTableNumber(stateOrId: GameState | string): number {
@@ -104,6 +152,56 @@ export function getTableNumber(stateOrId: GameState | string): number {
     hash |= 0;
   }
   return 100 + (Math.abs(hash) % 900);
+}
+
+/**
+ * Formats the user-facing table label code:
+ * - New local tables (`local-L101`) display as `L101`
+ * - Existing legacy local tables (`local-801`) preserve `801`
+ * - Online tables (`galaxy-192`) display as `192`
+ */
+export function getTableDisplayCode(
+  stateOrSummary:
+    | GameState
+    | SavedTableSummary
+    | { id?: string; tableNumber?: number; isLocalGame?: boolean }
+    | string
+): string {
+  if (typeof stateOrSummary === 'string') {
+    const trimmed = stateOrSummary.trim();
+    const localMatch = /^local[-_]l(\d+)$/i.exec(trimmed) || /^l(\d+)$/i.exec(trimmed);
+    if (localMatch) {
+      return `L${localMatch[1]}`;
+    }
+    return String(getTableNumber(trimmed));
+  }
+  const idStr = String(stateOrSummary?.id || '').trim();
+  const localMatch = /^local[-_]l(\d+)$/i.exec(idStr);
+  if (localMatch) {
+    return `L${localMatch[1]}`;
+  }
+  const num = stateOrSummary?.tableNumber || (idStr ? getTableNumber(idStr) : undefined);
+  return num ? String(num) : idStr || '101';
+}
+
+/**
+ * Returns the canonical `?table=` URL query value for sharing/rejoining a table.
+ * Local games always produce a distinct local token (`local-L101` or legacy `local-192`)
+ * so their join URLs never collide with numeric online table URLs (`?table=192`).
+ */
+export function getTableUrlToken(
+  stateOrSummary: { id?: string; tableNumber?: number; isLocalGame?: boolean }
+): string {
+  const idStr = String(stateOrSummary?.id || '').trim();
+  const isLocal = Boolean(stateOrSummary?.isLocalGame || isLocalTableId(idStr));
+  if (isLocal) {
+    if (isLocalTableId(idStr)) {
+      return idStr;
+    }
+    const num = stateOrSummary?.tableNumber || getTableNumber(idStr);
+    return `L${num}`;
+  }
+  return String(stateOrSummary?.tableNumber || getTableNumber(idStr));
 }
 
 /**
@@ -661,92 +759,136 @@ export function sanitizeLoadedGameState(state: GameState): GameState {
 }
 
 /**
- * Retrieves a saved table by its ID or 3-digit table number.
+ * Retrieves a saved table by its ID, `L`-prefixed local code (`L101` / `local-L101`), or numeric table number.
  */
 export function loadTable(tableIdentifier: string | number): GameState | null {
   try {
     const storage = getStorage();
     const raw = storage.getItem(SAVED_TABLES_KEY);
     const tables: Record<string, SavedTableSummary> = raw ? JSON.parse(raw) : {};
-    const idStr = String(tableIdentifier);
-    const num = parseInt(idStr, 10);
+    const idStr = String(tableIdentifier).trim();
+    const explicitLocal = isExplicitLocalTableToken(idStr);
+    const explicitOnline = /^galaxy[-_]/i.test(idStr);
+    const bareDigitsMatch = /^(?:galaxy[-_]|local[-_](?:l)?|l)?(\d+)$/i.exec(idStr);
+    const num = bareDigitsMatch ? parseInt(bareDigitsMatch[1]!, 10) : parseInt(idStr, 10);
 
-    // 0. Also check ACTIVE_GAME_KEY in case SAVED_TABLES_KEY was empty or ACTIVE_GAME_KEY has a newer state for this table
+    const isSummaryLocal = (t?: { id?: string; isLocalGame?: boolean } | null): boolean =>
+      Boolean(t && (t.isLocalGame || isLocalTableId(t.id)));
+
+    const buildGameStateFromSummary = (summary?: SavedTableSummary | null): GameState | null => {
+      if (!summary?.stateJson) return null;
+      const parsed: GameState = JSON.parse(summary.stateJson);
+      (parsed as any).tableNumber = summary.tableNumber;
+      if (isSummaryLocal(summary)) {
+        parsed.isLocalGame = true;
+      }
+      if (summary.members) {
+        parsed.members = summary.members;
+      }
+      return sanitizeLoadedGameState(parsed);
+    };
+
+    const matchesLocalTarget = (candidate: { id?: string; tableNumber?: number; isLocalGame?: boolean }): boolean => {
+      if (!isSummaryLocal(candidate)) return false;
+      const cid = String(candidate.id || '');
+      if (cid.toLowerCase() === idStr.toLowerCase()) return true;
+      if (!isNaN(num)) {
+        if (cid.toLowerCase() === `local-l${num}` || cid.toLowerCase() === `local_${num}` || cid.toLowerCase() === `local-${num}`) {
+          return true;
+        }
+        return candidate.tableNumber === num;
+      }
+      return false;
+    };
+
+    // 1. Check SAVED_TABLES_KEY first respecting local vs online namespace separation
+    let resultFromSummary: GameState | null = null;
+    let matchedSummary: SavedTableSummary | undefined;
+
+    if (explicitLocal) {
+      const directLocalKey = Object.keys(tables).find((k) => k.toLowerCase() === idStr.toLowerCase());
+      const prefixedLKey = !isNaN(num)
+        ? Object.keys(tables).find((k) => k.toLowerCase() === `local-l${num}`)
+        : undefined;
+      const legacyLocalKey = !isNaN(num)
+        ? Object.keys(tables).find((k) => k.toLowerCase() === `local-${num}`)
+        : undefined;
+
+      const directSummary =
+        (directLocalKey && isSummaryLocal(tables[directLocalKey]) ? tables[directLocalKey] : undefined) ||
+        (prefixedLKey ? tables[prefixedLKey] : undefined) ||
+        (legacyLocalKey ? tables[legacyLocalKey] : undefined);
+
+      if (directSummary?.stateJson) {
+        matchedSummary = directSummary;
+        resultFromSummary = buildGameStateFromSummary(directSummary);
+      } else {
+        const localCandidates = Object.values(tables).filter((t) => matchesLocalTarget(t));
+        localCandidates.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+        if (localCandidates[0]?.stateJson) {
+          matchedSummary = localCandidates[0];
+          resultFromSummary = buildGameStateFromSummary(localCandidates[0]);
+        }
+      }
+    } else {
+      // Exact ID match (or explicit galaxy- prefix match)
+      const galaxyId = `galaxy-${idStr}`;
+      const directExact = tables[idStr];
+      if (directExact?.stateJson && (!explicitOnline || !isSummaryLocal(directExact))) {
+        matchedSummary = directExact;
+        resultFromSummary = buildGameStateFromSummary(directExact);
+      } else if (tables[galaxyId]?.stateJson) {
+        matchedSummary = tables[galaxyId];
+        resultFromSummary = buildGameStateFromSummary(tables[galaxyId]);
+      } else {
+        const allCandidates = Object.values(tables).filter((t) => {
+          if (explicitOnline && isSummaryLocal(t)) return false;
+          return t.id === idStr || (!isNaN(num) && t.tableNumber === num);
+        });
+        if (allCandidates.length > 0) {
+          // Prefer exact ID, galaxy- prefix, non-local tables over legacy local tables, then newest savedAt
+          allCandidates.sort((a, b) => {
+            if (a.id === idStr) return -1;
+            if (b.id === idStr) return 1;
+            if (a.id === galaxyId) return -1;
+            if (b.id === galaxyId) return 1;
+            const aLocal = isSummaryLocal(a) ? 1 : 0;
+            const bLocal = isSummaryLocal(b) ? 1 : 0;
+            if (aLocal !== bLocal) return aLocal - bLocal;
+            return (b.savedAt || 0) - (a.savedAt || 0);
+          });
+          matchedSummary = allCandidates[0];
+          resultFromSummary = buildGameStateFromSummary(matchedSummary);
+        }
+      }
+    }
+
+    // 2. Check ACTIVE_GAME_KEY in case it holds a newer snapshot for the SAME table
     let activeState: GameState | null = null;
     const activeRaw = storage.getItem(ACTIVE_GAME_KEY);
     if (activeRaw) {
       try {
         const p = JSON.parse(activeRaw);
-        if (
-          p &&
-          (p.id === idStr ||
-            p.id === `galaxy-${idStr}` ||
-            (!isNaN(num) && (p.tableNumber === num || (p as any).tableNumber === num)))
-        ) {
-          activeState = sanitizeLoadedGameState(p);
+        if (p) {
+          const activeIsLocal = isSummaryLocal(p);
+          const matchesActive = explicitLocal
+            ? matchesLocalTarget(p)
+            : explicitOnline
+              ? !activeIsLocal && (p.id === idStr || (!isNaN(num) && p.tableNumber === num))
+              : (!activeIsLocal || !resultFromSummary) &&
+                (p.id === idStr ||
+                  p.id === `galaxy-${idStr}` ||
+                  (!isNaN(num) && p.tableNumber === num));
+
+          if (matchesActive) {
+            activeState = sanitizeLoadedGameState(p);
+          }
         }
       } catch {}
     }
 
-    let resultFromSummary: GameState | null = null;
-
-    // 1. Direct ID match
-    if (tables[idStr]?.stateJson) {
-      const parsed: GameState = JSON.parse(tables[idStr].stateJson!);
-      (parsed as any).tableNumber = tables[idStr].tableNumber;
-      if (tables[idStr].isLocalGame || idStr.startsWith('local-') || idStr.startsWith('local_')) {
-        parsed.isLocalGame = true;
-      }
-      if (tables[idStr].members) {
-        parsed.members = tables[idStr].members;
-      }
-      resultFromSummary = sanitizeLoadedGameState(parsed);
-    }
-
-    // 2. Direct galaxy- prefix match
-    const galaxyId = `galaxy-${idStr}`;
-    if (!resultFromSummary && tables[galaxyId]?.stateJson) {
-      const parsed: GameState = JSON.parse(tables[galaxyId].stateJson!);
-      (parsed as any).tableNumber = tables[galaxyId].tableNumber;
-      if (tables[galaxyId].members) {
-        parsed.members = tables[galaxyId].members;
-      }
-      resultFromSummary = sanitizeLoadedGameState(parsed);
-    }
-
-    // 3. Search matching candidates, prioritized by exact id, galaxy- prefix, and newest savedAt
-    if (!resultFromSummary) {
-      const candidates = Object.values(tables).filter(
-        (t) => t.id === idStr || (!isNaN(num) && t.tableNumber === num)
-      );
-      if (candidates.length > 0) {
-        candidates.sort((a, b) => {
-          if (a.id === idStr) return -1;
-          if (b.id === idStr) return 1;
-          if (a.id === galaxyId) return -1;
-          if (b.id === galaxyId) return 1;
-          return (b.savedAt || 0) - (a.savedAt || 0);
-        });
-        const best = candidates[0];
-        if (best?.stateJson) {
-          const parsed: GameState = JSON.parse(best.stateJson);
-          (parsed as any).tableNumber = best.tableNumber;
-          if (best.isLocalGame || best.id?.startsWith('local-') || best.id?.startsWith('local_')) {
-            parsed.isLocalGame = true;
-          }
-          if (best.members) {
-            parsed.members = best.members;
-          }
-          resultFromSummary = sanitizeLoadedGameState(parsed);
-        }
-      }
-    }
-
-    if (activeState) {
-      const summaryMembers = tables[idStr]?.members || tables[galaxyId]?.members;
-      if (summaryMembers && (!activeState.members || activeState.members.length === 0)) {
-        activeState.members = summaryMembers;
-      }
+    if (activeState && matchedSummary?.members && (!activeState.members || activeState.members.length === 0)) {
+      activeState.members = matchedSummary.members;
     }
 
     if (activeState && resultFromSummary) {

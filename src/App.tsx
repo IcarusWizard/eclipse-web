@@ -117,6 +117,9 @@ import {
   pingTablePresence,
   fetchTablePresence,
   reportServiceVisit,
+  isExplicitLocalTableToken,
+  isLocalTableId,
+  getTableDisplayCode,
 } from './engine/rules/persistence';
 import {
   isClientOutdated,
@@ -462,7 +465,7 @@ const AppContent: React.FC = () => {
       if (typeof window === 'undefined') return null;
       const p = new URLSearchParams(window.location.search);
       const tId = p.get('table');
-      if (!tId || tId.startsWith('local-') || tId.startsWith('local_')) return null;
+      if (!tId || isExplicitLocalTableToken(tId)) return null;
       const sParam = p.get('seat');
       const parsedSeat = sParam && sParam !== 'all' && sParam !== 'spectator' ? parseInt(sParam, 10) : NaN;
       return {
@@ -479,7 +482,7 @@ const AppContent: React.FC = () => {
     const tableParam = params?.get('table');
     const isLocal = Boolean(
       state?.isLocalGame ||
-      (tableParam && (tableParam.startsWith('local-') || tableParam.startsWith('local_')))
+      (tableParam && (tableParam.startsWith('local-') || tableParam.startsWith('local_') || isExplicitLocalTableToken(tableParam)))
     );
     if (isLocal) {
       return 'all';
@@ -966,11 +969,30 @@ const AppContent: React.FC = () => {
     const tableParam = params.get('table');
     if (!tableParam) return;
 
+    const explicitLocal = isExplicitLocalTableToken(tableParam);
     const matchesCurrent =
       state.id === tableParam ||
-      (state as any).tableNumber === parseInt(tableParam, 10);
+      (explicitLocal
+        ? Boolean(state.isLocalGame || isLocalTableId(state.id)) &&
+          (state.id.toLowerCase() === tableParam.toLowerCase() ||
+            getTableDisplayCode(state).toLowerCase() === tableParam.toLowerCase())
+        : !state.isLocalGame && (state as any).tableNumber === parseInt(tableParam, 10));
 
     if (!matchesCurrent) {
+      if (explicitLocal) {
+        const localOnly = loadTable(tableParam);
+        if (localOnly) {
+          isRemoteSyncRef.current = true;
+          lastStateFingerprintRef.current = getStateFingerprint(localOnly);
+          setState(localOnly);
+          setInGame(true);
+          if (localOnly.id && params.get('table') !== localOnly.id) {
+            params.set('table', localOnly.id);
+            window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
+          }
+        }
+        return;
+      }
       fetchTableFromServer(tableParam).then((remote) => {
         if (remote) {
           const currentLocal = loadTable(tableParam);

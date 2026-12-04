@@ -37841,6 +37841,128 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(confirmEmptyRes.newState.activeCombat?.pendingDamageAssignment).toBeNull();
       expect(confirmEmptyRes.newState.activeCombat?.roundActedGroupKeys).toContain(`${p1.id}_interceptor`);
     });
+
+    it('329. separates local L-named tables and URLs from online server tables while keeping legacy local tables intact', async () => {
+      const {
+        allocateNextTableId,
+        getTableDisplayCode,
+        getTableUrlToken,
+        isExplicitLocalTableToken,
+        saveGameState,
+        loadTable,
+        loadActiveGameState,
+        deleteSavedTable,
+      } = await import('../rules/persistence');
+      const React = (await import('react')).default;
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LobbyView } = await import('../../components/lobby/LobbyView');
+      const { TableSessionModal } = await import('../../components/layout/TableSessionModal');
+
+      // 1. Separate ID allocation namespaces
+      const existingSummaries = [
+        { id: 'galaxy-101', tableNumber: 101, isLocalGame: false },
+        { id: 'galaxy-192', tableNumber: 192, isLocalGame: false },
+        { id: 'local-101', tableNumber: 101, isLocalGame: true },
+        { id: 'local-L102', tableNumber: 102, isLocalGame: true },
+      ];
+      expect(allocateNextTableId(existingSummaries, true)).toEqual({
+        tableId: 'local-L103',
+        tableNumber: 103,
+      });
+      expect(allocateNextTableId(existingSummaries, false)).toEqual({
+        tableId: 'galaxy-102',
+        tableNumber: 102,
+      });
+
+      // 2. Distinct display codes and URL tokens
+      expect(getTableDisplayCode({ id: 'local-L192', tableNumber: 192, isLocalGame: true })).toBe('L192');
+      expect(getTableDisplayCode({ id: 'galaxy-192', tableNumber: 192, isLocalGame: false })).toBe('192');
+      expect(getTableDisplayCode({ id: 'local-801', tableNumber: 801, isLocalGame: true })).toBe('801');
+
+      expect(getTableUrlToken({ id: 'local-L192', tableNumber: 192, isLocalGame: true })).toBe('local-L192');
+      expect(getTableUrlToken({ id: 'local-801', tableNumber: 801, isLocalGame: true })).toBe('local-801');
+      expect(getTableUrlToken({ id: 'galaxy-192', tableNumber: 192, isLocalGame: false })).toBe('192');
+
+      expect(isExplicitLocalTableToken('L192')).toBe(true);
+      expect(isExplicitLocalTableToken('local-L192')).toBe(true);
+      expect(isExplicitLocalTableToken('local-801')).toBe(true);
+      expect(isExplicitLocalTableToken('192')).toBe(false);
+      expect(isExplicitLocalTableToken('galaxy-192')).toBe(false);
+
+      // 3. Collision-free storage & URL loading when online galaxy-192, new local-L192, and legacy local-809 all exist
+      const online192 = createInitialGame(2);
+      online192.id = 'galaxy-192';
+      (online192 as any).tableNumber = 192;
+      online192.isLocalGame = false;
+      saveGameState(online192, true);
+
+      const localL192 = createInitialGame(2);
+      localL192.id = 'local-L192';
+      (localL192 as any).tableNumber = 192;
+      localL192.isLocalGame = true;
+      // Save last so local-L192 occupies ACTIVE_GAME_KEY
+      saveGameState(localL192, true);
+
+      const legacyLocal = createInitialGame(2);
+      legacyLocal.id = 'local-809';
+      (legacyLocal as any).tableNumber = 809;
+      legacyLocal.isLocalGame = true;
+      saveGameState(legacyLocal, true);
+
+      const origWindow = (globalThis as any).window;
+      try {
+        // Bare '192' resolves to online galaxy-192 (even when local-L192 is newer / saved alongside it)
+        expect(loadTable('192')?.id).toBe('galaxy-192');
+        expect(loadTable('galaxy-192')?.id).toBe('galaxy-192');
+
+        // Explicit local tokens L192 / local-L192 resolve strictly to local-L192
+        expect(loadTable('L192')?.id).toBe('local-L192');
+        expect(loadTable('l192')?.id).toBe('local-L192');
+        expect(loadTable('local-L192')?.id).toBe('local-L192');
+
+        // Existing legacy local table local-809 remains intact and loadable via both local-809 and L809
+        expect(loadTable('local-809')?.id).toBe('local-809');
+        expect(loadTable('L809')?.id).toBe('local-809');
+
+        // URL query isolation (?table=L192 vs ?table=192)
+        (globalThis as any).window = {
+          location: { search: '?table=L192', pathname: '/' },
+        };
+        expect(loadActiveGameState()?.id).toBe('local-L192');
+
+        (globalThis as any).window = {
+          location: { search: '?table=192&seat=0', pathname: '/' },
+        };
+        expect(loadActiveGameState()?.id).toBe('galaxy-192');
+
+        // 4. UI renders #L192 distinct from #192 and uses text input for L-codes
+        (globalThis as any).window = origWindow;
+        const lobbyHtml = renderToStaticMarkup(
+          React.createElement(LobbyView, {
+            onStartNewGame: () => {},
+            onJoinTable: () => {},
+          })
+        );
+        expect(lobbyHtml).toContain('Table #L192');
+        expect(lobbyHtml).toContain('Table #809');
+
+        const sessionHtml = renderToStaticMarkup(
+          React.createElement(TableSessionModal, {
+            currentState: localL192,
+            onJoinTable: () => {},
+            onNewTable: () => {},
+            onClose: () => {},
+          })
+        );
+        expect(sessionHtml).toContain('Table #L192');
+        expect(sessionHtml).toContain('type="text"');
+      } finally {
+        (globalThis as any).window = origWindow;
+        deleteSavedTable('galaxy-192');
+        deleteSavedTable('local-L192');
+        deleteSavedTable('local-809');
+      }
+    });
   });
 });
 
