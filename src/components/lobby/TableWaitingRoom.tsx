@@ -14,7 +14,13 @@ import {
   deleteSavedTable,
   getSyncChannel,
   leaveTable,
+  persistChatOnlyUpdate,
 } from '../../engine/rules/persistence';
+import {
+  executeAction,
+  getFactionDisplayColor,
+  getPlayerHumanName,
+} from '../../engine/rules/gameReducer';
 import {
   createInitialGame,
   getAvailableFactions,
@@ -56,10 +62,12 @@ import {
   Layers,
   Zap,
   Swords,
+  MessageSquare,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import { PlayerPresenceIcon, isPlayerSeatOnline } from '../common/PlayerPresenceIcon';
+import { GameChatDrawer } from '../layout/GameChatDrawer';
 import {
   translateFactionName,
   translateFactionTrait,
@@ -80,6 +88,13 @@ export interface TableWaitingRoomProps {
   onLeaveTable?: () => void;
   onOpenLogin?: () => void;
   onlineByUserId?: Record<string, boolean>;
+  onSendChatMessage?: (text: string) => void;
+  chatSenderInfo?: {
+    label: string;
+    factionName?: string;
+    color?: string;
+    id?: string;
+  };
 }
 
 export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
@@ -96,6 +111,8 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
   onLeaveTable,
   onOpenLogin,
   onlineByUserId,
+  onSendChatMessage,
+  chatSenderInfo,
 }) => {
   const { language, l } = useLanguage();
   const [copied, setCopied] = useState<boolean>(false);
@@ -118,6 +135,74 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
   const hostMember = (state.members || []).find((m) => m.isCreator) || state.members?.[0];
   const hostName =
     state.creatorUsername || hostMember?.username || hostMember?.name || 'Table Host';
+
+  const resolvedSenderInfo = React.useMemo(() => {
+    if (chatSenderInfo) return chatSenderInfo;
+    if (currentSeat === 'spectator') {
+      const name = currentUser?.username || currentUser?.name || 'Spectator';
+      return {
+        label: `Spectator (${name})`,
+        factionName: 'Spectator',
+        color: '#94a3b8',
+        id: undefined,
+      };
+    }
+    const seatedPlayer =
+      typeof currentSeat === 'number' ? state.players[currentSeat] : undefined;
+    if (seatedPlayer) {
+      const humanName = getPlayerHumanName(
+        seatedPlayer,
+        typeof currentSeat === 'number' ? currentSeat : undefined,
+        state.members,
+        currentUser
+      );
+      const factionName = seatedPlayer.faction?.name || `Seat ${(currentSeat as number) + 1}`;
+      return {
+        label: `${factionName} (${humanName})`,
+        factionName,
+        color: getFactionDisplayColor(seatedPlayer.color, factionName),
+        id: seatedPlayer.id,
+      };
+    }
+    const name = currentUser?.username || currentUser?.name || 'Commander';
+    return {
+      label: `Commander (${name})`,
+      factionName: 'Commander',
+      color: '#38bdf8',
+      id: undefined,
+    };
+  }, [chatSenderInfo, currentSeat, currentUser, state.players, state.members]);
+
+  const handleWaitingRoomSendChat = (text: string) => {
+    if (onSendChatMessage) {
+      onSendChatMessage(text);
+      return;
+    }
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const seatedPlayer =
+      typeof currentSeat === 'number' ? state.players[currentSeat] : undefined;
+    const senderName =
+      currentUser?.username ||
+      currentUser?.name ||
+      (seatedPlayer ? getPlayerHumanName(seatedPlayer, currentSeat as number, state.members, currentUser) : 'Commander');
+    const res = executeAction(state, {
+      type: 'SEND_CHAT',
+      playerId: seatedPlayer?.id || state.players[0]?.id || 'player_1',
+      message: trimmed,
+      senderName,
+      senderFactionName: resolvedSenderInfo.factionName || 'Commander',
+      senderFactionColor: resolvedSenderInfo.color || '#38bdf8',
+    });
+    if (res.success) {
+      persistChatOnlyUpdate(
+        res.newState.id,
+        res.newState.chatMessages || [],
+        Boolean(res.newState.isLocalGame)
+      );
+      onUpdateState?.(res.newState);
+    }
+  };
 
   // Real-time synchronization while in waiting room
   useEffect(() => {
@@ -234,6 +319,8 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
     reconfigured.creatorUserId = state.creatorUserId || currentUser.id;
     reconfigured.creatorUsername = state.creatorUsername || currentUser.username;
     reconfigured.isGameStarted = false;
+    reconfigured.isLocalGame = Boolean(state.isLocalGame);
+    reconfigured.chatMessages = Array.isArray(state.chatMessages) ? [...state.chatMessages] : [];
 
     // Retain valid seated members whose seat is < newPlayerCount
     const validMembers = (state.members || []).filter(
@@ -431,7 +518,7 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_80%,rgba(16,185,129,0.08),transparent_40%)] pointer-events-none" />
 
       {/* Top Header Navigation */}
-      <header className="relative z-10 w-full max-w-4xl flex flex-wrap items-center justify-between border-b border-slate-800 pb-4 mb-6 gap-3">
+      <header className="relative z-10 w-full max-w-7xl flex flex-wrap items-center justify-between border-b border-slate-800 pb-4 mb-6 gap-3">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -519,8 +606,10 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
         </div>
       </header>
 
+      {/* Waiting Room Two-Column Workspace: Table Setup + Side/Top Chat */}
+      <div className="relative z-10 w-full max-w-7xl grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-6 items-start">
       {/* Main Table Staging Card */}
-      <div className="relative z-10 w-full max-w-4xl bg-slate-900/90 border border-slate-800 backdrop-blur-xl rounded-2xl p-5 sm:p-8 shadow-2xl shadow-cyan-950/20 flex flex-col gap-6">
+      <div className="w-full bg-slate-900/90 border border-slate-800 backdrop-blur-xl rounded-2xl p-5 sm:p-8 shadow-2xl shadow-cyan-950/20 flex flex-col gap-6">
         {/* Title & Status */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
           <div className="space-y-1">
@@ -1206,6 +1295,42 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Right Side / Mobile Top Sticky Chat Panel (Pre-Game -> Inherited by In-Game Chat) */}
+      <aside
+        data-testid="waiting-room-chat-section"
+        className="order-first lg:order-none lg:sticky lg:top-6 bg-slate-900/90 border border-slate-800 backdrop-blur-xl rounded-2xl p-4 shadow-2xl shadow-cyan-950/20 flex flex-col gap-3"
+      >
+        <div className="flex flex-col gap-1 border-b border-slate-800/80 pb-2.5">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="w-4 h-4 text-cyan-400 shrink-0" />
+            <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">
+              {l('Waiting Room Chat & Expansion Discussion', '房间讨论与扩展协商')}
+            </h2>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            {l(
+              'Messages carry over into the live game chat once started.',
+              '开局后聊天记录将自动保留至局内牌桌聊天。'
+            )}
+          </span>
+        </div>
+        <GameChatDrawer
+          messages={state.chatMessages || []}
+          onSendMessage={handleWaitingRoomSendChat}
+          currentSenderLabel={resolvedSenderInfo.label}
+          currentSenderFactionName={resolvedSenderInfo.factionName}
+          currentSenderFactionColor={resolvedSenderInfo.color}
+          currentSenderId={resolvedSenderInfo.id}
+          tableId={state.id}
+          tableNumber={tableNumber}
+          players={state.players}
+          members={state.members}
+          inline
+          initialOpen
+        />
+      </aside>
       </div>
 
       {/* ========================================================================= */}

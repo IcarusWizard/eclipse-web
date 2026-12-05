@@ -39064,6 +39064,82 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(boardHtml).toContain('INFLUENCE DISC &amp; UPKEEP TRACK');
       expect(boardHtml).not.toContain('Open Ship Upgrade Designer');
     });
+
+    it('343. enables inline table chat in TableWaitingRoom and inherits chatMessages into live game', async () => {
+      const React = await import('react');
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { TableWaitingRoom } = await import('../../components/lobby/TableWaitingRoom');
+      const { GameChatDrawer } = await import('../../components/layout/GameChatDrawer');
+
+      let game: any = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      game.id = 'galaxy-193';
+      game.tableNumber = 193;
+      game.isGameStarted = false;
+      game.members = [
+        { userId: 'u1', username: 'Alice', name: 'Alice', role: 'user', seat: 0, joinedAt: 1000, isCreator: true },
+        { userId: 'u2', username: 'Bob', name: 'Bob', role: 'user', seat: 1, joinedAt: 1001 },
+      ];
+
+      const chatRes = executeAction(game, {
+        type: 'SEND_CHAT',
+        playerId: game.players[0]!.id,
+        message: 'Should we enable Warped Universe?',
+        senderName: 'Alice',
+        senderFactionName: game.players[0]!.faction.name,
+        senderFactionColor: game.players[0]!.color,
+      });
+      expect(chatRes.success).toBe(true);
+      game = chatRes.newState;
+      expect(game.chatMessages).toHaveLength(1);
+
+      const waitingHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(TableWaitingRoom, {
+            state: game,
+            currentSeat: 1,
+            currentUser: { id: 'u2', username: 'Bob', name: 'Bob', role: 'user', createdAt: 0, lastActiveAt: 0 },
+            onStartGame: () => {},
+            onClaimSeat: () => {},
+            onReturnToLobby: () => {},
+            onSendChatMessage: () => {},
+          })
+        )
+      );
+
+      expect(waitingHtml).toContain('data-testid="waiting-room-chat-section"');
+      expect(waitingHtml).toContain('lg:sticky lg:top-6');
+      expect(waitingHtml).toContain('Waiting Room Chat &amp; Expansion Discussion');
+      expect(waitingHtml).toContain('data-testid="chat-drawer-box"');
+      expect(waitingHtml).toContain('data-testid="chat-input-textarea"');
+      expect(waitingHtml).toContain('Should we enable Warped Universe?');
+      expect(waitingHtml).not.toContain('data-testid="chat-toggle-button"');
+
+      // Transitioning from waiting room to live game preserves all chat messages in GameChatDrawer
+      const startedGame = { ...game, isGameStarted: true };
+      const inGameChatHtml = renderToStaticMarkup(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(GameChatDrawer, {
+            messages: startedGame.chatMessages,
+            onSendMessage: () => {},
+            currentSenderLabel: 'Bob',
+            currentSenderFactionName: startedGame.players[1]!.faction.name,
+            currentSenderFactionColor: startedGame.players[1]!.color,
+            currentSenderId: startedGame.players[1]!.id,
+            tableId: startedGame.id,
+            tableNumber: 193,
+            players: startedGame.players,
+            members: startedGame.members,
+            initialOpen: true,
+          })
+        )
+      );
+      expect(inGameChatHtml).toContain('Should we enable Warped Universe?');
+    });
   });
 });
 

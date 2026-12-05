@@ -3205,8 +3205,8 @@ const AppContent: React.FC = () => {
         Boolean(res.newState.pendingActionConfirmation) &&
         !res.newState.pendingDiplomacyProposal &&
         res.newState.pendingActionConfirmation!.canRevert !== false;
-      if (hasRevertiblePending) {
-        // Persist chat messages without exposing the unconfirmed turn action preview
+      if (hasRevertiblePending || isTableWaitingForPlayers) {
+        // Persist chat messages without overwriting unconfirmed previews or host waiting-room table settings
         persistChatOnlyUpdate(
           res.newState.id,
           res.newState.chatMessages || [],
@@ -4398,9 +4398,17 @@ const AppContent: React.FC = () => {
           }}
           onOpenGallery={() => setIsGalleryOpen(true)}
           onOpenCombatSimulator={() => setIsCombatSimulatorOpen(true)}
-          onUpdateState={(remoteState) => setState(remoteState)}
+          onUpdateState={(remoteState) => {
+            isRemoteSyncRef.current = true;
+            setState((prev) => ({
+              ...remoteState,
+              chatMessages: mergeChatMessages(prev.chatMessages, remoteState.chatMessages),
+            }));
+          }}
           onOpenLogin={() => setIsUserModalOpen(true)}
           onlineByUserId={!state.isLocalGame ? onlineByUserId : undefined}
+          onSendChatMessage={handleSendChatMessage}
+          chatSenderInfo={currentSenderInfo}
         />
         {renderUserLoginModal()}
         <GalacticGalleryModal

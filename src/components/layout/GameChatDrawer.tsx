@@ -80,6 +80,7 @@ interface GameChatDrawerProps {
   members?: any[];
   initialOpen?: boolean;
   embedded?: boolean;
+  inline?: boolean;
 }
 
 const CHAT_READ_STORAGE_PREFIX = 'eclipse_chat_read_v1';
@@ -126,9 +127,10 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
   members,
   initialOpen = false,
   embedded = false,
+  inline = false,
 }) => {
   const { language, l } = useLanguage();
-  const [isOpen, setIsOpen] = useState<boolean>(initialOpen);
+  const [isOpen, setIsOpen] = useState<boolean>(initialOpen || inline);
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [inputText, setInputText] = useState<string>('');
   const storageKey = useMemo(
@@ -289,21 +291,29 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
   return (
     <div
       className={
-        embedded
+        inline
+          ? 'w-full flex flex-col pointer-events-auto'
+          : embedded
           ? 'relative flex flex-col items-end pointer-events-auto'
           : 'fixed bottom-24 md:bottom-4 right-[8.8rem] sm:right-[9.8rem] md:right-[10.5rem] z-20 md:z-30 flex flex-col items-end'
       }
     >
       {/* Chat Drawer Box */}
-      {isOpen && (
+      {(isOpen || inline) && (
         <div
           data-testid="chat-drawer-box"
           className={`${
-            embedded
+            inline
+              ? 'w-full'
+              : embedded
               ? 'fixed bottom-[9.25rem] right-3.5 sm:absolute sm:bottom-full sm:mb-2 sm:right-0'
               : 'mb-2'
           } ${
-            isExpanded
+            inline
+              ? isExpanded
+                ? 'h-[34rem]'
+                : 'h-64 sm:h-72 lg:h-[30rem]'
+              : isExpanded
               ? 'w-[calc(100vw-28px)] sm:w-[28rem] h-[34rem]'
               : 'w-[calc(100vw-28px)] sm:w-80 md:w-96 h-80 sm:h-96'
           } bg-slate-950/95 border border-slate-800 rounded-xl shadow-2xl p-3 flex flex-col backdrop-blur-md transition-all`}
@@ -328,17 +338,19 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
               >
                 {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  markAllRead(messages.length);
-                  setIsOpen(false);
-                }}
-                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition cursor-pointer"
-                title={l('Close Chat', '关闭聊天')}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              {!inline && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    markAllRead(messages.length);
+                    setIsOpen(false);
+                  }}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition cursor-pointer"
+                  title={l('Close Chat', '关闭聊天')}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -495,27 +507,29 @@ export const GameChatDrawer: React.FC<GameChatDrawerProps> = ({
       )}
 
       {/* Toggle Button */}
-      <button
-        type="button"
-        data-testid="chat-toggle-button"
-        onClick={handleToggle}
-        className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-bold shadow-lg transition-all cursor-pointer relative whitespace-nowrap shrink-0"
-        title={l('Table Chat', '牌桌聊天')}
-      >
-        <MessageSquare className="w-4 h-4 text-cyan-400" />
-        <span>{l(`Chat (${messages.length})`, `聊天 (${messages.length})`)}</span>
-        {unreadCount > 0 && !isOpen && (
-          <span
-            data-testid="chat-unread-badge"
-            className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-cyan-500 text-slate-950 text-[10px] font-black tracking-wide shadow-md shadow-cyan-500/50 animate-pulse"
-            title={l(`${unreadCount} new messages`, `${unreadCount} 条新消息`)}
-          >
-            <span>!</span>
-            <span>{unreadCount}</span>
-          </span>
-        )}
-        {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-      </button>
+      {!inline && (
+        <button
+          type="button"
+          data-testid="chat-toggle-button"
+          onClick={handleToggle}
+          className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-bold shadow-lg transition-all cursor-pointer relative whitespace-nowrap shrink-0"
+          title={l('Table Chat', '牌桌聊天')}
+        >
+          <MessageSquare className="w-4 h-4 text-cyan-400" />
+          <span>{l(`Chat (${messages.length})`, `聊天 (${messages.length})`)}</span>
+          {unreadCount > 0 && !isOpen && (
+            <span
+              data-testid="chat-unread-badge"
+              className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-cyan-500 text-slate-950 text-[10px] font-black tracking-wide shadow-md shadow-cyan-500/50 animate-pulse"
+              title={l(`${unreadCount} new messages`, `${unreadCount} 条新消息`)}
+            >
+              <span>!</span>
+              <span>{unreadCount}</span>
+            </span>
+          )}
+          {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+        </button>
+      )}
     </div>
   );
 };
