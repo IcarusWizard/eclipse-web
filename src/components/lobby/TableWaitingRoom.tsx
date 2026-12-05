@@ -62,7 +62,6 @@ import {
   Layers,
   Zap,
   Swords,
-  MessageSquare,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
@@ -1300,22 +1299,8 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
       {/* Right Side / Mobile Top Sticky Chat Panel (Pre-Game -> Inherited by In-Game Chat) */}
       <aside
         data-testid="waiting-room-chat-section"
-        className="order-first lg:order-none lg:sticky lg:top-6 bg-slate-900/90 border border-slate-800 backdrop-blur-xl rounded-2xl p-4 shadow-2xl shadow-cyan-950/20 flex flex-col gap-3"
+        className="order-first lg:order-none lg:sticky lg:top-6 bg-slate-900/90 border border-slate-800 backdrop-blur-xl rounded-2xl p-3 shadow-2xl shadow-cyan-950/20"
       >
-        <div className="flex flex-col gap-1 border-b border-slate-800/80 pb-2.5">
-          <div className="flex items-center gap-2">
-            <MessageSquare className="w-4 h-4 text-cyan-400 shrink-0" />
-            <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-200">
-              {l('Waiting Room Chat & Expansion Discussion', '房间讨论与扩展协商')}
-            </h2>
-          </div>
-          <span className="text-[11px] text-slate-400">
-            {l(
-              'Messages carry over into the live game chat once started.',
-              '开局后聊天记录将自动保留至局内牌桌聊天。'
-            )}
-          </span>
-        </div>
         <GameChatDrawer
           messages={state.chatMessages || []}
           onSendMessage={handleWaitingRoomSendChat}

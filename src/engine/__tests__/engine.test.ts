@@ -39111,7 +39111,9 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
 
       expect(waitingHtml).toContain('data-testid="waiting-room-chat-section"');
       expect(waitingHtml).toContain('lg:sticky lg:top-6');
-      expect(waitingHtml).toContain('Waiting Room Chat &amp; Expansion Discussion');
+      expect(waitingHtml).toContain('Table Chat');
+      expect(waitingHtml).not.toContain('Waiting Room Chat &amp; Expansion Discussion');
+      expect(waitingHtml).not.toContain('Messages carry over into the live game chat');
       expect(waitingHtml).toContain('data-testid="chat-drawer-box"');
       expect(waitingHtml).toContain('data-testid="chat-input-textarea"');
       expect(waitingHtml).toContain('Should we enable Warped Universe?');
