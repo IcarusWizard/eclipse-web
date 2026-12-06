@@ -334,14 +334,24 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className={`hidden sm:inline ${isPassed ? 'text-slate-500 line-through decoration-slate-500/70' : ''}`}>
                     {getPlayerDisplayName(p, { short: true })}
                   </span>
-                  {p.isBot && (
-                    <span
-                      className="text-[9px] px-1 py-0.2 rounded bg-emerald-950/90 border border-emerald-600/70 text-emerald-300 font-bold leading-none shrink-0"
-                      title={l('Terran AI Bot', '人族 AI 托管')}
-                    >
-                      🤖 AI
-                    </span>
-                  )}
+                  {p.isBot && (() => {
+                    const diff = p.botDifficulty || 'normal';
+                    const diffLabel = diff === 'hard' ? l('Hard', '困难') : diff === 'easy' ? l('Easy', '简单') : l('Normal', '普通');
+                    const diffClass =
+                      diff === 'hard'
+                        ? 'bg-rose-950/90 border-rose-500/70 text-rose-300'
+                        : diff === 'easy'
+                        ? 'bg-slate-800/90 border-slate-500/70 text-slate-300'
+                        : 'bg-emerald-950/90 border-emerald-600/70 text-emerald-300';
+                    return (
+                      <span
+                        className={`text-[9px] px-1 py-0.2 rounded border font-bold leading-none shrink-0 ${diffClass}`}
+                        title={l(`AI Bot (${diffLabel})`, `AI 托管（${diffLabel}）`)}
+                      >
+                        🤖 AI · {diffLabel}
+                      </span>
+                    );
+                  })()}
                   {isTraitor && (
                     <span
                       className="text-[10px] leading-none text-rose-300 shrink-0"

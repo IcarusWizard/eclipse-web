@@ -209,14 +209,15 @@ export const BankruptcyModal: React.FC<BankruptcyModalProps> = ({
                     : l('TACTICAL BANKRUPTCY', '战术破产')}
                 </span>
                 <span
-                  className={`text-xs px-2 py-0.5 rounded-full font-mono font-bold ${
+                  className={`text-xs px-2 py-0.5 rounded-full font-mono font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                     simulation.isSolvent
                       ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'
                       : 'bg-rose-500/20 border border-rose-500/40 text-rose-300'
                   }`}
                 >
-                  {l('Projected:', '预计：')}{' '}
-                  {simulation.isSolvent ? l('0 (Solvent)', '0（偿付恢复）') : `-${simulation.projectedDeficit}`} 💰
+                  <span>{l('Projected:', '预计：')}</span>
+                  <span>{simulation.isSolvent ? l('0 (Solvent)', '0（偿付恢复）') : `-${simulation.projectedDeficit}`}</span>
+                  <Coins className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
                 </span>
               </div>
               <p className="text-[11px] text-slate-300">
@@ -289,14 +290,15 @@ export const BankruptcyModal: React.FC<BankruptcyModalProps> = ({
                     : l('Tactical Bankruptcy Required', '需要执行战术破产')}
                 </h2>
                 <span
-                  className={`text-xs px-2 py-0.5 rounded-full font-mono font-bold ${
+                  className={`text-xs px-2 py-0.5 rounded-full font-mono font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                     simulation.isSolvent
                       ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'
                       : 'bg-rose-500/20 border border-rose-500/40 text-rose-300'
                   }`}
                 >
-                  {l('Deficit:', '赤字：')}{' '}
-                  {simulation.isSolvent ? l('0 (Solvent)', '0（偿付恢复）') : `-${simulation.projectedDeficit}`} 💰
+                  <span>{l('Deficit:', '赤字：')}</span>
+                  <span>{simulation.isSolvent ? l('0 (Solvent)', '0（偿付恢复）') : `-${simulation.projectedDeficit}`}</span>
+                  <Coins className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
@@ -322,7 +324,7 @@ export const BankruptcyModal: React.FC<BankruptcyModalProps> = ({
         <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2 shrink-0">
           <div className="flex items-center justify-between text-xs">
             <span className="font-bold text-slate-300 flex items-center gap-1.5">
-              <Coins className="w-4 h-4 text-amber-400" />
+              <Coins className="w-4 h-4 text-yellow-400" />
               <span>{l(`Voluntary Emergency Resource Trade (${matTradeRatio}:1${sciTradeRatio !== matTradeRatio ? ` • ${sciTradeRatio}:1 Sci` : ''})`, `自愿紧急资源交易 (${matTradeRatio}:1${sciTradeRatio !== matTradeRatio ? ` • ${sciTradeRatio}:1 科研` : ''})`)}</span>
             </span>
             <span className="text-[11px] text-slate-400">
@@ -331,75 +333,80 @@ export const BankruptcyModal: React.FC<BankruptcyModalProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {/* Materials Trade Card */}
-            <div className="flex items-center justify-between p-2 rounded-lg bg-orange-950/30 border border-orange-700/50 text-xs">
-              <div>
-                <div className="text-orange-200 font-bold font-mono">
-                  {l(`${matTradeRatio} Mat → +1 💰`, `${matTradeRatio} 材料 → +1 💰`)}
+            {(
+              [
+                {
+                  key: 'materials' as const,
+                  ratio: matTradeRatio,
+                  icon: <Hammer className="w-3.5 h-3.5 text-amber-500 shrink-0" />,
+                  label: l('Mat', '材料'),
+                  avail: simulation.simPlayer.resources.materials,
+                  staged: stagedTrades.materials,
+                  canTrade: canTradeMaterials,
+                  cardClass: 'bg-orange-950/30 border-orange-700/50',
+                  titleClass: 'text-orange-200',
+                  subClass: 'text-orange-400/80',
+                  undoClass: 'bg-orange-900/80 hover:bg-orange-800 text-orange-200',
+                  addClass: 'bg-orange-600 hover:bg-orange-500',
+                },
+                {
+                  key: 'science' as const,
+                  ratio: sciTradeRatio,
+                  icon: <FlaskConical className="w-3.5 h-3.5 text-pink-400 shrink-0" />,
+                  label: l('Sci', '科研'),
+                  avail: simulation.simPlayer.resources.science,
+                  staged: stagedTrades.science,
+                  canTrade: canTradeScience,
+                  cardClass: 'bg-cyan-950/30 border-cyan-700/50',
+                  titleClass: 'text-cyan-200',
+                  subClass: 'text-cyan-400/80',
+                  undoClass: 'bg-cyan-900/80 hover:bg-cyan-800 text-cyan-200',
+                  addClass: 'bg-cyan-600 hover:bg-cyan-500',
+                },
+              ] as const
+            ).map((card) => (
+              <div
+                key={card.key}
+                className={`flex items-center justify-between p-2 rounded-lg border text-xs ${card.cardClass}`}
+              >
+                <div>
+                  <div className={`${card.titleClass} font-bold font-mono flex items-center gap-1`}>
+                    <span>{card.ratio}</span>
+                    {card.icon}
+                    <span>{card.label} → +1</span>
+                    <Coins className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+                  </div>
+                  <div className={`text-[10px] ${card.subClass} font-mono flex items-center gap-1 flex-wrap`}>
+                    <span>{l(`Avail: ${card.avail}`, `可用: ${card.avail}`)}</span>
+                    <span className="inline-flex items-center gap-0.5">
+                      ({l('Staged:', '已暂存:')} +{card.staged}
+                      <Coins className="w-3 h-3 text-yellow-400 shrink-0" />)
+                    </span>
+                  </div>
                 </div>
-                <div className="text-[10px] text-orange-400/80 font-mono">
-                  {l(
-                    `Avail: ${simulation.simPlayer.resources.materials} (Staged: +${stagedTrades.materials} 💰)`,
-                    `可用: ${simulation.simPlayer.resources.materials} (已暂存: +${stagedTrades.materials} 💰)`
+                <div className="flex items-center gap-1">
+                  {card.staged > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleStageTrade(card.key, -1)}
+                      className={`p-1 px-2 rounded ${card.undoClass} text-xs font-bold transition flex items-center gap-0.5`}
+                      title={l('Undo 1 trade', '撤销 1 次交易')}
+                    >
+                      <Undo2 className="w-3 h-3" /> -1
+                    </button>
                   )}
-                </div>
-              </div>
-              <div className="flex items-center gap-1">
-                {stagedTrades.materials > 0 && (
                   <button
                     type="button"
-                    onClick={() => handleStageTrade('materials', -1)}
-                    className="p-1 px-2 rounded bg-orange-900/80 hover:bg-orange-800 text-orange-200 text-xs font-bold transition flex items-center gap-0.5"
-                    title={l('Undo 1 trade', '撤销 1 次交易')}
+                    disabled={!card.canTrade}
+                    onClick={() => handleStageTrade(card.key, 1)}
+                    className={`px-2.5 py-1 rounded ${card.addClass} disabled:opacity-30 disabled:pointer-events-none text-white font-bold text-xs transition inline-flex items-center gap-1`}
                   >
-                    <Undo2 className="w-3 h-3" /> -1
+                    <span>+1</span>
+                    <Coins className="w-3.5 h-3.5 text-yellow-300 shrink-0" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  disabled={!canTradeMaterials}
-                  onClick={() => handleStageTrade('materials', 1)}
-                  className="px-2.5 py-1 rounded bg-orange-600 hover:bg-orange-500 disabled:opacity-30 disabled:pointer-events-none text-white font-bold text-xs transition"
-                >
-                  +1 💰
-                </button>
-              </div>
-            </div>
-
-            {/* Science Trade Card */}
-            <div className="flex items-center justify-between p-2 rounded-lg bg-cyan-950/30 border border-cyan-700/50 text-xs">
-              <div>
-                <div className="text-cyan-200 font-bold font-mono">
-                  {l(`${sciTradeRatio} Sci → +1 💰`, `${sciTradeRatio} 科研 → +1 💰`)}
-                </div>
-                <div className="text-[10px] text-cyan-400/80 font-mono">
-                  {l(
-                    `Avail: ${simulation.simPlayer.resources.science} (Staged: +${stagedTrades.science} 💰)`,
-                    `可用: ${simulation.simPlayer.resources.science} (已暂存: +${stagedTrades.science} 💰)`
-                  )}
                 </div>
               </div>
-              <div className="flex items-center gap-1">
-                {stagedTrades.science > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleStageTrade('science', -1)}
-                    className="p-1 px-2 rounded bg-cyan-900/80 hover:bg-cyan-800 text-cyan-200 text-xs font-bold transition flex items-center gap-0.5"
-                    title={l('Undo 1 trade', '撤销 1 次交易')}
-                  >
-                    <Undo2 className="w-3 h-3" /> -1
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={!canTradeScience}
-                  onClick={() => handleStageTrade('science', 1)}
-                  className="px-2.5 py-1 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-30 disabled:pointer-events-none text-white font-bold text-xs transition"
-                >
-                  +1 💰
-                </button>
-              </div>
-            </div>
+            ))}
           </div>
         </div>
 
@@ -410,8 +417,10 @@ export const BankruptcyModal: React.FC<BankruptcyModalProps> = ({
               <ShieldAlert className="w-4 h-4" />
               <span>{l('Select Sectors to Abandon', '选择要弃置的星区')}</span>
             </span>
-            <span className="text-[11px] font-mono text-emerald-400">
-              {l(`Next Disc Saves: +${nextUpkeepSavings} 💰 Upkeep`, `下一个圆片可节省：+${nextUpkeepSavings} 💰 维护费`)}
+            <span className="text-[11px] font-mono text-emerald-400 inline-flex items-center gap-1 whitespace-nowrap">
+              <span>{l('Next Disc Saves:', '下一个圆片可节省：')} +{nextUpkeepSavings}</span>
+              <Coins className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+              <span>{l('Upkeep', '维护费')}</span>
             </span>
           </div>
           <p className="text-[11px] text-slate-300">
@@ -601,7 +610,7 @@ export const BankruptcyModal: React.FC<BankruptcyModalProps> = ({
                                         : 'bg-slate-800 text-slate-400 hover:text-slate-200 cursor-pointer'
                                     }`}
                                   >
-                                    <Coins className={`w-3 h-3 ${chosen === 'money' ? 'text-slate-950' : 'text-amber-400'}`} />
+                                    <Coins className={`w-3 h-3 ${chosen === 'money' ? 'text-slate-950' : 'text-yellow-400'}`} />
                                     <span>{l('Money', '信用点')}</span>
                                     {usedByTrack.money >= 11 ? <span>(11/11)</span> : null}
                                   </button>
@@ -667,8 +676,10 @@ export const BankruptcyModal: React.FC<BankruptcyModalProps> = ({
         <div className="pt-3 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <span>{l('Staged Plan:', '暂存方案：')}</span>
-            <span className="font-mono font-bold text-amber-300">
-              {l(`+${stagedTrades.materials + stagedTrades.science} 💰 Trades`, `+${stagedTrades.materials + stagedTrades.science} 💰 交易`)}
+            <span className="font-mono font-bold text-amber-300 inline-flex items-center gap-1">
+              +{stagedTrades.materials + stagedTrades.science}
+              <Coins className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+              <span>{l('Trades', '交易')}</span>
             </span>
             <span>•</span>
             <span className="font-mono font-bold text-rose-300">
@@ -702,9 +713,14 @@ export const BankruptcyModal: React.FC<BankruptcyModalProps> = ({
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>
-                {simulation.isSolvent
-                  ? l('Confirm & Restore Solvency', '确认并恢复偿付')
-                  : l(`Deficit Remaining (-${simulation.projectedDeficit} 💰)`, `仍有赤字 (-${simulation.projectedDeficit} 💰)`)}
+                {simulation.isSolvent ? (
+                  l('Confirm & Restore Solvency', '确认并恢复偿付')
+                ) : (
+                  <span className="inline-flex items-center gap-1">
+                    <span>{l('Deficit Remaining', '仍有赤字')} (-{simulation.projectedDeficit}</span>
+                    <Coins className="w-3.5 h-3.5 text-yellow-300 shrink-0" />)
+                  </span>
+                )}
               </span>
             </button>
           </div>

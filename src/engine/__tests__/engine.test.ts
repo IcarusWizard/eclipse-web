@@ -26221,6 +26221,19 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(responseHtml).toContain('Minimize to inspect the galaxy map');
       expect(responseHtml).toContain('Decline Proposal');
       expect(responseHtml).toContain('Accept Proposal');
+      expect(responseHtml).not.toContain('💰');
+      expect(responseHtml).not.toContain('🔬');
+      expect(responseHtml).not.toContain('🔨');
+      expect(responseHtml).toContain('lucide-coins');
+      expect(responseHtml).toContain('lucide-flask-conical');
+      expect(responseHtml).toContain('lucide-hammer');
+
+      const { readFileSync } = await import('fs');
+      const { resolve } = await import('path');
+      const diplomacySrc = readFileSync(resolve(__dirname, '../../components/diplomacy/DiplomacyModal.tsx'), 'utf-8');
+      expect(diplomacySrc).not.toContain('💰');
+      expect(diplomacySrc).not.toContain('🔬');
+      expect(diplomacySrc).not.toContain('🔨');
 
       // Once target responds, pendingDiplomacyProposal clears and p1 can pass normally
       const acceptRes = executeAction(proposeRes.newState, {
@@ -29407,6 +29420,21 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(html).toContain('data-testid="bankruptcy-return-money-p_318_orb"');
       expect(html).toContain('data-testid="bankruptcy-return-science-p_318_orb"');
       expect(html).not.toContain('data-testid="bankruptcy-return-material-p_318_orb"');
+
+      // Standard Lucide SVG resource icons instead of raw emojis (💰, 🔬, 🔨)
+      expect(html).not.toContain('💰');
+      expect(html).not.toContain('🔬');
+      expect(html).not.toContain('🔨');
+      expect(html).toContain('lucide-coins');
+      expect(html).toContain('lucide-flask-conical');
+      expect(html).toContain('lucide-hammer');
+
+      const { readFileSync } = await import('fs');
+      const { resolve } = await import('path');
+      const bankruptcySrc = readFileSync(resolve(__dirname, '../../components/actions/BankruptcyModal.tsx'), 'utf-8');
+      expect(bankruptcySrc).not.toContain('💰');
+      expect(bankruptcySrc).not.toContain('🔬');
+      expect(bankruptcySrc).not.toContain('🔨');
 
       // Backend ABANDON_SECTOR_BANKRUPTCY returns Wild cube to chosen Material track
       const res = executeAction(game, {
@@ -39143,7 +39171,888 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(inGameChatHtml).toContain('Should we enable Warped Universe?');
     });
   });
+
+  describe('194. Normal Level AI Bot', () => {
+    it('344. defaults local bot seats to normal difficulty, preserves botDifficulty across DRAFT_FACTION, and supports difficultyOverride', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { executeAction } = await import('../rules/gameReducer');
+      const { computeBotAction, computeEasyBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+      expect(game.players[0]!.isBot).toBe(true);
+      expect(game.players[0]!.botDifficulty).toBe('normal');
+      expect(game.players[1]!.isBot).toBeUndefined();
+
+      const draftGame = createInitialGame(2, undefined, [], undefined, true, [true, true]);
+      draftGame.players[1]!.botDifficulty = 'easy';
+      const firstId = draftGame.factionDraft!.draftOrder[draftGame.factionDraft!.currentDraftIndex]!;
+      const pick = computeBotAction(draftGame, firstId)!;
+      expect(pick.type).toBe('DRAFT_FACTION');
+      const dRes = executeAction(draftGame, pick);
+      expect(dRes.success).toBe(true);
+      const draftedPlayer = dRes.newState.players.find((p) => p.id === firstId)!;
+      expect(draftedPlayer.isBot).toBe(true);
+      expect(draftedPlayer.botDifficulty).toBe(firstId === draftGame.players[0]!.id ? 'normal' : 'easy');
+
+      // Ensure explicit difficultyOverride can invoke Easy bot cleanly
+      const easyAct = computeEasyBotAction(game, game.players[0]!.id);
+      const overrideAct = computeBotAction(game, game.players[0]!.id, 'easy');
+      expect(easyAct).not.toBeNull();
+      expect(overrideAct?.type).toBe(easyAct?.type);
+    });
+
+    it('345. uses proactive TRADE strictly to unlock a high-value Monolith BUILD without TRADE-looping', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { ALL_TECH_CATALOG } = await import('../rules/techData');
+      const { getBaseBuildItemCost } = await import('../rules/shipValidation');
+      const { executeAction, validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+      const bot = game.players[0]!;
+      const monoTech = ALL_TECH_CATALOG.find((t) => t.id === 'monolith')!;
+      bot.techTrack.researched.push({ ...monoTech, placedTrack: 'nano' });
+      bot.techTrack.nanoCount += 1;
+
+      const monoCost = getBaseBuildItemCost(bot, 'monolith');
+      game.round = 8;
+      game.maxRounds = 8;
+      bot.influenceTrack.discsOnTrack = 8;
+      bot.colonyShips.ready = 0;
+      bot.resources.money = 16;
+      bot.resources.science = 0;
+      bot.resources.materials = monoCost - 1;
+      game.techSupply = [];
+      game.sectorDecks.ring1 = [];
+      game.sectorDecks.ring2 = [];
+      game.sectorDecks.ring3 = [];
+
+      const tradeAct = computeBotAction(game, bot.id, 'normal');
+      expect(tradeAct?.type).toBe('TRADE');
+      if (tradeAct?.type === 'TRADE') {
+        expect(tradeAct.toResource).toBe('materials');
+      }
+      expect(validateAction(game, tradeAct!).valid).toBe(true);
+
+      const afterTrade = executeAction(game, tradeAct!).newState;
+      const followUp = computeBotAction(afterTrade, bot.id, 'normal');
+      expect(followUp?.type).toBe('BUILD');
+      if (followUp?.type === 'BUILD') {
+        expect(followUp.items.some((i) => i.itemType === 'monolith')).toBe(true);
+      }
+    });
+
+    it('346. recycles weak empty sector influence discs via INFLUENCE to claim rich connected sectors', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+      const bot = game.players[0]!;
+      const home = game.sectors.find((s) => s.discOwner === bot.id)!;
+      // Clear home ships and colony options so INFLUENCE swap stands out cleanly
+      home.ships = [];
+      bot.colonyShips.ready = 0;
+      bot.resources.science = 0;
+      bot.resources.materials = 0;
+      bot.resources.money = 22;
+      bot.influenceTrack.discsOnTrack = 2;
+      game.techSupply = [];
+      game.sectorDecks.ring1 = [];
+      game.sectorDecks.ring2 = [];
+      game.sectorDecks.ring3 = [];
+
+      const weakSec = {
+        id: 'sec_weak_empty',
+        sectorNumber: 391,
+        ring: 3 as const,
+        coord: { q: home.coord.q + 1, r: home.coord.r },
+        rotation: 0,
+        wormholes: [true, true, true, true, true, true],
+        planets: [],
+        victoryPoints: 1,
+        hasArtifact: false,
+        hasDiscovery: false,
+        ancientsCount: 0,
+        discOwner: bot.id,
+        ships: [],
+      };
+      const richSec = {
+        id: 'sec_rich_claimable',
+        sectorNumber: 291,
+        ring: 2 as const,
+        coord: { q: home.coord.q, r: home.coord.r + 1 },
+        rotation: 0,
+        wormholes: [true, true, true, true, true, true],
+        planets: [
+          { id: 'p_r1', resource: 'money' as const, isAdvanced: false },
+          { id: 'p_r2', resource: 'material' as const, isAdvanced: false },
+        ],
+        victoryPoints: 3,
+        hasArtifact: true,
+        hasDiscovery: false,
+        ancientsCount: 0,
+        ships: [],
+      };
+      home.wormholes = [true, true, true, true, true, true];
+      game.sectors.push(weakSec as any, richSec as any);
+
+      const act = computeBotAction(game, bot.id, 'normal');
+      expect(act?.type).toBe('INFLUENCE');
+      if (act?.type === 'INFLUENCE') {
+        expect(act.abandonSectors).toContain('sec_weak_empty');
+        expect(act.claimSectors).toContain('sec_rich_claimable');
+      }
+      expect(validateAction(game, act!).valid).toBe(true);
+    });
+
+    it('347. retreats hopeless battles during regular combat and assigns hits shield-aware', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { SHIP_PARTS } = await import('../rules/partData');
+      const { validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      // Part A: Hopeless 1 Cruiser vs GCDS in Round 2 -> retreat to controlled safe sector
+      const retreatGame = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+      const bot = retreatGame.players[0]!;
+      const home = retreatGame.sectors.find((s) => s.discOwner === bot.id)!;
+      home.wormholes = [true, true, true, true, true, true];
+      const center = retreatGame.sectors.find((s) => s.sectorNumber === 1 || (s.coord.q === 0 && s.coord.r === 0))!;
+      center.wormholes = [true, true, true, true, true, true];
+      center.coord = { q: home.coord.q + 1, r: home.coord.r };
+      center.ships.push({ id: 'cruiser_retreat_1', ownerId: bot.id, type: 'cruiser', damage: 0 });
+      retreatGame.round = 2;
+      retreatGame.phase = 'COMBAT_PHASE';
+      retreatGame.activeCombat = {
+        sectorId: center.id,
+        attackerOwnerId: bot.id,
+        defenderOwnerId: 'gcds',
+        roundNumber: 1,
+        stage: 'regular',
+        initiativeOrder: [],
+        currentTurnIndex: 0,
+        lastRolls: [],
+        retreatDeclared: {},
+        participatingPlayerIds: [bot.id, 'gcds'],
+      };
+
+      const retreatAct = computeBotAction(retreatGame, bot.id, 'normal');
+      expect(retreatAct?.type).toBe('RESOLVE_COMBAT_STEP');
+      if (retreatAct?.type === 'RESOLVE_COMBAT_STEP') {
+        expect(retreatAct.retreatShipIds).toContain('cruiser_retreat_1');
+        expect(retreatAct.retreatDestinationSectorId).toBe(home.id);
+      }
+      expect(validateAction(retreatGame, retreatAct!).valid).toBe(true);
+
+      // Part B: Shield-aware damage assignment (roll 5 only hits unshielded ship; roll 6 hits shielded ship)
+      const dmgGame = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+      const attacker = dmgGame.players[0]!;
+      const defender = dmgGame.players[1]!;
+      // Give defender Cruiser a Phase Shield (-2 to enemy hit rolls) and Interceptor 0 shields
+      defender.blueprints.cruiser!.slots[0] = SHIP_PARTS.phase_shield!;
+      const battleSec = dmgGame.sectors[0]!;
+      battleSec.ships = [
+        { id: 'att_cruiser_1', ownerId: attacker.id, type: 'cruiser', damage: 0 },
+        { id: 'def_shielded_cruiser', ownerId: defender.id, type: 'cruiser', damage: 1 }, // 1 HP left, -2 shield (base cruiser hull 1 + 0 hull = 1; or give improved_hull -> 1 left)
+        { id: 'def_unshielded_int', ownerId: defender.id, type: 'interceptor', damage: 0 }, // 1 HP left, 0 shield
+      ];
+      defender.blueprints.cruiser!.slots[1] = SHIP_PARTS.improved_hull!;
+      battleSec.ships[1]!.damage = 2; // maxHull = 1 + 2 = 3, remaining = 1 HP
+      dmgGame.phase = 'COMBAT_PHASE';
+      dmgGame.activeCombat = {
+        sectorId: battleSec.id,
+        attackerOwnerId: attacker.id,
+        defenderOwnerId: defender.id,
+        roundNumber: 1,
+        stage: 'regular',
+        initiativeOrder: [],
+        currentTurnIndex: 0,
+        lastRolls: [],
+        retreatDeclared: {},
+        participatingPlayerIds: [attacker.id, defender.id],
+        pendingDamageAssignment: {
+          attackerOwnerId: attacker.id,
+          attackerShipType: 'cruiser',
+          attackerShipIds: ['att_cruiser_1'],
+          computerBonus: 1,
+          isMissile: false,
+          rolls: [
+            { shipId: 'att_cruiser_1', shipOwner: attacker.id, dieColor: 'yellow', roll: 5, modifiedRoll: 6, isHit: true, damage: 1 },
+            { shipId: 'att_cruiser_1', shipOwner: attacker.id, dieColor: 'yellow', roll: 6, modifiedRoll: 7, isHit: true, damage: 1 },
+          ],
+        },
+      };
+
+      const dmgAct = computeBotAction(dmgGame, attacker.id, 'normal');
+      expect(dmgAct?.type).toBe('RESOLVE_COMBAT_STEP');
+      if (dmgAct?.type === 'RESOLVE_COMBAT_STEP') {
+        expect(dmgAct.damageAssignments).toBeDefined();
+        const assign0 = dmgAct.damageAssignments!.find((a) => a.rollIndex === 0);
+        const assign1 = dmgAct.damageAssignments!.find((a) => a.rollIndex === 1);
+        expect(assign0?.targetShipId).toBe('def_unshielded_int');
+        expect(assign1?.targetShipId).toBe('def_shielded_cruiser');
+      }
+      expect(validateAction(dmgGame, dmgAct!).valid).toBe(true);
+    });
+
+    it('348. uses The Sentinels Favour of the Fates reroll on missed high-damage combat die', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(2, ['the_sentinels', 'terran_federation'], [], undefined, false, [true, false]);
+      const sentinel = game.players[0]!;
+      const defender = game.players[1]!;
+      const battleSec = game.sectors[0]!;
+      battleSec.ships = [
+        { id: 'sent_sb_1', ownerId: sentinel.id, type: 'starbase', damage: 0 },
+        { id: 'def_int_1', ownerId: defender.id, type: 'interceptor', damage: 0 },
+      ];
+      game.phase = 'COMBAT_PHASE';
+      game.activeCombat = {
+        sectorId: battleSec.id,
+        attackerOwnerId: sentinel.id,
+        defenderOwnerId: defender.id,
+        roundNumber: 1,
+        stage: 'regular',
+        initiativeOrder: [],
+        currentTurnIndex: 0,
+        lastRolls: [],
+        retreatDeclared: {},
+        participatingPlayerIds: [sentinel.id, defender.id],
+        pendingDamageAssignment: {
+          attackerOwnerId: sentinel.id,
+          attackerShipType: 'starbase',
+          attackerShipIds: ['sent_sb_1'],
+          computerBonus: 1,
+          isMissile: false,
+          rolls: [
+            { shipId: 'sent_sb_1', shipOwner: sentinel.id, dieColor: 'orange', roll: 2, modifiedRoll: 3, isHit: false, damage: 2 },
+            { shipId: 'sent_sb_1', shipOwner: sentinel.id, dieColor: 'yellow', roll: 6, modifiedRoll: 7, isHit: true, damage: 1 },
+          ],
+        },
+      };
+
+      const act = computeBotAction(game, sentinel.id, 'normal');
+      expect(act?.type).toBe('REROLL_COMBAT_DIE');
+      if (act?.type === 'REROLL_COMBAT_DIE') {
+        expect(act.rollIndex).toBe(0);
+      }
+      expect(validateAction(game, act!).valid).toBe(true);
+    });
+
+    it('349. pivots to +2 VP Discovery and VP Monolith/Tech decisions in Round 8 endgame', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+      const bot = game.players[0]!;
+      const home = game.sectors.find((s) => s.discOwner === bot.id)!;
+      game.round = 8;
+      game.maxRounds = 8;
+      game.pendingDiscovery = {
+        sectorId: home.id,
+        playerId: bot.id,
+        discovery: {
+          id: 'disc_test_res',
+          name: 'Ancient Cache',
+          description: '+3 Materials',
+          immediateReward: { materials: 3, money: 2 },
+        },
+      };
+
+      const act = computeBotAction(game, bot.id, 'normal');
+      expect(act?.type).toBe('DISCOVERY_CHOICE');
+      if (act?.type === 'DISCOVERY_CHOICE') {
+        expect(act.keepForVictoryPoints).toBe(true);
+      }
+      expect(validateAction(game, act!).valid).toBe(true);
+    });
+  });
+
+  describe('195. Hard Level AI Bot', () => {
+    it('350. sets hard botDifficulty via createInitialGame, preserves across DRAFT_FACTION, routes computeBotAction, and renders Hard AI badges', async () => {
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { Header } = await import('../../components/layout/Header');
+      const { PlayerBoard } = await import('../../components/dashboard/PlayerBoard');
+      const { createInitialGame } = await import('../rules/setup');
+      const { executeAction } = await import('../rules/gameReducer');
+      const { computeBotAction, computeHardBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(
+        2,
+        ['terran_directorate', 'terran_federation'],
+        [],
+        undefined,
+        false,
+        [true, false],
+        ['hard', undefined]
+      );
+      expect(game.players[0]!.isBot).toBe(true);
+      expect(game.players[0]!.botDifficulty).toBe('hard');
+
+      const draftGame = createInitialGame(2, undefined, [], undefined, true, [true, true], ['hard', 'easy']);
+      const firstId = draftGame.factionDraft!.draftOrder[draftGame.factionDraft!.currentDraftIndex]!;
+      const draftPick = computeBotAction(draftGame, firstId)!;
+      expect(draftPick.type).toBe('DRAFT_FACTION');
+      const drafted = executeAction(draftGame, draftPick).newState.players.find((p) => p.id === firstId)!;
+      expect(drafted.botDifficulty).toBe(firstId === draftGame.players[0]!.id ? 'hard' : 'easy');
+
+      const hardDirect = computeHardBotAction(game, game.players[0]!.id);
+      const routedAct = computeBotAction(game, game.players[0]!.id, 'hard');
+      expect(hardDirect).not.toBeNull();
+      expect(routedAct?.type).toBe(hardDirect?.type);
+
+      const headerHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(Header, {
+            state: game,
+            currentUser: { id: 'u1', username: 'testuser', name: 'Test User', role: 'guest', createdAt: 0, lastActiveAt: 0 },
+            currentSeat: 'all',
+            selectedViewIndex: 0,
+            onSelectActiveViewPlayer: () => {},
+            onNewGame: () => {},
+            onOpenGallery: () => {},
+          })
+        )
+      );
+      expect(headerHtml).toContain('🤖 AI');
+      expect(headerHtml).toContain('Hard');
+
+      const boardHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(PlayerBoard, {
+            player: game.players[0]!,
+            isActive: false,
+            sectors: game.sectors,
+            allPlayers: game.players,
+            onOpenBlueprints: () => {},
+            onOpenTechMarket: () => {},
+            onOpenTrade: () => {},
+          })
+        )
+      );
+      expect(boardHtml).toContain('🤖 AI');
+      expect(boardHtml).toContain('Hard');
+    });
+
+    it('351. plans 2-ply TRADE -> BUILD(Monolith) in late game without TRADE-looping', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { ALL_TECH_CATALOG } = await import('../rules/techData');
+      const { getBaseBuildItemCost } = await import('../rules/shipValidation');
+      const { executeAction, validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false], ['hard', undefined]);
+      const bot = game.players[0]!;
+      const monoTech = ALL_TECH_CATALOG.find((t) => t.id === 'monolith')!;
+      bot.techTrack.researched.push({ ...monoTech, placedTrack: 'nano' });
+      bot.techTrack.nanoCount += 1;
+
+      const monoCost = getBaseBuildItemCost(bot, 'monolith');
+      game.round = 8;
+      game.maxRounds = 8;
+      bot.influenceTrack.discsOnTrack = 8;
+      bot.colonyShips.ready = 0;
+      bot.resources.money = 16;
+      bot.resources.science = 0;
+      bot.resources.materials = monoCost - 1;
+      game.techSupply = [];
+      game.sectorDecks.ring1 = [];
+      game.sectorDecks.ring2 = [];
+      game.sectorDecks.ring3 = [];
+
+      const act1 = computeBotAction(game, bot.id, 'hard');
+      expect(act1?.type).toBe('TRADE');
+      if (act1?.type === 'TRADE') {
+        expect(act1.toResource).toBe('materials');
+      }
+      expect(validateAction(game, act1!).valid).toBe(true);
+
+      const afterTrade = executeAction(game, act1!).newState;
+      const act2 = computeBotAction(afterTrade, bot.id, 'hard');
+      expect(act2?.type).toBe('BUILD');
+      if (act2?.type === 'BUILD') {
+        expect(act2.items.some((i) => i.itemType === 'monolith')).toBe(true);
+      }
+    });
+
+    it('352. proactively proposes 4P Ambassador diplomacy with connected non-leader and does not re-propose same round after decline', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { executeAction, validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(
+        4,
+        ['terran_directorate', 'terran_federation', 'terran_conglomerate', 'terran_republic'],
+        [],
+        undefined,
+        false,
+        [true, false, false, false],
+        ['hard']
+      );
+      game.round = 3;
+      const bot = game.players[0]!;
+      const target = game.players[1]!;
+      const p2Home = game.sectors.find((s) => s.discOwner === target.id)!;
+      const botHome = game.sectors.find((s) => s.discOwner === bot.id)!;
+      // Place bot & target adjacent with aligned wormholes and no ships in each other's hexes
+      p2Home.coord = { q: botHome.coord.q + 1, r: botHome.coord.r };
+      botHome.wormholes = [true, true, true, true, true, true];
+      p2Home.wormholes = [true, true, true, true, true, true];
+      botHome.ships = [];
+      p2Home.ships = [];
+      bot.colonyShips.ready = 0;
+
+      const dipAct = computeBotAction(game, bot.id, 'hard');
+      expect(dipAct?.type).toBe('PROPOSE_DIPLOMACY');
+      if (dipAct?.type === 'PROPOSE_DIPLOMACY') {
+        expect(dipAct.targetPlayerId).toBe(target.id);
+      }
+      expect(validateAction(game, dipAct!).valid).toBe(true);
+
+      const afterPropose = executeAction(game, dipAct!).newState;
+      const afterDecline = executeAction(afterPropose, {
+        type: 'RESPOND_DIPLOMACY',
+        playerId: target.id,
+        accept: false,
+      }).newState;
+
+      // Make sure no other player happens to be connected & eligible so we verify anti-loop against `target`
+      afterDecline.players[2]!.influenceTrack.discsOnTrack = 0;
+      afterDecline.sectors.forEach((s) => {
+        if (s.discOwner === afterDecline.players[2]!.id || s.discOwner === afterDecline.players[3]!.id) {
+          s.wormholes = [false, false, false, false, false, false];
+        }
+      });
+
+      const nextAct = computeBotAction(afterDecline, bot.id, 'hard');
+      expect(nextAct).not.toBeNull();
+      expect(nextAct?.type).not.toBe('PROPOSE_DIPLOMACY');
+    });
+
+    it('353. uses exact combinatorial damage assignment to kill all 3 mixed-shield enemy ships cleanly', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { SHIP_PARTS } = await import('../rules/partData');
+      const { validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false], ['hard', undefined]);
+      const attacker = game.players[0]!;
+      const defender = game.players[1]!;
+      // Cruiser A has Phase Shield (-2 to hit) and 2 remaining HP (1 base + 2 improved hull - 1 damage = 2 HP)
+      defender.blueprints.cruiser!.slots[0] = SHIP_PARTS.phase_shield!;
+      defender.blueprints.cruiser!.slots[1] = SHIP_PARTS.improved_hull!;
+      const battleSec = game.sectors[0]!;
+      battleSec.ships = [
+        { id: 'hard_att_1', ownerId: attacker.id, type: 'cruiser', damage: 0 },
+        { id: 'def_cruiser_a', ownerId: defender.id, type: 'cruiser', damage: 1 },
+        { id: 'def_int_b', ownerId: defender.id, type: 'interceptor', damage: 0 },
+        { id: 'def_int_c', ownerId: defender.id, type: 'interceptor', damage: 0 },
+      ];
+      game.phase = 'COMBAT_PHASE';
+      game.activeCombat = {
+        sectorId: battleSec.id,
+        attackerOwnerId: attacker.id,
+        defenderOwnerId: defender.id,
+        roundNumber: 1,
+        stage: 'regular',
+        initiativeOrder: [],
+        currentTurnIndex: 0,
+        lastRolls: [],
+        retreatDeclared: {},
+        participatingPlayerIds: [attacker.id, defender.id],
+        pendingDamageAssignment: {
+          attackerOwnerId: attacker.id,
+          attackerShipType: 'cruiser',
+          attackerShipIds: ['hard_att_1'],
+          computerBonus: 1,
+          isMissile: false,
+          rolls: [
+            { shipId: 'hard_att_1', shipOwner: attacker.id, dieColor: 'orange', roll: 5, modifiedRoll: 6, isHit: true, damage: 2 },
+            { shipId: 'hard_att_1', shipOwner: attacker.id, dieColor: 'orange', roll: 6, modifiedRoll: 7, isHit: true, damage: 2 },
+            { shipId: 'hard_att_1', shipOwner: attacker.id, dieColor: 'yellow', roll: 5, modifiedRoll: 6, isHit: true, damage: 1 },
+          ],
+        },
+      };
+
+      const act = computeBotAction(game, attacker.id, 'hard');
+      expect(act?.type).toBe('RESOLVE_COMBAT_STEP');
+      if (act?.type === 'RESOLVE_COMBAT_STEP') {
+        expect(act.damageAssignments).toBeDefined();
+        const r0 = act.damageAssignments!.find((a) => a.rollIndex === 0)?.targetShipId;
+        const r1 = act.damageAssignments!.find((a) => a.rollIndex === 1)?.targetShipId;
+        const r2 = act.damageAssignments!.find((a) => a.rollIndex === 2)?.targetShipId;
+        // Natural 6 must kill Cruiser A; both 5s kill the two distinct unshielded Interceptors B and C
+        expect(r1).toBe('def_cruiser_a');
+        expect(new Set([r0, r2])).toEqual(new Set(['def_int_b', 'def_int_c']));
+      }
+      expect(validateAction(game, act!).valid).toBe(true);
+    });
+
+    it('354. prioritizes leader-bashing by attacking the VP leader sector over an identical trailing player sector in Round 8', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(
+        4,
+        ['terran_directorate', 'terran_federation', 'terran_conglomerate', 'terran_republic'],
+        [],
+        undefined,
+        false,
+        [true, false, false, false],
+        ['hard']
+      );
+      game.round = 8;
+      game.maxRounds = 8;
+      const bot = game.players[0]!;
+      const leader = game.players[1]!;
+      const trailer = game.players[2]!;
+
+      // Make `leader` clearly lead in VP (+10 VP from discovery tiles)
+      leader.keptDiscoveryTiles = Array.from({ length: 5 }, (_, i) => ({
+        id: `d_lead_${i}`,
+        name: 'VP Tile',
+        description: '2 VP',
+      }));
+      trailer.keptDiscoveryTiles = [];
+
+      const botHome = game.sectors.find((s) => s.discOwner === bot.id)!;
+      botHome.wormholes = [true, true, true, true, true, true];
+      botHome.ships = [
+        { id: 'hard_cruiser_lb_1', ownerId: bot.id, type: 'cruiser', damage: 0 },
+      ];
+      bot.colonyShips.ready = 0;
+      bot.resources.money = 14;
+      bot.resources.science = 0;
+      bot.resources.materials = 0;
+      bot.influenceTrack.discsOnTrack = 8;
+      game.techSupply = [];
+      game.sectorDecks.ring1 = [];
+      game.sectorDecks.ring2 = [];
+      game.sectorDecks.ring3 = [];
+
+      // Disconnect normal starting sectors so only our two symmetric test targets are reachable
+      game.sectors.forEach((s) => {
+        if (s.id !== botHome.id) {
+          s.wormholes = [false, false, false, false, false, false];
+        }
+      });
+
+      const secLeader = {
+        id: 'sec_leader_target',
+        sectorNumber: 292,
+        ring: 2 as const,
+        coord: { q: botHome.coord.q + 1, r: botHome.coord.r },
+        rotation: 0,
+        wormholes: [true, true, true, true, true, true],
+        planets: [],
+        victoryPoints: 3,
+        hasArtifact: false,
+        hasDiscovery: false,
+        ancientsCount: 0,
+        discOwner: leader.id,
+        ships: [],
+      };
+      const secTrailer = {
+        id: 'sec_trailer_target',
+        sectorNumber: 293,
+        ring: 2 as const,
+        coord: { q: botHome.coord.q, r: botHome.coord.r + 1 },
+        rotation: 0,
+        wormholes: [true, true, true, true, true, true],
+        planets: [],
+        victoryPoints: 3,
+        hasArtifact: false,
+        hasDiscovery: false,
+        ancientsCount: 0,
+        discOwner: trailer.id,
+        ships: [],
+      };
+      game.sectors.push(secLeader as any, secTrailer as any);
+
+      const act = computeBotAction(game, bot.id, 'hard');
+      expect(act?.type).toBe('MOVE');
+      if (act?.type === 'MOVE') {
+        expect(act.moves[0]?.toSectorId).toBe('sec_leader_target');
+      }
+      expect(validateAction(game, act!).valid).toBe(true);
+    });
+
+    it('355. activates a free Pulsar action when discsOnTrack is 0 to construct a Round 8 Monolith', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { ALL_TECH_CATALOG } = await import('../rules/techData');
+      const { getBaseBuildItemCost } = await import('../rules/shipValidation');
+      const { createGalacticEventsState } = await import('../rules/galacticEvents');
+      const { validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false], ['hard', undefined]);
+      const bot = game.players[0]!;
+      const monoTech = ALL_TECH_CATALOG.find((t) => t.id === 'monolith')!;
+      bot.techTrack.researched.push({ ...monoTech, placedTrack: 'nano' });
+      bot.techTrack.nanoCount += 1;
+
+      const monoCost = getBaseBuildItemCost(bot, 'monolith');
+      game.round = 8;
+      game.maxRounds = 8;
+      bot.influenceTrack.discsOnTrack = 0;
+      bot.colonyShips.ready = 0;
+      bot.resources.money = 12;
+      bot.resources.science = 0;
+      bot.resources.materials = monoCost;
+      game.techSupply = [];
+      game.sectorDecks.ring1 = [];
+      game.sectorDecks.ring2 = [];
+      game.sectorDecks.ring3 = [];
+
+      const home = game.sectors.find((s) => s.discOwner === bot.id)!;
+      const pulsarSec = {
+        id: 'sec_pulsar_free_act',
+        sectorNumber: 399,
+        ring: 3 as const,
+        coord: { q: home.coord.q + 1, r: home.coord.r },
+        rotation: 0,
+        wormholes: [true, true, true, true, true, true],
+        planets: [],
+        victoryPoints: 1,
+        hasArtifact: false,
+        hasDiscovery: false,
+        ancientsCount: 0,
+        discOwner: bot.id,
+        isPulsar: true,
+        pulsarSlot: 'move' as const,
+        ships: [],
+      };
+      game.sectors.push(pulsarSec as any);
+      game.galacticEvents = createGalacticEventsState();
+      game.galacticEvents.pulsars['sec_pulsar_free_act'] = { currentSlot: 'move', activatedThisRound: false };
+
+      const act = computeBotAction(game, bot.id, 'hard');
+      expect(act?.type).toBe('BUILD');
+      if (act?.type === 'BUILD') {
+        expect(act.pulsarSectorId).toBe('sec_pulsar_free_act');
+        expect(act.items.some((i) => i.itemType === 'monolith')).toBe(true);
+      }
+      expect(validateAction(game, act!).valid).toBe(true);
+    });
+
+    it('356. refuses suicidal Round 1 lone-Interceptor attacks into an Ancient despite rich discovery/planet bait', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+      const bot = game.players[0]!;
+      const home = game.sectors.find((s) => s.discOwner === bot.id)!;
+      home.wormholes = [true, true, true, true, true, true];
+      home.ships = [{ id: 'lone_int_1', ownerId: bot.id, type: 'interceptor', damage: 0 }];
+      bot.colonyShips.ready = 0;
+      bot.resources = { money: 8, science: 0, materials: 0 };
+      game.techSupply = [];
+      game.sectorDecks.ring1 = [];
+      game.sectorDecks.ring2 = [];
+      game.sectorDecks.ring3 = [];
+
+      const ancientBait = {
+        id: 'sec_round1_ancient_bait',
+        sectorNumber: 299,
+        ring: 2 as const,
+        coord: { q: home.coord.q + 1, r: home.coord.r },
+        rotation: 0,
+        wormholes: [true, true, true, true, true, true],
+        planets: [
+          { id: 'p_bait_1', type: 'money' as const, resource: 'money' as const, isAdvanced: false },
+          { id: 'p_bait_2', type: 'science' as const, resource: 'science' as const, isAdvanced: false },
+        ],
+        victoryPoints: 3,
+        hasArtifact: true,
+        hasDiscovery: true,
+        discoveryClaimed: false,
+        ancientsCount: 1,
+        ships: [{ id: 'anc_bait_1', ownerId: 'ancient', type: 'ancient' as const, damage: 0 }],
+      };
+      game.sectors.push(ancientBait as any);
+
+      const normAct = computeBotAction(game, bot.id, 'normal');
+      const hardAct = computeBotAction(game, bot.id, 'hard');
+      if (normAct?.type === 'MOVE') {
+        expect(normAct.moves.some((m) => m.toSectorId === 'sec_round1_ancient_bait')).toBe(false);
+      }
+      if (hardAct?.type === 'MOVE') {
+        expect(hardAct.moves.some((m) => m.toSectorId === 'sec_round1_ancient_bait')).toBe(false);
+      }
+    });
+
+    it('357. refuses to build an undefended Monolith on a sector exposed to adjacent superior enemy warships', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { ALL_TECH_CATALOG } = await import('../rules/techData');
+      const { validateAction } = await import('../rules/gameReducer');
+      const { assessSectorMonolithSafety, computeBotAction } = await import('../ai/terranBot');
+
+      const game = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+      const bot = game.players[0]!;
+      const enemy = game.players[1]!;
+      const monoTech = ALL_TECH_CATALOG.find((t) => t.id === 'monolith')!;
+      bot.techTrack.researched.push({ ...monoTech, placedTrack: 'nano' });
+      bot.techTrack.nanoCount += 1;
+
+      game.round = 6;
+      game.maxRounds = 8;
+      bot.influenceTrack.discsOnTrack = 8;
+      bot.colonyShips.ready = 0;
+      bot.resources = { money: 14, science: 0, materials: 12 };
+      game.techSupply = [];
+      game.sectorDecks.ring1 = [];
+      game.sectorDecks.ring2 = [];
+      game.sectorDecks.ring3 = [];
+
+      const home = game.sectors.find((s) => s.discOwner === bot.id)!;
+      const enemyHome = game.sectors.find((s) => s.discOwner === enemy.id)!;
+      home.wormholes = [true, true, true, true, true, true];
+      home.ships = [];
+      enemyHome.coord = { q: home.coord.q + 1, r: home.coord.r };
+      enemyHome.wormholes = [true, true, true, true, true, true];
+      enemyHome.ships = [
+        { id: 'enemy_dn_1', ownerId: enemy.id, type: 'dreadnought', damage: 0 },
+        { id: 'enemy_cr_1', ownerId: enemy.id, type: 'cruiser', damage: 0 },
+        { id: 'enemy_cr_2', ownerId: enemy.id, type: 'cruiser', damage: 0 },
+      ];
+
+      expect(assessSectorMonolithSafety(game, bot, home).isExposed).toBe(true);
+
+      const normAct = computeBotAction(game, bot.id, 'normal');
+      const hardAct = computeBotAction(game, bot.id, 'hard');
+      if (normAct?.type === 'BUILD') {
+        expect(normAct.items.some((i) => i.itemType === 'monolith')).toBe(false);
+      }
+      if (hardAct?.type === 'BUILD') {
+        expect(hardAct.items.some((i) => i.itemType === 'monolith')).toBe(false);
+      }
+      if (normAct) expect(validateAction(game, normAct).valid).toBe(true);
+      if (hardAct) expect(validateAction(game, hardAct).valid).toBe(true);
+    });
+
+    it('358. adjusts aggression by standing without leaking rival hidden reputation and plays bolder when behind than when ahead', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { SHIP_PARTS } = await import('../rules/partData');
+      const { assessStandingStance, computeBotAction } = await import('../ai/terranBot');
+
+      // Part A: Zero-information-cheating check on assessStandingStance
+      const gameA = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+      gameA.round = 5;
+      gameA.maxRounds = 8;
+      const botA = gameA.players[0]!;
+      const rivalA = gameA.players[1]!;
+
+      botA.keptDiscoveryTiles = [
+        { id: 'd_even_1', name: 'VP', description: '2 VP' },
+        { id: 'd_even_2', name: 'VP', description: '2 VP' },
+      ];
+      rivalA.reputationTiles = [1, 1];
+      rivalA.keptDiscoveryTiles = [];
+      const evenCheck = assessStandingStance(gameA, botA);
+      expect(evenCheck.stance).toBe('even');
+
+      // Change hidden opponent rep tile face values from 1+1 to 4+4 (same 2 tiles): estimate must NOT leak!
+      rivalA.reputationTiles = [4, 4];
+      const noLeakCheck = assessStandingStance(gameA, botA);
+      expect(noLeakCheck.topRivalEstVp).toBe(evenCheck.topRivalEstVp);
+
+      // Ahead vs Behind classification
+      botA.keptDiscoveryTiles = Array.from({ length: 5 }, (_, i) => ({ id: `d_b_${i}`, name: 'VP', description: '2 VP' }));
+      const aheadCheck = assessStandingStance(gameA, botA);
+      expect(aheadCheck.stance).toBe('ahead');
+      expect(aheadCheck.aggressionFactor).toBeLessThan(-0.5);
+
+      botA.keptDiscoveryTiles = [];
+      rivalA.keptDiscoveryTiles = Array.from({ length: 4 }, (_, i) => ({ id: `d_r_${i}`, name: 'VP', description: '2 VP' }));
+      const behindCheck = assessStandingStance(gameA, botA);
+      expect(behindCheck.stance).toBe('behind');
+      expect(behindCheck.aggressionFactor).toBeGreaterThan(0.5);
+
+      // Part B: Behavioral shift on ~68.8% Cruiser fight vs Ancient across 12 trials
+      const makeMarginalSetup = (isBehind: boolean) => {
+        const g = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+        g.round = 5;
+        g.maxRounds = 8;
+        const b = g.players[0]!;
+        const r = g.players[1]!;
+        b.influenceTrack.discsOnTrack = 8;
+        b.colonyShips.ready = 0;
+        b.resources = { money: 14, science: 0, materials: 0 };
+        g.techSupply = [];
+        g.sectorDecks.ring1 = [];
+        g.sectorDecks.ring2 = [];
+        g.sectorDecks.ring3 = [];
+
+        b.blueprints.cruiser!.slots[3] = SHIP_PARTS.fusion_source!;
+        b.blueprints.cruiser!.slots[1] = SHIP_PARTS.positron_computer!;
+        b.blueprints.cruiser!.slots[5] = SHIP_PARTS.plasma_cannon!;
+
+        const home = g.sectors.find((s) => s.discOwner === b.id)!;
+        home.wormholes = [true, true, true, true, true, true];
+        home.ships = [
+          { id: 'marginal_cruiser', ownerId: b.id, type: 'cruiser', damage: 0 },
+        ];
+
+        const targetSec = {
+          id: 'sec_marginal_ancient',
+          sectorNumber: 298,
+          ring: 2 as const,
+          coord: { q: home.coord.q + 1, r: home.coord.r },
+          rotation: 0,
+          wormholes: [true, true, true, true, true, true],
+          planets: [{ id: 'p_m1', type: 'science' as const, resource: 'science' as const, isAdvanced: false }],
+          victoryPoints: 3,
+          hasArtifact: false,
+          hasDiscovery: true,
+          discoveryClaimed: false,
+          ancientsCount: 1,
+          ships: [{ id: 'anc_m1', ownerId: 'ancient', type: 'ancient' as const, damage: 0 }],
+        };
+        g.sectors.push(targetSec as any);
+
+        if (isBehind) {
+          b.keptDiscoveryTiles = [];
+          r.keptDiscoveryTiles = Array.from({ length: 5 }, (_, i) => ({ id: `d_lead_${i}`, name: 'VP', description: '2 VP' }));
+        } else {
+          r.keptDiscoveryTiles = [];
+          b.keptDiscoveryTiles = Array.from({ length: 5 }, (_, i) => ({ id: `d_ahead_${i}`, name: 'VP', description: '2 VP' }));
+        }
+        return { g, b };
+      };
+
+      for (const tier of ['normal', 'hard'] as const) {
+        let behindAttacks = 0;
+        let aheadAttacks = 0;
+        for (let trial = 0; trial < 20; trial++) {
+          const sb = makeMarginalSetup(true);
+          const actB = computeBotAction(sb.g, sb.b.id, tier);
+          if (actB?.type === 'MOVE' && actB.moves.some((m) => m.toSectorId === 'sec_marginal_ancient')) {
+            behindAttacks += 1;
+          }
+          const sa = makeMarginalSetup(false);
+          const actA = computeBotAction(sa.g, sa.b.id, tier);
+          if (actA?.type === 'MOVE' && actA.moves.some((m) => m.toSectorId === 'sec_marginal_ancient')) {
+            aheadAttacks += 1;
+          }
+        }
+        expect(behindAttacks).toBeGreaterThan(aheadAttacks + 3);
+        expect(behindAttacks).toBeGreaterThanOrEqual(13);
+        expect(aheadAttacks).toBeLessThanOrEqual(11);
+      }
+    });
+  });
 });
+
 
 
 

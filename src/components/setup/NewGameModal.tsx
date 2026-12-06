@@ -9,7 +9,7 @@ import {
   isFactionAvailable,
   getAvailableFactions,
 } from '../../engine/rules/setup';
-import { FactionInfo } from '../../engine/types/player';
+import { BotDifficulty, FactionInfo } from '../../engine/types/player';
 import {
   Users,
   Play,
@@ -48,7 +48,8 @@ interface NewGameModalProps {
     expansions?: string[],
     neutralShips?: NeutralShipSelectionConfig,
     isDraftMode?: boolean,
-    botSeats?: boolean[]
+    botSeats?: boolean[],
+    botDifficulties?: BotDifficulty[]
   ) => void;
   onClose?: () => void;
 }
@@ -59,6 +60,14 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
   const [isDraftMode, setIsDraftMode] = useState<boolean>(false);
   const [draftedFactions, setDraftedFactions] = useState<string[]>([]);
   const [botSeats, setBotSeats] = useState<boolean[]>([false, false, false, false, false, false]);
+  const [botDifficulties, setBotDifficulties] = useState<BotDifficulty[]>([
+    'normal',
+    'normal',
+    'normal',
+    'normal',
+    'normal',
+    'normal',
+  ]);
   const [currentDrafterIndex, setCurrentDrafterIndex] = useState<number>(0);
   const [filterCategory, setFilterCategory] = useState<'all' | 'alien' | 'human'>('all');
   const [selectedExpansions, setSelectedExpansions] = useState<string[]>([]);
@@ -174,14 +183,30 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
       gcds: !hasRemnants && neutralShipSelections.gcds === 'expert' ? 'default' : neutralShipSelections.gcds,
     };
     if (isDraftMode) {
-      onStartGame(playerCount, undefined, selectedExpansions, sanitizedNeutralShips, true, botSeats.slice(0, playerCount));
+      onStartGame(
+        playerCount,
+        undefined,
+        selectedExpansions,
+        sanitizedNeutralShips,
+        true,
+        botSeats.slice(0, playerCount),
+        botDifficulties.slice(0, playerCount)
+      );
       return;
     }
     if (draftedFactions.length === playerCount) {
       if (draftedFactions.some((fid) => !availableFactions.some((f) => f.id === fid))) {
         return;
       }
-      onStartGame(playerCount, draftedFactions, selectedExpansions, sanitizedNeutralShips, false, botSeats.slice(0, playerCount));
+      onStartGame(
+        playerCount,
+        draftedFactions,
+        selectedExpansions,
+        sanitizedNeutralShips,
+        false,
+        botSeats.slice(0, playerCount),
+        botDifficulties.slice(0, playerCount)
+      );
     }
   };
 
@@ -328,6 +353,26 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
                       >
                         {botSeats[pIdx] ? '🤖' : '👤'}
                       </button>
+                      {botSeats[pIdx] && (
+                        <select
+                          data-testid={`newgame-seat-ai-difficulty-${pIdx}`}
+                          value={botDifficulties[pIdx] || 'normal'}
+                          onChange={(e) => {
+                            const nextDiff = e.target.value as BotDifficulty;
+                            setBotDifficulties((prev) => {
+                              const next = [...prev];
+                              next[pIdx] = nextDiff;
+                              return next;
+                            });
+                          }}
+                          className="px-1 py-1 rounded-lg border border-emerald-700/60 bg-slate-900 text-[10px] font-bold text-emerald-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
+                          title={l('AI Difficulty Level', 'AI 难度级别')}
+                        >
+                          <option value="easy">{l('Easy', '简单')}</option>
+                          <option value="normal">{l('Normal', '普通')}</option>
+                          <option value="hard">{l('Hard', '困难')}</option>
+                        </select>
+                      )}
                     </div>
                   );
                 })}

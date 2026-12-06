@@ -11,7 +11,12 @@
 
 import { GameState, CombatDamageAssignment } from '../types/state';
 import { GameAction, MoveStep } from '../types/actions';
-import { PlayerState } from '../types/player';
+import { BotDifficulty, PlayerState } from '../types/player';
+import { computeNormalBotAction } from './normalBot';
+import { computeHardBotAction } from './hardBot';
+
+export type { BotDifficulty };
+export { computeNormalBotAction, computeHardBotAction };
 import { SectorTile, HexEdge, ShipType, PlanetSlot } from '../types/galaxy';
 import { ShipBlueprint, ShipPart } from '../types/blueprints';
 import { Technology } from '../types/tech';
@@ -39,6 +44,7 @@ import {
   getNeighborCoord,
   areCoordsEqual,
   getRingFromCoord,
+  getHexDistance,
 } from '../rules/hexMath';
 import {
   buildCombatUnitsForSector,
@@ -70,6 +76,7 @@ import {
   getMaxUpgradeActivations,
   getColonizablePlanetsForPlayer,
   buildDefaultTechnoMagicUpgrades,
+  computeCurrentScores,
 } from '../rules/gameReducer';
 
 export const TERRAN_FACTION_IDS = [
@@ -314,7 +321,36 @@ export function getPriorityActorId(state: GameState): string | null {
  * Computes the next legal heuristic action for an AI-controlled player.
  * Guarantees a valid `GameAction` whenever the bot holds priority (or `null` if not its turn).
  */
-export function computeBotAction(state: GameState, targetPlayerId?: string): GameAction | null {
+/**
+ * Computes the next legal `GameAction` for the active bot (`easy` | `normal` | `hard`, defaulting to `normal`).
+ * Guarantees a valid `GameAction` whenever the bot holds priority (or `null` if not its turn).
+ */
+export function computeBotAction(
+  state: GameState,
+  targetPlayerId?: string,
+  difficultyOverride?: BotDifficulty
+): GameAction | null {
+  const actorId = targetPlayerId || getPriorityActorId(state);
+  if (!actorId) return null;
+
+  const player = state.players.find((p) => p.id === actorId);
+  if (!player || !player.isBot || player.isEliminated) return null;
+
+  const difficulty: BotDifficulty = difficultyOverride ?? player.botDifficulty ?? 'normal';
+  if (difficulty === 'hard') {
+    return computeHardBotAction(state, player.id);
+  }
+  if (difficulty === 'normal') {
+    return computeNormalBotAction(state, player.id);
+  }
+  return computeEasyBotAction(state, player.id);
+}
+
+/**
+ * Level 1 Heuristic AI ("Easy"):
+ * Guarantees a valid `GameAction` whenever the bot holds priority (or `null` if not its turn).
+ */
+export function computeEasyBotAction(state: GameState, targetPlayerId?: string): GameAction | null {
   const actorId = targetPlayerId || getPriorityActorId(state);
   if (!actorId) return null;
 
@@ -332,7 +368,7 @@ export function computeBotAction(state: GameState, targetPlayerId?: string): Gam
   return buildSafeFallbackAction(state, player);
 }
 
-function pickCandidateAction(state: GameState, player: PlayerState): GameAction | null {
+export function pickSharedBlockingAction(state: GameState, player: PlayerState): GameAction | null {
   if (state.pendingAmbassadorCubeReturns && state.pendingAmbassadorCubeReturns[0]?.playerId === player.id) {
     return handleAmbassadorCubeReturn(player, state.pendingAmbassadorCubeReturns[0]);
   }
@@ -342,17 +378,8 @@ function pickCandidateAction(state: GameState, player: PlayerState): GameAction 
   if (state.pendingActionConfirmation?.playerId === player.id) {
     return { type: 'CONFIRM_TURN_ACTION', playerId: player.id };
   }
-  if (state.pendingExplore?.playerId === player.id) {
-    return handlePendingExplore(state, player);
-  }
   if (state.pendingReputationDraw?.playerId === player.id) {
     return handlePendingReputationDraw(player, state.pendingReputationDraw.drawnTiles);
-  }
-  if (state.pendingCombatConquest?.winnerPlayerId === player.id) {
-    return handlePendingCombatConquest(state, player);
-  }
-  if (state.pendingDiscovery?.playerId === player.id) {
-    return handlePendingDiscovery(state, player);
   }
   if (state.pendingPopulationReturnChoices?.[0]?.playerId === player.id) {
     const entry = state.pendingPopulationReturnChoices[0]!;
@@ -368,15 +395,6 @@ function pickCandidateAction(state: GameState, player: PlayerState): GameAction 
       planetIndex: entry.planetIndex,
       resource: chosen,
     };
-  }
-  if (state.pendingExploreControl?.playerId === player.id) {
-    return handlePendingExploreControl(state, player);
-  }
-  if (state.pendingArtifactReward?.playerId === player.id) {
-    return handlePendingArtifactReward(state, player, state.pendingArtifactReward.totalResources);
-  }
-  if (state.pendingBankruptcy?.playerId === player.id) {
-    return handlePendingBankruptcy(state, player);
   }
   if (state.pendingExilesOrbitalSetup?.playerId === player.id) {
     return {
@@ -452,6 +470,42 @@ function pickCandidateAction(state: GameState, player: PlayerState): GameAction 
   if (state.phase === 'DRAFT_PHASE' && state.factionDraft) {
     return handleDraftFaction(state, player);
   }
+  return null;
+}
+
+function pickCandidateAction(state: GameState, player: PlayerState): GameAction | null {
+  if (state.pendingAmbassadorCubeReturns && state.pendingAmbassadorCubeReturns[0]?.playerId === player.id) {
+    return handleAmbassadorCubeReturn(player, state.pendingAmbassadorCubeReturns[0]);
+  }
+  if (state.pendingDiplomacyProposal?.targetId === player.id) {
+    return handleDiplomacyProposal(state, player, state.pendingDiplomacyProposal.initiatorId);
+  }
+  if (state.pendingActionConfirmation?.playerId === player.id) {
+    return { type: 'CONFIRM_TURN_ACTION', playerId: player.id };
+  }
+  if (state.pendingExplore?.playerId === player.id) {
+    return handlePendingExplore(state, player);
+  }
+  if (state.pendingReputationDraw?.playerId === player.id) {
+    return handlePendingReputationDraw(player, state.pendingReputationDraw.drawnTiles);
+  }
+  if (state.pendingCombatConquest?.winnerPlayerId === player.id) {
+    return handlePendingCombatConquest(state, player);
+  }
+  if (state.pendingDiscovery?.playerId === player.id) {
+    return handlePendingDiscovery(state, player);
+  }
+  const shared = pickSharedBlockingAction(state, player);
+  if (shared) return shared;
+  if (state.pendingExploreControl?.playerId === player.id) {
+    return handlePendingExploreControl(state, player);
+  }
+  if (state.pendingArtifactReward?.playerId === player.id) {
+    return handlePendingArtifactReward(state, player, state.pendingArtifactReward.totalResources);
+  }
+  if (state.pendingBankruptcy?.playerId === player.id) {
+    return handlePendingBankruptcy(state, player);
+  }
   if (state.phase === 'COMBAT_PHASE' && state.activeCombat) {
     return handleActiveCombat(state, player);
   }
@@ -464,7 +518,7 @@ function pickCandidateAction(state: GameState, player: PlayerState): GameAction 
   return null;
 }
 
-function buildSafeFallbackAction(state: GameState, player: PlayerState): GameAction | null {
+export function buildSafeFallbackAction(state: GameState, player: PlayerState): GameAction | null {
   if (state.pendingRaArtifactSetup?.playerId === player.id) {
     return { type: 'CHOOSE_RA_ARTIFACT_CUBE', playerId: player.id, resource: 'money' };
   }
@@ -515,11 +569,45 @@ function buildSafeFallbackAction(state: GameState, player: PlayerState): GameAct
     return { type: 'CLAIM_REPUTATION_TILE', playerId: player.id, selectedTileIndex: -1 };
   }
   if (state.pendingCombatConquest?.winnerPlayerId === player.id) {
+    if (state.pendingCombatConquest.bombardmentSummary?.isPendingConfirm) {
+      return {
+        type: 'CONFIRM_BOMBARDMENT',
+        playerId: player.id,
+        sectorId: state.pendingCombatConquest.sectorId,
+      };
+    }
     return {
       type: 'COMBAT_CONQUEST',
       playerId: player.id,
       sectorId: state.pendingCombatConquest.sectorId,
       claimInfluence: false,
+    };
+  }
+  if (state.phase === 'COMBAT_PHASE' && state.activeCombat) {
+    if (state.activeCombat.stage === 'resolved') {
+      return {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: player.id,
+        sectorId: state.activeCombat.sectorId,
+        concludeCombat: true,
+      };
+    }
+    if (state.activeCombat.pendingDamageAssignment?.attackerOwnerId === player.id) {
+      return {
+        type: 'RESOLVE_COMBAT_STEP',
+        playerId: player.id,
+        sectorId: state.activeCombat.sectorId,
+        damageAssignments: state.activeCombat.pendingDamageAssignment.rolls.map((_, idx) => ({
+          rollIndex: idx,
+          targetShipId: '',
+        })),
+      };
+    }
+    return {
+      type: 'RESOLVE_COMBAT_STEP',
+      playerId: player.id,
+      sectorId: state.activeCombat.sectorId,
+      autoAssign: true,
     };
   }
   if (state.phase === 'UPKEEP_PHASE') {
@@ -1185,8 +1273,9 @@ function handleUpkeepPhase(state: GameState, player: PlayerState): GameAction {
   return { type: 'READY_FOR_UPKEEP', playerId: player.id };
 }
 
-function handleActiveCombat(state: GameState, player: PlayerState): GameAction {
-  const combat = state.activeCombat!;
+export function handleSharedCombatSetup(state: GameState, player: PlayerState): GameAction | null {
+  const combat = state.activeCombat;
+  if (!combat) return null;
   const combatSec = state.sectors.find((s) => s.id === combat.sectorId);
   if (combatSec && getPendingSpiralShiftPlayerId(state.players, combatSec, combat) === player.id) {
     const phase2 = isSpiralPhase2(player.techTrack.researched);
@@ -1228,6 +1317,13 @@ function handleActiveCombat(state: GameState, player: PlayerState): GameAction {
       choice: 'hit',
     };
   }
+  return null;
+}
+
+function handleActiveCombat(state: GameState, player: PlayerState): GameAction {
+  const setupAction = handleSharedCombatSetup(state, player);
+  if (setupAction) return setupAction;
+  const combat = state.activeCombat!;
   if (combat.stage === 'resolved') {
     return {
       type: 'RESOLVE_COMBAT_STEP',
@@ -1736,14 +1832,19 @@ function findBestBuildAction(
   const items: { sectorId: string; itemType: ShipType | 'orbital' | 'monolith' }[] = [];
   let spent = 0;
 
-  // Late game VP priority: Monolith if researched & affordable & safe sector
+  // Late game VP priority: Monolith if researched & affordable & defensible sector
   const hasMonolith = player.techTrack.researched.some((t) => t.id === 'monolith');
   if (!isReaction && state.round >= 5 && hasMonolith && mats >= 10) {
-    const monoSector = ownedSectors.find(
-      (s) =>
-        !s.structures?.monolith &&
-        !s.ships.some((sh) => sh.ownerId !== player.id)
-    );
+    const monoSector = ownedSectors
+      .filter((s) => !s.structures?.monolith && !s.hasMonolith && !s.ships.some((sh) => sh.ownerId !== player.id))
+      .map((s) => ({ s, safety: assessSectorMonolithSafety(state, player, s) }))
+      .filter((e) => !e.safety.isExposed)
+      .sort(
+        (a, b) =>
+          (a.safety.isSafe ? 0 : 1) - (b.safety.isSafe ? 0 : 1) ||
+          (a.s.id.includes(`home_sector_${player.id}`) ? 0 : 1) - (b.s.id.includes(`home_sector_${player.id}`) ? 0 : 1) ||
+          b.safety.nearestEnemyDist - a.safety.nearestEnemyDist
+      )[0]?.s;
     if (monoSector) {
       items.push({ sectorId: monoSector.id, itemType: 'monolith' });
       spent += getBuildCost('monolith');
@@ -1853,6 +1954,194 @@ function findBestInfluenceAction(state: GameState, player: PlayerState): { actio
 // ============================================================================
 // COMBAT & MOVEMENT HEURISTICS
 // ============================================================================
+
+export interface SectorMonolithSafety {
+  directThreat: number;
+  nearThreat: number;
+  localDefensePower: number;
+  nearestEnemyDist: number;
+  isExposed: boolean;
+  isSafe: boolean;
+}
+
+export interface StandingStanceInfo {
+  myVp: number;
+  topRivalEstVp: number;
+  leaderId: string | undefined;
+  vpMargin: number;
+  stance: 'behind' | 'even' | 'ahead';
+  aggressionFactor: number;
+}
+
+/**
+ * Estimates whether the player is currently trailing, even, or leading using only
+ * public information (using avg 2.2 VP per face-down rival reputation tile).
+ */
+export function assessStandingStance(state: GameState, player: PlayerState): StandingStanceInfo {
+  const { scores } = computeCurrentScores(state);
+  const myVp = scores[player.id]?.total ?? 0;
+
+  let topRivalEstVp = -Infinity;
+  let leaderId: string | undefined = undefined;
+  for (const r of state.players) {
+    if (r.id === player.id || r.isEliminated) continue;
+    const estVp =
+      (scores[r.id]?.total ?? 0) -
+      (scores[r.id]?.reputation ?? 0) +
+      (r.reputationTiles?.length || 0) * 2.2;
+    if (estVp > topRivalEstVp) {
+      topRivalEstVp = estVp;
+      leaderId = r.id;
+    }
+  }
+  if (topRivalEstVp === -Infinity) topRivalEstVp = myVp;
+
+  const vpMargin = myVp - topRivalEstVp;
+  const maturity = state.round <= 1 ? 0.25 : state.round === 2 ? 0.55 : 1.0;
+  const aggressionFactor = Math.max(-1, Math.min(1, (-vpMargin / 6) * maturity));
+  const stance: 'behind' | 'even' | 'ahead' =
+    state.round <= 1
+      ? vpMargin <= -4
+        ? 'behind'
+        : vpMargin >= 4
+        ? 'ahead'
+        : 'even'
+      : vpMargin <= (state.round >= 6 ? -1 : -2)
+      ? 'behind'
+      : vpMargin >= (state.round >= 7 ? 2 : 3)
+      ? 'ahead'
+      : 'even';
+
+  return {
+    myVp,
+    topRivalEstVp,
+    leaderId,
+    vpMargin,
+    stance,
+    aggressionFactor,
+  };
+}
+
+/**
+ * Evaluates whether placing or keeping a Monolith in `sector` is defensible against
+ * non-allied rival mobile warships within 1-hop or 2-hop wormhole reach.
+ */
+export function assessSectorMonolithSafety(
+  state: GameState,
+  player: PlayerState,
+  sector: SectorTile
+): SectorMonolithSafety {
+  const estimateShipPower = (owner: PlayerState, shType: ShipType): number => {
+    const bp = owner.blueprints?.[shType];
+    if (!bp) {
+      return shType === 'dreadnought' ? 45 : shType === 'starbase' ? 32 : shType === 'cruiser' ? 24 : 12;
+    }
+    const stats = calculateBlueprintStats(bp, state.expansions);
+    let firepower = 0;
+    for (const sl of bp.slots) {
+      if (!sl?.dice) continue;
+      for (const d of sl.dice) {
+        firepower += d.count * d.damagePerHit;
+      }
+    }
+    return 10 + stats.totalHull * 6 + stats.shieldBonus * 6 + stats.computerBonus * 5 + firepower * 8;
+  };
+
+  const conduits = state.warpedUniverse?.conduits;
+  const maxRound = state.maxRounds || 8;
+  const isFinalRound = state.round >= maxRound;
+  const allies = new Set(player.ambassadorTiles || []);
+
+  let directThreat = 0;
+  let nearThreat = 0;
+  let nearestEnemyDist = 99;
+
+  for (const r of state.players) {
+    if (r.id === player.id || r.isEliminated || allies.has(r.id)) continue;
+    if (isFinalRound && r.influenceTrack.discsOnTrack <= 0) {
+      const hasReadyPulsar = state.sectors.some(
+        (ps) =>
+          ps.discOwner === r.id &&
+          ps.isPulsar &&
+          !ps.isSupernovaExploded &&
+          !state.galacticEvents?.pulsars?.[ps.id]?.activatedThisRound
+      );
+      if (!hasReadyPulsar) continue;
+    }
+
+    const rHasWh = playerHasWormholeGenerator(r);
+    for (const esec of state.sectors) {
+      const rMobile = esec.ships.filter(
+        (sh) => sh.ownerId === r.id && sh.type !== 'starbase' && sh.type !== 'orbital'
+      );
+      if (rMobile.length === 0) continue;
+
+      const dist = getHexDistance(sector.coord, esec.coord);
+      if (dist < nearestEnemyDist) nearestEnemyDist = dist;
+
+      let esecPower = 0;
+      let maxSpeed = 1;
+      for (const sh of rMobile) {
+        esecPower += estimateShipPower(r, sh.type);
+        const bp = r.blueprints?.[sh.type];
+        const spd = bp ? calculateBlueprintStats(bp, state.expansions).totalDriveSpeed : 1;
+        if (spd > maxSpeed) maxSpeed = spd;
+      }
+
+      if (esec.id === sector.id || areSectorsConnected(esec, sector, rHasWh, conduits)) {
+        directThreat += esecPower;
+      } else {
+        const twoHopConnected = state.sectors.some(
+          (mid) =>
+            mid.id !== esec.id &&
+            mid.id !== sector.id &&
+            !mid.isBlackHole &&
+            areSectorsConnected(esec, mid, rHasWh, conduits) &&
+            areSectorsConnected(mid, sector, rHasWh, conduits)
+        );
+        if (twoHopConnected) {
+          if (maxSpeed >= 2) {
+            directThreat += esecPower * 0.9;
+          } else {
+            nearThreat += esecPower * 0.5;
+          }
+        }
+      }
+    }
+  }
+
+  let localDefensePower = 0;
+  for (const sh of sector.ships) {
+    if (sh.ownerId === player.id && sh.type !== 'orbital') {
+      localDefensePower += estimateShipPower(player, sh.type);
+    }
+  }
+
+  const pHasWh = playerHasWormholeGenerator(player);
+  for (const o of state.sectors) {
+    if (o.id === sector.id || o.isBlackHole) continue;
+    if (!areSectorsConnected(sector, o, pHasWh, conduits)) continue;
+    for (const sh of o.ships) {
+      if (sh.ownerId === player.id && sh.type !== 'starbase' && sh.type !== 'orbital') {
+        localDefensePower += 0.35 * estimateShipPower(player, sh.type);
+      }
+    }
+  }
+
+  const isExposed = directThreat > 0 && localDefensePower < directThreat * 0.95;
+  const isSafe =
+    !isExposed &&
+    (nearThreat === 0 || localDefensePower >= nearThreat * 0.75 || isFinalRound);
+
+  return {
+    directThreat,
+    nearThreat,
+    localDefensePower,
+    nearestEnemyDist,
+    isExposed,
+    isSafe,
+  };
+}
 
 function findShortestWormholePath(
   state: GameState,
@@ -2063,6 +2352,7 @@ function findBestMoveAction(
 
   targetCandidates.sort((a, b) => b.baseScore - a.baseScore);
 
+  const standing = assessStandingStance(state, player);
   for (const target of targetCandidates.slice(0, 6)) {
     const dest = target.sector;
     // Find up to `maxActs` unpinned ships that can reach `dest`
@@ -2108,7 +2398,11 @@ function findBestMoveAction(
           allowIllegalBlueprints: true,
           activeExpansions: state.expansions,
         });
-        if (sim.attackerWinRate < target.minWinRate) {
+        const effectiveMinWin =
+          target.minWinRate > 0
+            ? Math.max(48, Math.min(80, target.minWinRate + Math.round(-standing.aggressionFactor * 8)))
+            : 0;
+        if (sim.attackerWinRate < effectiveMinWin) {
           continue;
         }
       }

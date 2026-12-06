@@ -4,7 +4,7 @@
  */
 
 import { GameState, PendingDiscovery } from '../types/state';
-import { FactionInfo, PlayerState, ReputationSlotType, ShrineBoardState } from '../types/player';
+import { BotDifficulty, FactionInfo, PlayerState, ReputationSlotType, ShrineBoardState } from '../types/player';
 import { SectorTile, HexCoord, SectorShip, DiscoveryTile } from '../types/galaxy';
 import { CENTER_SECTOR, HUMAN_HOME_SECTORS, ALL_HOME_SECTORS, DISCOVERY_TILES, RIFT_CONDUCTOR_DISCOVERY, REMNANTS_DISCOVERY_TILES, GUARDIAN_SECTORS, generateSectorDecks } from './sectorData';
 import { TECH_CATALOG, createInitialTechBag, drawTechTilesForSetup, drawTechTilesForRound } from './techData';
@@ -1527,7 +1527,8 @@ export function createInitialGame(
   expansions: string[] = [],
   neutralShipSelections?: Partial<NeutralShipSelectionConfig>,
   isDraftMode: boolean = false,
-  botSeats?: boolean[]
+  botSeats?: boolean[],
+  botDifficulties?: (BotDifficulty | undefined)[]
 ): GameState {
   const count = Math.max(1, Math.min(6, playerCount));
   const startingCoords = expansions?.includes('warped_universe')
@@ -1737,6 +1738,7 @@ export function createInitialGame(
     players.forEach((p, idx) => {
       if (botSeats[idx]) {
         p.isBot = true;
+        p.botDifficulty = botDifficulties?.[idx] ?? 'normal';
       }
     });
   }

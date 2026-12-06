@@ -88,6 +88,7 @@ import {
 } from '../../engine/rules/neutralShips';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
+import type { BotDifficulty } from '../../engine/types/player';
 import {
   translateFactionName,
   translateExpansionName,
@@ -104,7 +105,8 @@ interface LobbyViewProps {
     neutralShips?: NeutralShipSelectionConfig,
     isDraftMode?: boolean,
     isLocalGame?: boolean,
-    botSeats?: boolean[]
+    botSeats?: boolean[],
+    botDifficulties?: BotDifficulty[]
   ) => void;
   onJoinTable: (tableId: string, seat: number | 'all' | 'spectator') => void;
   onOpenGallery?: () => void;
@@ -222,6 +224,14 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
     'descendants_of_draco', // Yellow
   ]);
   const [botSeats, setBotSeats] = useState<boolean[]>([false, false, false, false, false, false]);
+  const [botDifficulties, setBotDifficulties] = useState<BotDifficulty[]>([
+    'normal',
+    'normal',
+    'normal',
+    'normal',
+    'normal',
+    'normal',
+  ]);
   const [mySeat, setMySeat] = useState<number | 'all'>(() => (currentUser.role === 'guest' ? 'all' : 0));
 
   // Default MUST be no expansions as requested
@@ -425,7 +435,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       sanitizedNeutralShips,
       isDraftMode,
       isLocal,
-      isLocal ? botSeats.slice(0, playerCount) : undefined
+      isLocal ? botSeats.slice(0, playerCount) : undefined,
+      isLocal ? botDifficulties.slice(0, playerCount) : undefined
     );
   };
 
@@ -1246,6 +1257,26 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                                 >
                                   {botSeats[pIdx] ? l('🤖 AI (Terran)', '🤖 AI (人族)') : l('👤 Human', '👤 人类')}
                                 </button>
+                              )}
+                              {gameMode === 'local' && botSeats[pIdx] && (
+                                <select
+                                  data-testid={`lobby-seat-ai-difficulty-${pIdx}`}
+                                  value={botDifficulties[pIdx] || 'normal'}
+                                  onChange={(e) => {
+                                    const nextDiff = e.target.value as BotDifficulty;
+                                    setBotDifficulties((prev) => {
+                                      const next = [...prev];
+                                      next[pIdx] = nextDiff;
+                                      return next;
+                                    });
+                                  }}
+                                  className="px-1 py-0.5 rounded text-[9px] font-bold border border-emerald-700/60 bg-slate-900 text-emerald-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
+                                  title={l('AI Difficulty Level', 'AI 难度级别')}
+                                >
+                                  <option value="easy">{l('Easy', '简单')}</option>
+                                  <option value="normal">{l('Normal', '普通')}</option>
+                                  <option value="hard">{l('Hard', '困难')}</option>
+                                </select>
                               )}
                               {mySeat === pIdx && (
                                 <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-cyan-950 text-cyan-300 border border-cyan-800">

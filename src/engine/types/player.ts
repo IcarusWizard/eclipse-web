@@ -156,4 +156,7 @@ export interface PlayerState {
   };
   isEliminated?: boolean;
   isBot?: boolean;
+  botDifficulty?: BotDifficulty;
 }
+
+export type BotDifficulty = 'easy' | 'normal' | 'hard';

@@ -8146,8 +8146,15 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
       );
 
       const pIdx = newState.players.findIndex((p) => p.id === action.playerId);
-      const wasBot = newState.players[pIdx]?.isBot;
-      newState.players[pIdx] = wasBot ? { ...builtPlayer, isBot: true } : builtPlayer;
+      const prevPlayer = newState.players[pIdx];
+      const wasBot = prevPlayer?.isBot;
+      newState.players[pIdx] = wasBot
+        ? {
+            ...builtPlayer,
+            isBot: true,
+            botDifficulty: prevPlayer?.botDifficulty ?? 'normal',
+          }
+        : builtPlayer;
 
       if (builtPlayer.faction.id === 'mega_war_inc') {
         assignUnusedTerranHomeworldForMegaWar(

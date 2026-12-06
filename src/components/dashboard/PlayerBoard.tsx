@@ -160,14 +160,24 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
             <span className="truncate" title={getPlayerDisplayName(player)}>
               {getPlayerDisplayName(player)}
             </span>
-            {!compact && player.isBot && (
-              <span
-                className="text-[9px] bg-emerald-950 text-emerald-300 border border-emerald-600/70 px-1.5 py-0.2 rounded uppercase font-sans shrink-0"
-                title={l('Controlled by Terran AI', '由人族 AI 自动控制')}
-              >
-                {l('🤖 AI', '🤖 AI')}
-              </span>
-            )}
+            {!compact && player.isBot && (() => {
+              const diff = player.botDifficulty || 'normal';
+              const diffLabel = diff === 'hard' ? l('Hard', '困难') : diff === 'easy' ? l('Easy', '简单') : l('Normal', '普通');
+              const diffClass =
+                diff === 'hard'
+                  ? 'bg-rose-950 text-rose-300 border-rose-500/70'
+                  : diff === 'easy'
+                  ? 'bg-slate-800 text-slate-300 border-slate-500/70'
+                  : 'bg-emerald-950 text-emerald-300 border-emerald-600/70';
+              return (
+                <span
+                  className={`text-[9px] border px-1.5 py-0.2 rounded uppercase font-sans shrink-0 ${diffClass}`}
+                  title={l(`Controlled by AI (${diffLabel})`, `由 AI 自动控制（${diffLabel}）`)}
+                >
+                  {`🤖 AI · ${diffLabel}`}
+                </span>
+              );
+            })()}
             {player.hasPassed && (
               <span className="text-[9px] bg-slate-800 text-amber-400 px-1 py-0.2 rounded uppercase font-sans shrink-0">
                 {compact ? l('Pass', '已过') : l('Passed', '已过')}

@@ -125,6 +125,16 @@ export const DiplomacyModal: React.FC<DiplomacyModalProps> = ({
     },
   };
 
+  const inlineResourceIcons = (
+    <span className="inline-flex items-center gap-0.5 align-middle">
+      <Coins className="w-3.5 h-3.5 text-yellow-400 inline align-[-2px] shrink-0" aria-label={l('Money', '信用点')} />
+      {language === 'zh' ? '、' : ', '}
+      <FlaskConical className="w-3.5 h-3.5 text-pink-400 inline align-[-2px] shrink-0" aria-label={l('Science', '科研')} />
+      {language === 'zh' ? ' 或 ' : ', or '}
+      <Hammer className="w-3.5 h-3.5 text-amber-500 inline align-[-2px] shrink-0" aria-label={l('Material', '材料')} />
+    </span>
+  );
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
       <div className="bg-slate-900 border border-slate-700/80 rounded-2xl max-w-xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
@@ -237,9 +247,14 @@ export const DiplomacyModal: React.FC<DiplomacyModalProps> = ({
                       </div>
                       <div>
                         •{' '}
-                        {l(
-                          'You choose 1 population cube (💰, 🔬, or 🔨) from your board to place on their ambassador, immediately unlocking increased production.',
-                          '你从自身帝国面板选择 1 枚人口方块（💰、🔬 或 🔨）放到对方大使板块上，从而立即提升对应产能。'
+                        {language === 'zh' ? (
+                          <>
+                            你从自身帝国面板选择 1 枚人口方块（{inlineResourceIcons}）放到对方大使板块上，从而立即提升对应产能。
+                          </>
+                        ) : (
+                          <>
+                            You choose 1 population cube ({inlineResourceIcons}) from your board to place on their ambassador, immediately unlocking increased production.
+                          </>
                         )}
                       </div>
                     </div>
@@ -364,9 +379,14 @@ export const DiplomacyModal: React.FC<DiplomacyModalProps> = ({
             /* Step 2: Population Cube Selection */
             <div className="space-y-4">
               <div className="text-xs text-slate-300 bg-slate-950/60 border border-slate-800 p-3 rounded-xl">
-                {l(
-                  'Choose a population cube (💰, 🔬, or 🔨) from your board to attach to the ambassador. Removing the cube uncovers the track space and increases your production!',
-                  '从帝国面板中选择 1 枚人口方块（💰、🔬 或 🔨）放到大使板块上。移除人口方块会显露下方轨道格并提高你的产能！'
+                {language === 'zh' ? (
+                  <>
+                    从帝国面板中选择 1 枚人口方块（{inlineResourceIcons}）放到大使板块上。移除人口方块会显露下方轨道格并提高你的产能！
+                  </>
+                ) : (
+                  <>
+                    Choose a population cube ({inlineResourceIcons}) from your board to attach to the ambassador. Removing the cube uncovers the track space and increases your production!
+                  </>
                 )}
               </div>
 

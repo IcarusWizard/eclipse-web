@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { GameState, CombatDamageAssignment, ShiftPortMode } from './engine/types/state';
+import type { BotDifficulty } from './engine/types/player';
 import { SectorTile, HexCoord, ShipType, SectorShip } from './engine/types/galaxy';
 import { ShipPart } from './engine/types/blueprints';
 import { createInitialGame } from './engine/rules/setup';
@@ -735,7 +736,7 @@ const AppContent: React.FC = () => {
     : null;
   const isBotActing = Boolean(inGame && state.isLocalGame && botPriorityPlayer);
 
-  // Local Game AI Runner (Level 1 Terran Heuristic Bot)
+  // Local Game AI Runner (Easy / Normal / Hard Heuristic Bot)
   useEffect(() => {
     if (!inGame || !state.isLocalGame || state.phase === 'GAME_OVER') return;
     const actorId = getPriorityActorId(state);
@@ -1198,7 +1199,8 @@ const AppContent: React.FC = () => {
     neutralShips?: NeutralShipSelectionConfig,
     isDraftMode?: boolean,
     isLocalGame?: boolean,
-    botSeats?: boolean[]
+    botSeats?: boolean[],
+    botDifficulties?: BotDifficulty[]
   ) => {
     const user = getCurrentUser();
     if (!isLocalGame && user.role === 'guest') {
@@ -1215,7 +1217,8 @@ const AppContent: React.FC = () => {
       expansions,
       neutralShips,
       isDraftMode,
-      isLocalGame ? botSeats : undefined
+      isLocalGame ? botSeats : undefined,
+      isLocalGame ? botDifficulties : undefined
     );
     const num = parseInt(tableId.replace(/\D/g, ''), 10) || 101;
     (newGame as any).tableNumber = num;
@@ -1746,10 +1749,11 @@ const AppContent: React.FC = () => {
     expansions?: string[],
     neutralShips?: NeutralShipSelectionConfig,
     isDraftMode?: boolean,
-    botSeats?: boolean[]
+    botSeats?: boolean[],
+    botDifficulties?: BotDifficulty[]
   ) => {
     const user = getCurrentUser();
-    const newGame = createInitialGame(playerCount, selectedFactionIds, expansions, neutralShips, isDraftMode, botSeats);
+    const newGame = createInitialGame(playerCount, selectedFactionIds, expansions, neutralShips, isDraftMode, botSeats, botDifficulties);
     newGame.isLocalGame = true;
     (newGame as any).isGameStarted = true;
     (newGame as any).creatorUserId = user.id;
