@@ -27714,9 +27714,14 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
     });
 
     it('271. handles Faction Draft preserving isBot, Diplomacy proposal, Pending Cube Return, and Bankruptcy cleanly', async () => {
-      const { getPriorityActorId, computeBotAction, TERRAN_FACTION_IDS } = await import('../ai/terranBot');
+      const {
+        getPriorityActorId,
+        computeBotAction,
+        SUPPORTED_BOT_FACTION_IDS,
+        isSupportedBotFaction,
+      } = await import('../ai/terranBot');
 
-      // 1. Draft mode preserves isBot when drafting Terran faction
+      // 1. Draft mode preserves isBot when drafting supported Terran or standard Alien faction
       let draftGame = createInitialGame(2, undefined, [], undefined, true, [false, true]);
       draftGame.isLocalGame = true;
       const drafter1Id = getPriorityActorId(draftGame)!;
@@ -27733,12 +27738,12 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       const botDrafterId = getPriorityActorId(draftGame)!;
       const botDraftAct = computeBotAction(draftGame, botDrafterId);
       expect(botDraftAct?.type).toBe('DRAFT_FACTION');
-      expect(TERRAN_FACTION_IDS as readonly string[]).toContain((botDraftAct as any).factionId);
+      expect(SUPPORTED_BOT_FACTION_IDS as readonly string[]).toContain((botDraftAct as any).factionId);
       const botDraftRes = executeAction(draftGame, botDraftAct!);
       expect(botDraftRes.success).toBe(true);
       const draftedBot = botDraftRes.newState.players.find((p) => p.id === botDrafterId)!;
       expect(draftedBot.isBot).toBe(true);
-      expect(draftedBot.faction.isHuman).toBe(true);
+      expect(isSupportedBotFaction(draftedBot.faction.id)).toBe(true);
 
       // 2. Diplomacy proposal + cube return for bot
       let game = createInitialGame(2, ['terran_federation', 'terran_directorate'], [], undefined, false, [false, true]);
@@ -39695,6 +39700,50 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         expect(new Set([r0, r2])).toEqual(new Set(['def_int_b', 'def_int_c']));
       }
       expect(validateAction(game, act!).valid).toBe(true);
+
+      // Edge case: Antimatter Splitter roll already kills all surviving enemy ships while a trailing non-split roll remains
+      const splitGame = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false], ['hard', undefined]);
+      const splitAtt = splitGame.players[0]!;
+      const splitDef = splitGame.players[1]!;
+      const splitSec = splitGame.sectors[0]!;
+      splitSec.ships = [
+        { id: 'hard_att_1', ownerId: splitAtt.id, type: 'cruiser', damage: 0 },
+        { id: 'def_int_b', ownerId: splitDef.id, type: 'interceptor', damage: 0 },
+        { id: 'def_int_c', ownerId: splitDef.id, type: 'interceptor', damage: 0 },
+      ];
+      splitGame.phase = 'COMBAT_PHASE';
+      splitGame.activeCombat = {
+        sectorId: splitSec.id,
+        attackerOwnerId: splitAtt.id,
+        defenderOwnerId: splitDef.id,
+        roundNumber: 1,
+        stage: 'regular',
+        initiativeOrder: [],
+        currentTurnIndex: 0,
+        lastRolls: [],
+        retreatDeclared: {},
+        participatingPlayerIds: [splitAtt.id, splitDef.id],
+        pendingDamageAssignment: {
+          attackerOwnerId: splitAtt.id,
+          attackerShipType: 'cruiser',
+          attackerShipIds: ['hard_att_1'],
+          computerBonus: 1,
+          isMissile: false,
+          hasAntimatterSplitter: true,
+          rolls: [
+            { shipId: 'hard_att_1', shipOwner: splitAtt.id, dieColor: 'red', roll: 6, modifiedRoll: 7, isHit: true, damage: 4 },
+            { shipId: 'hard_att_1', shipOwner: splitAtt.id, dieColor: 'yellow', roll: 6, modifiedRoll: 7, isHit: true, damage: 1 },
+          ],
+        },
+      };
+      const splitAct = computeBotAction(splitGame, splitAtt.id, 'hard');
+      expect(splitAct?.type).toBe('RESOLVE_COMBAT_STEP');
+      if (splitAct?.type === 'RESOLVE_COMBAT_STEP') {
+        expect(splitAct.damageAssignments).toBeDefined();
+        expect(splitAct.damageAssignments!.length).toBe(2);
+        expect(splitAct.damageAssignments!.every((a) => Boolean(a.targetShipId))).toBe(true);
+      }
+      expect(validateAction(splitGame, splitAct!).valid).toBe(true);
     });
 
     it('354. prioritizes leader-bashing by attacking the VP leader sector over an identical trailing player sector in Round 8', async () => {
@@ -40048,6 +40097,344 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         expect(behindAttacks).toBeGreaterThan(aheadAttacks + 3);
         expect(behindAttacks).toBeGreaterThanOrEqual(13);
         expect(aheadAttacks).toBeLessThanOrEqual(11);
+      }
+    });
+
+    it('359. exports 6 standard alien bot IDs, drafts aliens when Terrans unavailable, and unlocks 6 base aliens for AI seats in UI', async () => {
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { LobbyView } = await import('../../components/lobby/LobbyView');
+      const { NewGameModal } = await import('../../components/setup/NewGameModal');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const {
+        STANDARD_ALIEN_FACTION_IDS,
+        TERRAN_FACTION_IDS,
+        SUPPORTED_BOT_FACTION_IDS,
+        isSupportedBotFaction,
+        computeBotAction,
+        getPriorityActorId,
+      } = await import('../ai/terranBot');
+
+      expect([...STANDARD_ALIEN_FACTION_IDS]).toEqual([
+        'eridani_empire',
+        'hydran_progress',
+        'planta',
+        'descendants_of_draco',
+        'mechanema',
+        'orion_hegemony',
+      ]);
+      expect(SUPPORTED_BOT_FACTION_IDS.length).toBe(TERRAN_FACTION_IDS.length + 6);
+      for (const id of STANDARD_ALIEN_FACTION_IDS) {
+        expect(isSupportedBotFaction(id)).toBe(true);
+      }
+      expect(isSupportedBotFaction('enlightened_of_lyra')).toBe(false);
+      expect(isSupportedBotFaction('the_exiles')).toBe(false);
+      expect(isSupportedBotFaction('vorlons')).toBe(false);
+      expect(isSupportedBotFaction(null)).toBe(false);
+
+      // Draft AI picks from standard aliens when Terrans are no longer available
+      let draftGame = createInitialGame(2, undefined, [], undefined, true, [true, true]);
+      draftGame.isLocalGame = true;
+      draftGame.factionDraft!.availableFactionIds = [...STANDARD_ALIEN_FACTION_IDS];
+      const botActorId = getPriorityActorId(draftGame)!;
+      const draftAction = computeBotAction(draftGame, botActorId, 'hard');
+      expect(draftAction?.type).toBe('DRAFT_FACTION');
+      expect(STANDARD_ALIEN_FACTION_IDS as readonly string[]).toContain((draftAction as any).factionId);
+
+      // UI surfaces expose AI support for Terrans + 6 base aliens cleanly
+      const lobbyHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(LobbyView, {
+            onStartNewGame: () => {},
+            onJoinTable: () => {},
+          })
+        )
+      );
+      expect(lobbyHtml).toContain('Terran &amp; 6 Base Aliens');
+      expect(lobbyHtml).not.toContain('AI (Terran)');
+
+      const newGameHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(NewGameModal, {
+            onStartGame: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(newGameHtml).toContain('Terrans &amp; 6 Base Aliens');
+      expect(newGameHtml).toContain('Orion Hegemony');
+      expect(newGameHtml).toContain('Eridani Empire');
+    });
+
+    it('360. completes full 6-player all-standard-alien games from Round 1 to GAME_OVER without deadlocks or illegal actions across Easy, Normal, and Hard', async () => {
+      const { STANDARD_ALIEN_FACTION_IDS, computeBotAction, getPriorityActorId } = await import('../ai/terranBot');
+      const { validateAction } = await import('../rules/gameReducer');
+
+      for (const tier of ['easy', 'normal', 'hard'] as const) {
+        let game = createInitialGame(
+          6,
+          [...STANDARD_ALIEN_FACTION_IDS],
+          [],
+          undefined,
+          false,
+          [true, true, true, true, true, true],
+          [tier, tier, tier, tier, tier, tier]
+        );
+        game.isLocalGame = true;
+        game.maxRounds = 3;
+
+        let steps = 0;
+        while (game.phase !== 'GAME_OVER' && steps < 3000) {
+          steps += 1;
+          const actorId = getPriorityActorId(game);
+          expect(actorId).not.toBeNull();
+          const act = computeBotAction(game, actorId!);
+          expect(act).not.toBeNull();
+          const v = validateAction(game, act!);
+          expect(v.valid).toBe(true);
+          const res = executeAction(game, act!);
+          expect(res.success).toBe(true);
+          game = res.newState;
+        }
+        expect(game.phase).toBe('GAME_OVER');
+      }
+    }, 30000);
+
+    it('361. executes alien-specific AI mechanics for Planta, Draco, Hydran, Mechanema, Eridani, and Orion', async () => {
+      const { computeBotAction, assessSectorMonolithSafety } = await import('../ai/terranBot');
+      const { validateAction } = await import('../rules/gameReducer');
+
+      // 1. Planta: handles pendingExploreActivations > 0 cleanly (never emits illegal PASS)
+      for (const tier of ['easy', 'normal', 'hard'] as const) {
+        const g = createInitialGame(2, ['planta', 'terran_federation'], [], undefined, false, [true, false], [tier, undefined]);
+        g.phase = 'ACTION_PHASE';
+        g.activePlayerIndex = 0;
+        g.pendingExploreActivations = 1;
+        g.players[0]!.influenceTrack.discsOnTrack = 10;
+        g.players[0]!.resources.money = 10;
+        const act = computeBotAction(g, g.players[0]!.id);
+        expect(act).not.toBeNull();
+        expect(act!.type === 'START_EXPLORE' || act!.type === 'FINISH_EXPLORE').toBe(true);
+        if (act!.type === 'START_EXPLORE') {
+          expect((act as any).isSecondActivation).toBe(true);
+        }
+        expect(validateAction(g, act!).valid).toBe(true);
+      }
+
+      // 2. Descendants of Draco: 2-tile Explore chooses & claims Ancient sector + counts Ancients as Monolith defense + never attacks Ancients
+      for (const tier of ['easy', 'normal', 'hard'] as const) {
+        const g = createInitialGame(2, ['descendants_of_draco', 'terran_federation'], [], undefined, false, [true, false], [tier, undefined]);
+        const draco = g.players[0]!;
+        const home = g.sectors.find((s) => s.discOwner === draco.id)!;
+        home.wormholes = [true, true, true, true, true, true];
+        draco.resources.money = 12;
+        draco.influenceTrack.discsOnTrack = 10;
+        g.pendingExplore = {
+          playerId: draco.id,
+          fromCoord: home.coord,
+          targetCoord: { q: home.coord.q + 1, r: home.coord.r },
+          tile: {
+            id: 'tile_barren',
+            sectorNumber: 291,
+            ring: 2,
+            coord: { q: 0, r: 0 },
+            rotation: 0,
+            wormholes: [true, true, true, true, true, true],
+            planets: [],
+            victoryPoints: 1,
+            hasArtifact: false,
+            hasDiscovery: false,
+            ancientsCount: 0,
+            ships: [],
+          },
+          tiles: [
+            {
+              id: 'tile_barren',
+              sectorNumber: 291,
+              ring: 2,
+              coord: { q: 0, r: 0 },
+              rotation: 0,
+              wormholes: [true, true, true, true, true, true],
+              planets: [],
+              victoryPoints: 1,
+              hasArtifact: false,
+              hasDiscovery: false,
+              ancientsCount: 0,
+              ships: [],
+            },
+            {
+              id: 'tile_ancient_rich',
+              sectorNumber: 201,
+              ring: 2,
+              coord: { q: 0, r: 0 },
+              rotation: 0,
+              wormholes: [true, true, true, true, true, true],
+              planets: [
+                { id: 'da1', resource: 'money', isAdvanced: false },
+                { id: 'da2', resource: 'science', isAdvanced: false },
+              ],
+              victoryPoints: 3,
+              hasArtifact: false,
+              hasDiscovery: false,
+              ancientsCount: 1,
+              ships: [],
+            },
+          ],
+        };
+        const expAct = computeBotAction(g, draco.id);
+        expect(expAct?.type).toBe('EXPLORE');
+        expect((expAct as any).chosenTileIndex).toBe(1);
+        expect((expAct as any).discard).toBe(false);
+        expect((expAct as any).claimInfluence).toBe(true);
+        expect(validateAction(g, expAct!).valid).toBe(true);
+      }
+      {
+        const gDraco = createInitialGame(2, ['descendants_of_draco', 'terran_federation'], [], undefined, false, [true, false]);
+        const gTerran = createInitialGame(2, ['terran_directorate', 'terran_federation'], [], undefined, false, [true, false]);
+        const dHome = gDraco.sectors.find((s) => s.discOwner === gDraco.players[0]!.id)!;
+        const tHome = gTerran.sectors.find((s) => s.discOwner === gTerran.players[0]!.id)!;
+        dHome.ships.push({ id: 'anc_guard_1', ownerId: 'ancient', type: 'ancient', damage: 0 });
+        tHome.ships.push({ id: 'anc_guard_2', ownerId: 'ancient', type: 'ancient', damage: 0 });
+        const dSafe = assessSectorMonolithSafety(gDraco, gDraco.players[0]!, dHome);
+        const tSafe = assessSectorMonolithSafety(gTerran, gTerran.players[0]!, tHome);
+        expect(dSafe.localDefensePower).toBeGreaterThan(tSafe.localDefensePower);
+      }
+
+      // 3. Hydran Progress: uses Research 2 (2 techs in a single RESEARCH action)
+      for (const tier of ['easy', 'normal', 'hard'] as const) {
+        const g = createInitialGame(2, ['hydran_progress', 'terran_federation'], [], undefined, false, [true, false], [tier, undefined]);
+        const hydran = g.players[0]!;
+        hydran.resources = { money: 14, science: 24, materials: 2 };
+        hydran.colonyShips.ready = 0;
+        g.sectorDecks.ring1 = [];
+        g.sectorDecks.ring2 = [];
+        g.sectorDecks.ring3 = [];
+        g.techSupply = [
+          { ...TECH_CATALOG.find((t) => t.id === 'improved_hull')! },
+          { ...TECH_CATALOG.find((t) => t.id === 'plasma_cannon')! },
+          { ...TECH_CATALOG.find((t) => t.id === 'positron_computer')! },
+        ];
+        const resAct = computeBotAction(g, hydran.id);
+        expect(resAct?.type).toBe('RESEARCH');
+        expect((resAct as any).researches?.length).toBe(2);
+        expect(validateAction(g, resAct!).valid).toBe(true);
+      }
+
+      // 4. Mechanema: discounted Monolith (8 mat), 3-part UPGRADE, and 3-item BUILD
+      {
+        const gBuild = createInitialGame(2, ['mechanema', 'terran_federation'], [], undefined, false, [true, false], ['hard', undefined]);
+        const mech = gBuild.players[0]!;
+        gBuild.round = 8;
+        gBuild.maxRounds = 8;
+        mech.techTrack.researched = [{ ...TECH_CATALOG.find((t) => t.id === 'monolith')! }];
+        mech.colonyShips.ready = 0;
+        gBuild.techSupply = [];
+        gBuild.sectorDecks.ring1 = [];
+        gBuild.sectorDecks.ring2 = [];
+        gBuild.sectorDecks.ring3 = [];
+
+        // 4a. Discounted 8-material Monolith (vs standard 10)
+        mech.resources = { money: 2, science: 0, materials: 8 };
+        for (const tier of ['easy', 'normal', 'hard'] as const) {
+          const mono8Act = computeBotAction(gBuild, mech.id, tier);
+          expect(mono8Act?.type).toBe('BUILD');
+          expect((mono8Act as any).items.some((it: any) => it.itemType === 'monolith')).toBe(true);
+          expect(validateAction(gBuild, mono8Act!).valid).toBe(true);
+        }
+
+        // 4b. 3-item BUILD (Monolith 8 + Cruiser 4 + Interceptor 2 = 14 mat)
+        mech.resources = { money: 2, science: 0, materials: 14 };
+        for (const tier of ['easy', 'normal', 'hard'] as const) {
+          const build3Act = computeBotAction(gBuild, mech.id, tier);
+          expect(build3Act?.type).toBe('BUILD');
+          expect((build3Act as any).items.some((it: any) => it.itemType === 'monolith')).toBe(true);
+          expect((build3Act as any).items.length).toBe(3);
+          expect(validateAction(gBuild, build3Act!).valid).toBe(true);
+        }
+
+        const gUpg = createInitialGame(2, ['mechanema', 'terran_federation'], [], undefined, false, [true, false], ['hard', undefined]);
+        const mUpg = gUpg.players[0]!;
+        gUpg.round = 3;
+        mUpg.resources = { money: 16, science: 0, materials: 0 };
+        mUpg.colonyShips.ready = 0;
+        gUpg.techSupply = [];
+        gUpg.sectorDecks.ring1 = [];
+        gUpg.sectorDecks.ring2 = [];
+        gUpg.sectorDecks.ring3 = [];
+        mUpg.techTrack.researched.push(
+          { ...TECH_CATALOG.find((t) => t.id === 'fusion_source')! },
+          { ...TECH_CATALOG.find((t) => t.id === 'plasma_cannon')! },
+          { ...TECH_CATALOG.find((t) => t.id === 'improved_hull')! }
+        );
+        const home = gUpg.sectors.find((s) => s.discOwner === mUpg.id)!;
+        home.ships = [{ id: 'm_cr_1', ownerId: mUpg.id, type: 'cruiser', damage: 0 }];
+        const nUpgAct = computeBotAction(gUpg, mUpg.id, 'normal');
+        expect(nUpgAct?.type).toBe('UPGRADE');
+        expect((nUpgAct as any).upgrades.length).toBe(3);
+        const nUpgRes = executeAction(gUpg, nUpgAct!);
+        expect(nUpgRes.success).toBe(true);
+        expect(
+          nUpgRes.newState.players
+            .find((p) => p.id === mUpg.id)!
+            .blueprints.cruiser!.slots.some((p) => Boolean(p?.dice && p.dice.length > 0))
+        ).toBe(true);
+
+        const hUpgAct = computeBotAction(gUpg, mUpg.id, 'hard');
+        expect(hUpgAct?.type).toBe('UPGRADE');
+        expect((hUpgAct as any).upgrades.length).toBe(3);
+        const hUpgRes = executeAction(gUpg, hUpgAct!);
+        expect(hUpgRes.success).toBe(true);
+        expect(
+          hUpgRes.newState.players
+            .find((p) => p.id === mUpg.id)!
+            .blueprints.cruiser!.slots.some((p) => Boolean(p?.dice && p.dice.length > 0))
+        ).toBe(true);
+      }
+
+      // 5. Eridani Empire (treasury burn guard) & Orion Hegemony (4:1 exact trade)
+      {
+        const gEri = createInitialGame(2, ['eridani_empire', 'terran_federation'], [], undefined, false, [true, false], ['hard', undefined]);
+        const eri = gEri.players[0]!;
+        gEri.round = 1;
+        eri.influenceTrack.discsOnTrack = 2; // 21 upkeep vs 3 income -> burning 18 credits!
+        eri.resources = { money: 19, science: 0, materials: 0 };
+        eri.colonyShips.ready = 0;
+        gEri.techSupply = [];
+        const eriAct = computeBotAction(gEri, eri.id, 'hard');
+        expect(eriAct?.type).toBe('PASS');
+
+        const gOri = createInitialGame(2, ['orion_hegemony', 'terran_federation'], [], undefined, false, [true, false], ['normal', undefined]);
+        const ori = gOri.players[0]!;
+        gOri.phase = 'UPKEEP_PHASE';
+        ori.resources = { money: -1, science: 0, materials: 4 };
+        gOri.pendingBankruptcy = { playerId: ori.id, deficit: 1 };
+        const oriBkAct = computeBotAction(gOri, ori.id, 'hard');
+        expect(oriBkAct?.type).toBe('TRADE');
+        expect((oriBkAct as any).amount).toBe(4);
+        expect(validateAction(gOri, oriBkAct!).valid).toBe(true);
+
+        // Orion refuses to burn 4:1 reserves on Round 2 routine disc actions into an upkeep deficit
+        for (const tier of ['easy', 'normal', 'hard'] as const) {
+          const gOriDisc = createInitialGame(2, ['orion_hegemony', 'terran_federation'], [], undefined, false, [true, false], [tier, undefined]);
+          const o = gOriDisc.players[0]!;
+          gOriDisc.round = 2;
+          gOriDisc.phase = 'ACTION_PHASE';
+          gOriDisc.activePlayerIndex = 0;
+          // totalDiscs = 13; discsOnTrack = 10 -> upkeep = 1; income = 2; spending 1 disc drops to 9 (upkeep = 2, net = 0);
+          // let discsOnTrack = 9 (upkeep = 2), money = 0, income = 2 -> projectedMoney = 0, spending 1 disc -> 8 (upkeep = 3 -> deficit -1!).
+          o.influenceTrack.discsOnTrack = 9;
+          o.resources = { money: 0, science: 8, materials: 8 };
+          o.colonyShips.ready = 0;
+          gOriDisc.sectors.forEach((sec) => {
+            sec.ships = sec.ships.filter((sh) => sh.ownerId !== o.id);
+          });
+          const act = computeBotAction(gOriDisc, o.id, tier);
+          expect(act?.type).toBe('PASS');
+        }
       }
     });
   });

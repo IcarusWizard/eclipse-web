@@ -143,10 +143,111 @@ function getProjectedMoneyAfterDiscs(player: PlayerState, discsSpent: number, mo
   };
 }
 
-function canAffordExtraDisc(player: PlayerState, discsSpent = 1, minProjectedMoney = 0): boolean {
+function getTradeableMoneyReserve(
+  player: PlayerState,
+  spentScience = 0,
+  spentMaterials = 0
+): number {
+  const sciRate = getTradeRateForResource(player, 'science');
+  const matRate = getTradeRateForResource(player, 'material');
+  const availSci = Math.max(0, player.resources.science - spentScience);
+  const availMat = Math.max(0, player.resources.materials - spentMaterials);
+  return Math.floor(availSci / sciRate.spend) * sciRate.receive + Math.floor(availMat / matRate.spend) * matRate.receive;
+}
+
+function getNormalTradeReserveCap(
+  player: PlayerState,
+  state?: GameState,
+  highValueAction = false
+): number | undefined {
+  if (!state || state.round >= (state.maxRounds || 8) - 1) return undefined;
+  const worstSpend = Math.max(
+    getTradeRateForResource(player, 'material').spend,
+    getTradeRateForResource(player, 'science').spend
+  );
+  if (worstSpend >= 4) return highValueAction ? 1 : 0;
+  if (worstSpend === 3) return highValueAction ? 2 : 1;
+  return undefined;
+}
+
+function canAffordExtraDisc(
+  player: PlayerState,
+  discsSpent = 1,
+  minProjectedMoney = 0,
+  allowTradeReserve = false,
+  spentRes?: { money?: number; science?: number; materials?: number },
+  state?: GameState,
+  maxTradeCredits?: number
+): boolean {
   if (player.influenceTrack.discsOnTrack < discsSpent) return false;
-  const { projectedMoney } = getProjectedMoneyAfterDiscs(player, discsSpent);
-  return projectedMoney >= minProjectedMoney;
+  const remainingAfter = Math.max(0, player.influenceTrack.discsOnTrack - discsSpent);
+  const { moneyIncome, upkeepAfter, projectedMoney } = getProjectedMoneyAfterDiscs(
+    player,
+    discsSpent,
+    spentRes?.money || 0
+  );
+  if (
+    player.faction.id === 'eridani_empire' &&
+    state &&
+    state.round <= 3 &&
+    upkeepAfter > moneyIncome + 9 &&
+    remainingAfter < 5
+  ) {
+    return false;
+  }
+  if (projectedMoney >= minProjectedMoney) return true;
+  if (!allowTradeReserve) return false;
+  const rawReserve = getTradeableMoneyReserve(
+    player,
+    spentRes?.science || 0,
+    spentRes?.materials || 0
+  );
+  const cap =
+    maxTradeCredits !== undefined
+      ? (state && state.round >= (state.maxRounds || 8) - 1 ? undefined : maxTradeCredits)
+      : getNormalTradeReserveCap(player, state, false);
+  const reserve = cap !== undefined ? Math.min(rawReserve, cap) : rawReserve;
+  return projectedMoney + reserve >= Math.max(0, minProjectedMoney);
+}
+
+function canNormalAffordSectorClaim(
+  state: GameState,
+  player: PlayerState,
+  sector: SectorTile,
+  discsSpent = 1
+): boolean {
+  const highCap = getNormalTradeReserveCap(player, state, true);
+  if (canAffordExtraDisc(player, discsSpent, 0, true, undefined, state, highCap)) return true;
+  if (player.influenceTrack.discsOnTrack < discsSpent || player.colonyShips.ready <= 0) return false;
+
+  const simPlayer = clonePlayer(player);
+  const openPlanets = [...sector.planets]
+    .filter((p) => !p.colonizedBy)
+    .sort((a, b) => {
+      const wA = a.resource === 'money' ? 3 : a.isOrbital || a.resource === 'any' ? 2 : 0;
+      const wB = b.resource === 'money' ? 3 : b.isOrbital || b.resource === 'any' ? 2 : 0;
+      return wB - wA;
+    });
+
+  for (const p of openPlanets) {
+    if (simPlayer.colonyShips.ready <= 0) break;
+    const prefRes: 'money' | 'science' | 'material' | null =
+      p.isOrbital || p.resource === 'any'
+        ? simPlayer.population.money.cubesOnBoard > 0
+          ? 'money'
+          : null
+        : p.resource === 'money'
+        ? 'money'
+        : null;
+    if (!prefRes || simPlayer.population[prefRes].cubesOnBoard <= 0) continue;
+    if (!canColonizePlanetSlot(simPlayer, p, prefRes).canColonize) continue;
+    const cost = getColonizeColonyShipCost(simPlayer, p, prefRes);
+    if (simPlayer.colonyShips.ready < cost) continue;
+    simPlayer.colonyShips.ready -= cost;
+    simPlayer.population[prefRes].cubesOnBoard = Math.max(0, simPlayer.population[prefRes].cubesOnBoard - 1);
+  }
+
+  return canAffordExtraDisc(simPlayer, discsSpent, 0, true, undefined, state, highCap);
 }
 
 function hasResearch(player: PlayerState, techId: string): boolean {
@@ -200,6 +301,9 @@ function getBestColonizableResource(
   let bestRes: 'money' | 'science' | 'material' | null = null;
   let bestScore = -Infinity;
 
+  const moneyInc = getIncomeForTrack(player.population.money.cubesOnBoard);
+  const lowMoneyOrSlowTradeBoost = moneyInc <= 2 || (player.faction.tradeRatio || 2) >= 4 ? 14 : moneyInc <= 3 ? 8 : 0;
+
   for (const res of candidates) {
     if (player.population[res].cubesOnBoard <= 0) continue;
     if (!canColonizePlanetSlot(player, planet, res).canColonize) continue;
@@ -210,6 +314,7 @@ function getBestColonizableResource(
       if (summary.projectedMoney < 0) score += 60;
       else if (summary.projectedMoney < 4) score += 28;
       else score += 14;
+      score += lowMoneyOrSlowTradeBoost;
     } else if (res === 'material') {
       score += isEndgame ? 18 : 20;
     } else {
@@ -229,6 +334,7 @@ function scoreNormalSectorValue(state: GameState, player: PlayerState, sector: S
   const isEndgame = state.round >= state.maxRounds - 1;
   const peacefulAncients = coexistsPeacefullyWithNeutralAncients(player);
   let score = sector.victoryPoints * (isEndgame ? 16 : 10);
+  if (player.faction.id === 'planta') score += 10;
 
   if (sector.sectorNumber === 1 || (sector.coord.q === 0 && sector.coord.r === 0)) {
     score += isEndgame ? 20 : 12;
@@ -273,8 +379,8 @@ function scoreNormalSectorValue(state: GameState, player: PlayerState, sector: S
   }
 
   const ancientCount = getNetNeutralAncients(sector);
-  if (ancientCount > 0 && !peacefulAncients && sector.discOwner !== player.id) {
-    score -= ancientCount * 2;
+  if (ancientCount > 0 && sector.discOwner !== player.id) {
+    score += peacefulAncients ? ancientCount * 9 : -ancientCount * 2;
   }
 
   if (sector.discOwner !== player.id) {
@@ -391,10 +497,19 @@ function evaluateBlueprintCombatHeuristic(
   shipType: ShipType,
   targetShield = 0
 ): number {
+  let totalWeaponDice = 0;
+  for (const sl of bp.slots) {
+    if (sl?.dice) {
+      for (const d of sl.dice) totalWeaponDice += d.count;
+    }
+  }
+  if (totalWeaponDice === 0 && shipType !== 'orbital') {
+    return -50;
+  }
   const cannonScore = getWeaponDamageExpectation(bp, stats.computerBonus, targetShield) * 14;
   const hullScore = stats.totalHull * 7.5;
   const shieldScore = stats.shieldBonus * 9;
-  const compScore = stats.computerBonus * 4.5;
+  const compScore = Math.min(4, stats.computerBonus) * 4.5 + Math.max(0, stats.computerBonus - 4) * 1.0;
   const initScore = stats.totalInitiative * 2.2;
   const driveScore = shipType === 'starbase' || shipType === 'orbital' ? 0 : Math.min(3, stats.totalDriveSpeed) * 4.5;
   const regenScore = (stats.hasMorphShield ? 6 : 0) + (stats.hasRegenerativeHull ? 5 : 0);
@@ -456,7 +571,7 @@ function handleNormalPendingExplore(state: GameState, player: PlayerState): Game
     const rotsToTry = legalRots.length > 0 ? legalRots : [];
     for (const rot of rotsToTry) {
       const testTile: SectorTile = { ...tile, coord: pe.targetCoord, rotation: rot };
-      let score = testTile.victoryPoints * 8;
+      let score = testTile.victoryPoints * 8 + (player.faction.id === 'planta' ? 10 : 0);
       if (testTile.hasArtifact) score += 6;
       if (testTile.hasDiscovery) score += isEndgame ? 11 : 10;
       if (testTile.isPulsar) score += 10;
@@ -470,8 +585,10 @@ function handleNormalPendingExplore(state: GameState, player: PlayerState): Game
       }
 
       const ancients = testTile.ancientsCount || 0;
-      if (ancients > 0 && !peacefulAncients) {
-        if (ancients >= 2 && myFleetValue < 4 && state.round <= 2) {
+      if (ancients > 0) {
+        if (peacefulAncients) {
+          score += ancients * 11;
+        } else if (ancients >= 2 && myFleetValue < 4 && state.round <= 2) {
           score -= 18;
         } else {
           score -= ancients * 4;
@@ -542,8 +659,8 @@ function handleNormalPendingExplore(state: GameState, player: PlayerState): Game
   const canSafeClaim =
     player.influenceTrack.discsOnTrack > 0 &&
     (ancients === 0 || peacefulAncients) &&
-    (openPlanets > 0 || chosen.victoryPoints >= 2 || Boolean(chosen.isPulsar)) &&
-    (canAffordExtraDisc(player, 1, -1) || bestOption.score >= 22);
+    (openPlanets > 0 || chosen.victoryPoints >= 2 || Boolean(chosen.isPulsar) || (peacefulAncients && ancients > 0)) &&
+    canNormalAffordSectorClaim(state, player, chosen, pe.isSecondActivation ? 1 : 2);
 
   return {
     type: 'EXPLORE',
@@ -664,14 +781,14 @@ function handleNormalPendingDiscovery(state: GameState, player: PlayerState): Ga
   }
 
   const sector = state.sectors.find((s) => s.id === pd.sectorId);
+  const peacefulAncients = coexistsPeacefullyWithNeutralAncients(player);
   let claimInfluence: boolean | undefined = undefined;
-  if (pd.fromExplore && sector && !sector.discOwner) {
-    const val = scoreNormalSectorValue(state, player, sector);
+  if (pd.fromExplore && sector && !sector.discOwner && (!(sector.ancientsCount || 0) || peacefulAncients)) {
     const openPlanets = sector.planets.filter((p) => !p.isAdvanced || canColonizePlanetSlot(player, p).canColonize).length;
     claimInfluence =
       player.influenceTrack.discsOnTrack > 0 &&
-      (openPlanets > 0 || sector.victoryPoints >= 2 || Boolean(sector.isPulsar)) &&
-      (canAffordExtraDisc(player, 1, -1) || val >= 20);
+      (openPlanets > 0 || sector.victoryPoints >= 2 || Boolean(sector.isPulsar) || (peacefulAncients && (sector.ancientsCount || 0) > 0)) &&
+      canNormalAffordSectorClaim(state, player, sector, 1);
   }
 
   const action: GameAction = {
@@ -718,7 +835,8 @@ function handleNormalPendingExploreControl(state: GameState, player: PlayerState
   const keepThreshold = state.round >= state.maxRounds - 1 ? 12 : 10;
   const want =
     (canColonizeAny || sector.victoryPoints >= 2 || Boolean(sector.isPulsar) || (sector.hasArtifact && Boolean(player.hasArtifactCodex))) &&
-    canAffordExtraDisc(player, 1, -1) &&
+    (!(sector.ancientsCount || 0) || coexistsPeacefullyWithNeutralAncients(player)) &&
+    canNormalAffordSectorClaim(state, player, sector, 1) &&
     val >= keepThreshold;
 
   return {
@@ -769,11 +887,14 @@ function handleNormalPendingCombatConquest(state: GameState, player: PlayerState
   const canClaim = pc.canClaimInfluence !== false && !sector.isNebula && !sector.isBlackHole && !sector.isSupernovaExploded;
   const val = scoreNormalSectorValue(state, player, sector);
   const summary = calculatePlayerRoundSummary(player);
+  const isFinal = state.round >= state.maxRounds;
   const claimInfluence =
     sector.discOwner === player.id ||
     (canClaim &&
       player.influenceTrack.discsOnTrack > 0 &&
-      (val >= 10 || sector.victoryPoints >= 2 || summary.projectedMoney >= -1));
+      (val >= 10 || sector.victoryPoints >= 2 || sector.sectorNumber === 1) &&
+      (canNormalAffordSectorClaim(state, player, sector, 1) ||
+        (isFinal && sector.victoryPoints >= 3 && summary.projectedMoney >= -3)));
 
   const colonizePlanetIndices: number[] = [];
   const planetResourceChoices: Record<number, 'money' | 'science' | 'material'> = {};
@@ -1337,8 +1458,12 @@ function findBestNormalColonizeAction(state: GameState, player: PlayerState): Ga
   return bestAction && validateAction(state, bestAction).valid ? bestAction : null;
 }
 
-function findBestNormalExploreAction(state: GameState, player: PlayerState): ScoredAction | null {
-  if (!canAffordExtraDisc(player, 1, -1)) return null;
+function findBestNormalExploreAction(
+  state: GameState,
+  player: PlayerState,
+  isSecondActivation = false
+): ScoredAction | null {
+  if (!isSecondActivation && !canAffordExtraDisc(player, 1, 0, true, undefined, state)) return null;
   const hasWormholeGen = playerHasWormholeGenerator(player);
   const targets = getExplorableHexes(
     state.sectors,
@@ -1376,6 +1501,7 @@ function findBestNormalExploreAction(state: GameState, player: PlayerState): Sco
       playerId: player.id,
       fromCoord: t.from,
       targetCoord: t.target,
+      ...(isSecondActivation ? { isSecondActivation: true } : {}),
     };
     if (score > bestScore && validateAction(state, action).valid) {
       bestScore = score;
@@ -1390,6 +1516,7 @@ function findBestNormalExploreAction(state: GameState, player: PlayerState): Sco
       playerId: player.id,
       fromCoord: bestTarget.from,
       targetCoord: bestTarget.target,
+      ...(isSecondActivation ? { isSecondActivation: true } : {}),
     },
     score: bestScore,
   };
@@ -1439,16 +1566,24 @@ function scoreTechStrategicValue(
   let base = 24;
   switch (tech.id) {
     case 'quantum_grid':
-      base = isRoundFinal ? 20 : isEndgame ? 34 : 74;
+      base = (isRoundFinal ? 20 : isEndgame ? 34 : 74) + (player.influenceTrack.totalDiscs <= 12 && !isRoundFinal ? 24 : 0);
       break;
     case 'advanced_labs':
       base = (isEndgame ? 20 : 42) + advCounts.science * 22 + advCounts.any * 12;
       break;
     case 'advanced_mining':
-      base = (isEndgame ? 22 : 44) + advCounts.material * 22 + advCounts.any * 12;
+      base =
+        (isEndgame ? 22 : 44) +
+        advCounts.material * 22 +
+        advCounts.any * 12 +
+        (player.faction.id === 'mechanema' && !isEndgame ? 14 : 0);
       break;
     case 'advanced_economy':
-      base = (isEndgame ? 24 : 44) + advCounts.money * 24 + advCounts.any * 12;
+      base =
+        (isEndgame ? 24 : 44) +
+        advCounts.money * 24 +
+        advCounts.any * 12 +
+        (player.faction.id === 'orion_hegemony' && getIncomeForTrack(player.population.money.cubesOnBoard) <= 4 ? 22 : 0);
       break;
     case 'metasynthesis':
       base = (isEndgame ? 26 : 56) + (advCounts.money + advCounts.science + advCounts.material + advCounts.any) * 14;
@@ -1535,13 +1670,13 @@ function scoreTechStrategicValue(
           ? -100
           : state.round <= 4
           ? 22
-          : hasSafeMonoSite && (isEndgame || (player.resources.materials >= 7 && state.round >= 5 && ownWarships >= 2))
-          ? 62
+          : hasSafeMonoSite && (isEndgame || (player.resources.materials >= (player.faction.id === 'mechanema' ? 5 : 7) && state.round >= 5 && ownWarships >= 2))
+          ? 62 + (player.faction.id === 'mechanema' ? 10 : 0)
           : 24;
       break;
     }
     case 'advanced_robotics':
-      base = isRoundFinal ? 16 : isEndgame ? 30 : 54;
+      base = (isRoundFinal ? 16 : isEndgame ? 30 : 54) + (player.influenceTrack.totalDiscs <= 12 && !isRoundFinal ? 22 : 0);
       break;
     case 'nanorobots':
       base = isEndgame ? 20 : 48;
@@ -1579,7 +1714,7 @@ function scoreTechStrategicValue(
 }
 
 function findBestNormalResearchAction(state: GameState, player: PlayerState): ScoredAction | null {
-  if (!canAffordExtraDisc(player, 1, -1)) return null;
+  if (!canAffordExtraDisc(player, 1, 0, true, undefined, state)) return null;
   const maxRes = getMaxResearchActivations(player);
   const researchedSet = new Set(player.techTrack.researched.map((t) => t.id));
   const advCounts = getOwnedUncolonizedAdvancedCounts(state, player);
@@ -1618,7 +1753,7 @@ function findBestNormalResearchAction(state: GameState, player: PlayerState): Sc
       continue;
     }
     const cost = calculateTechCost(tech, trackCount, targetTrack, player.faction.id);
-    if (cost <= player.resources.science) {
+    if (cost <= player.resources.science && canAffordExtraDisc(player, 1, 0, true, { science: cost }, state)) {
       candidates.push({ tech, track: targetTrack, cost, score });
     }
   }
@@ -1660,7 +1795,7 @@ function findBestNormalResearchAction(state: GameState, player: PlayerState): Sc
         );
         const c2Count = isSingleTechLineFaction(player.faction.id) ? nextSet.size : nextCounts[tr2];
         const cost2 = calculateTechCost(tech2, c2Count, tr2, player.faction.id);
-        if (cost2 <= remSci) {
+        if (cost2 <= remSci && canAffordExtraDisc(player, 1, 0, true, { science: first.cost + cost2 }, state)) {
           const comboScore = first.score + s2 * 0.85 + 8;
           if (comboScore > bestScore) {
             const comboAction: GameAction = {
@@ -1742,7 +1877,7 @@ function getRepresentativeThreatSide(state: GameState, player: PlayerState): Sim
 }
 
 function findBestNormalUpgradeAction(state: GameState, player: PlayerState): ScoredAction | null {
-  if (!canAffordExtraDisc(player, 1, -1)) return null;
+  if (!canAffordExtraDisc(player, 1, 0, true, undefined, state)) return null;
   const maxUpgrades = getMaxUpgradeActivations(player);
   if (maxUpgrades <= 0) return null;
 
@@ -1894,10 +2029,16 @@ function findBestNormalUpgradeAction(state: GameState, player: PlayerState): Sco
       }
     }
 
-    // 3. Pair upgrades on same ship class (unless The Horde Battle Focus restriction applies)
+    // 3. Pair & Triple upgrades on same ship class (unless The Horde Battle Focus restriction applies)
     if (maxUpgrades >= 2 && player.faction.id !== 'the_horde') {
       validSingles.sort((a, b) => b.delta - a.delta);
       const topFirstSteps = validSingles.slice(0, 7);
+      const validPairs: Array<{
+        step1: { slotIndex: number; partId: string };
+        step2: { slotIndex: number; partId: string };
+        bp: ShipBlueprint;
+        delta: number;
+      }> = [];
       for (const step1 of topFirstSteps) {
         for (let s2 = 0; s2 < bp.maxSlots; s2++) {
           if (s2 === step1.slotIndex || bp.slots[s2]?.id === 'shift_port') continue;
@@ -1906,19 +2047,69 @@ function findBestNormalUpgradeAction(state: GameState, player: PlayerState): Sco
             const pairBp: ShipBlueprint = { ...step1.bp, slots: [...step1.bp.slots] };
             pairBp.slots[s2] = SHIP_PARTS[p2Id]!;
             const pStats = calculateBlueprintStats(pairBp, state.expansions);
-            if (!pStats.isValid) continue;
-            if (st !== 'starbase' && !bp.noDrives && pStats.totalDriveSpeed <= 0) continue;
             const delta = evaluateBlueprintCombatHeuristic(pairBp, pStats, st, threatShield) - baseEval;
-            if (delta > 8) {
-              rawCandidates.push({
-                upgrades: [
-                  { shipType: st, slotIndex: step1.slotIndex, partId: step1.partId },
-                  { shipType: st, slotIndex: s2, partId: p2Id },
-                ],
-                primaryShipType: st,
-                nextBlueprints: { ...player.blueprints, [st]: pairBp },
-                staticScore: delta * fleetMult + 6,
+            if (pStats.isValid && (st === 'starbase' || Boolean(bp.noDrives) || pStats.totalDriveSpeed > 0)) {
+              if (delta > 8) {
+                rawCandidates.push({
+                  upgrades: [
+                    { shipType: st, slotIndex: step1.slotIndex, partId: step1.partId },
+                    { shipType: st, slotIndex: s2, partId: p2Id },
+                  ],
+                  primaryShipType: st,
+                  nextBlueprints: { ...player.blueprints, [st]: pairBp },
+                  staticScore: delta * fleetMult + 6,
+                });
+                validPairs.push({
+                  step1: { slotIndex: step1.slotIndex, partId: step1.partId },
+                  step2: { slotIndex: s2, partId: p2Id },
+                  bp: pairBp,
+                  delta,
+                });
+              } else if (maxUpgrades >= 3 && (delta > 4 || SHIP_PARTS[p2Id]!.powerProduced >= 6)) {
+                validPairs.push({
+                  step1: { slotIndex: step1.slotIndex, partId: step1.partId },
+                  step2: { slotIndex: s2, partId: p2Id },
+                  bp: pairBp,
+                  delta,
+                });
+              }
+            } else if (maxUpgrades >= 3 && (SHIP_PARTS[p2Id]!.powerProduced >= 6 || delta > 4)) {
+              validPairs.push({
+                step1: { slotIndex: step1.slotIndex, partId: step1.partId },
+                step2: { slotIndex: s2, partId: p2Id },
+                bp: pairBp,
+                delta,
               });
+            }
+          }
+        }
+      }
+
+      if (maxUpgrades >= 3 && validPairs.length > 0) {
+        validPairs.sort((a, b) => b.delta - a.delta);
+        for (const pair of validPairs.slice(0, 4)) {
+          for (let s3 = 0; s3 < bp.maxSlots; s3++) {
+            if (s3 === pair.step1.slotIndex || s3 === pair.step2.slotIndex || bp.slots[s3]?.id === 'shift_port') continue;
+            for (const p3Id of bestPartsSubset.slice(0, 6)) {
+              if (p3Id === 'muon_source' || pair.bp.slots[s3]?.id === p3Id) continue;
+              const tripleBp: ShipBlueprint = { ...pair.bp, slots: [...pair.bp.slots] };
+              tripleBp.slots[s3] = SHIP_PARTS[p3Id]!;
+              const tStats = calculateBlueprintStats(tripleBp, state.expansions);
+              if (!tStats.isValid) continue;
+              if (st !== 'starbase' && !bp.noDrives && tStats.totalDriveSpeed <= 0) continue;
+              const delta = evaluateBlueprintCombatHeuristic(tripleBp, tStats, st, threatShield) - baseEval;
+              if (delta > 12) {
+                rawCandidates.push({
+                  upgrades: [
+                    { shipType: st, slotIndex: pair.step1.slotIndex, partId: pair.step1.partId },
+                    { shipType: st, slotIndex: pair.step2.slotIndex, partId: pair.step2.partId },
+                    { shipType: st, slotIndex: s3, partId: p3Id },
+                  ],
+                  primaryShipType: st,
+                  nextBlueprints: { ...player.blueprints, [st]: tripleBp },
+                  staticScore: delta * fleetMult + 12,
+                });
+              }
             }
           }
         }
@@ -1926,14 +2117,18 @@ function findBestNormalUpgradeAction(state: GameState, player: PlayerState): Sco
     }
   }
 
-  // Also test cross-class pairs for The Horde or split single upgrades when maxUpgrades >= 2
+  // Also test cross-class pairs (and 3-slot pairs+single for Mechanema Upgrade 3)
   if (maxUpgrades >= 2) {
     const bestByClass = new Map<ShipType, UpgradeCandidate>();
+    const bestPairByClass = new Map<ShipType, UpgradeCandidate>();
     for (const c of rawCandidates) {
-      if (c.upgrades.length !== 1) continue;
       const existing = bestByClass.get(c.primaryShipType);
-      if (!existing || c.staticScore > existing.staticScore) {
+      if (c.upgrades.length === 1 && (!existing || c.staticScore > existing.staticScore)) {
         bestByClass.set(c.primaryShipType, c);
+      }
+      const existingPair = bestPairByClass.get(c.primaryShipType);
+      if (c.upgrades.length === 2 && (!existingPair || c.staticScore > existingPair.staticScore)) {
+        bestPairByClass.set(c.primaryShipType, c);
       }
     }
     const singleClasses = Array.from(bestByClass.values()).sort((a, b) => b.staticScore - a.staticScore);
@@ -1950,6 +2145,23 @@ function findBestNormalUpgradeAction(state: GameState, player: PlayerState): Sco
         },
         staticScore: c1.staticScore + c2.staticScore * 0.75 + 4,
       });
+    }
+    if (maxUpgrades >= 3) {
+      for (const pairCand of bestPairByClass.values()) {
+        const extraSingle = singleClasses.find((sc) => sc.primaryShipType !== pairCand.primaryShipType);
+        if (extraSingle) {
+          rawCandidates.push({
+            upgrades: [...pairCand.upgrades, ...extraSingle.upgrades],
+            primaryShipType: pairCand.primaryShipType,
+            nextBlueprints: {
+              ...player.blueprints,
+              [pairCand.primaryShipType]: pairCand.nextBlueprints[pairCand.primaryShipType]!,
+              [extraSingle.primaryShipType]: extraSingle.nextBlueprints[extraSingle.primaryShipType]!,
+            },
+            staticScore: pairCand.staticScore + extraSingle.staticScore * 0.7 + 6,
+          });
+        }
+      }
     }
   }
 
@@ -2031,7 +2243,16 @@ function findBestNormalUpgradeAction(state: GameState, player: PlayerState): Sco
     // Count how many previously-unmounted parts this upgrade installs
     const installsUnmounted = cand.upgrades.filter((u) => u.partId && !mountedPartIds.has(u.partId) && !(BASIC_PART_IDS as readonly string[]).includes(u.partId)).length;
     const isEndgamePenalty = state.round === state.maxRounds ? -16 : state.round === state.maxRounds - 1 ? -6 : 0;
-    const readinessBonus = (unmountedCombatCount >= 2 && installsUnmounted >= 1 ? 22 : installsUnmounted >= 1 ? 10 : 0) + (hasMuonAvailable && cand.upgrades.some((u) => u.partId === 'muon_source') ? 10 : 0);
+    const factionReadyBoost =
+      (player.faction.id === 'eridani_empire' || player.faction.id === 'mechanema') &&
+      state.round <= 2 &&
+      installsUnmounted >= 1
+        ? 14
+        : 0;
+    const readinessBonus =
+      (unmountedCombatCount >= 2 && installsUnmounted >= 1 ? 22 : installsUnmounted >= 1 ? 10 : 0) +
+      (hasMuonAvailable && cand.upgrades.some((u) => u.partId === 'muon_source') ? 10 : 0) +
+      factionReadyBoost;
 
     const score = 34 + cand.staticScore * 0.45 + winRateGain * 65 + readinessBonus + isEndgamePenalty;
     if (!bestResult || score > bestResult.score) {
@@ -2058,7 +2279,7 @@ function findNearestThreatDist(state: GameState, player: PlayerState, sec: Secto
 }
 
 function findBestNormalBuildAction(state: GameState, player: PlayerState): ScoredAction | null {
-  if (!canAffordExtraDisc(player, 1, -1)) return null;
+  if (!canAffordExtraDisc(player, 1, 0, true, undefined, state)) return null;
   const maxBuilds = getMaxBuildActivations(player);
   const owned = getOwnedSectors(state, player.id);
   if (owned.length === 0) return null;
@@ -2215,6 +2436,7 @@ function findBestNormalBuildAction(state: GameState, player: PlayerState): Score
             38 +
             exposed.sec.victoryPoints * 4 +
             (exposedMono ? 35 : 0) +
+            (player.faction.id === 'planta' ? 8 : 0) +
             (standing.stance === 'ahead' ? 14 : 0) -
             (isRoundFinal && !exposedMono ? 4 : 0);
           if (!bestPick || val > bestPick.val) {
@@ -2257,6 +2479,8 @@ function findBestNormalBuildAction(state: GameState, player: PlayerState): Score
   }
 
   if (items.length === 0) return null;
+  const totalMatSpent = player.resources.materials - remMat;
+  if (!canAffordExtraDisc(player, 1, 0, true, { materials: totalMatSpent }, state)) return null;
   if (!validateBuildItems(state, player, items).valid) return null;
 
   const action: GameAction = {
@@ -2329,13 +2553,14 @@ function findShortestReachableMovePath(
 function buildEnemySidesForSectorSim(
   state: GameState,
   sector: SectorTile,
-  playerId: string
+  playerId: string,
+  excludeAncients = false
 ): { defenders: SimulatorSideConfig[]; enemyValue: number; isNeutralOnly: boolean } {
   const defenders: SimulatorSideConfig[] = [];
   let enemyValue = 0;
   let hasPlayerEnemy = false;
 
-  const neutralAncients = getNetNeutralAncients(sector);
+  const neutralAncients = excludeAncients ? 0 : getNetNeutralAncients(sector);
   if (neutralAncients > 0) {
     defenders.push(
       createDefaultSimulatorSide('ancient', {
@@ -2401,7 +2626,8 @@ function buildEnemySidesForSectorSim(
 }
 
 function findBestNormalMoveAction(state: GameState, player: PlayerState): ScoredAction | null {
-  if (!canAffordExtraDisc(player, 1, -1)) return null;
+  const moveCap = getNormalTradeReserveCap(player, state, true);
+  if (!canAffordExtraDisc(player, 1, 0, true, undefined, state, moveCap)) return null;
   const maxMoveActs = getEffectiveMoveActivationLimit(player);
   if (maxMoveActs <= 0) return null;
 
@@ -2486,7 +2712,7 @@ function findBestNormalMoveAction(state: GameState, player: PlayerState): Scored
     const attackers = mobileUnits.filter((u) => reachMap.get(u.shipId)?.has(sec.id));
     if (attackers.length === 0) continue;
 
-    const { defenders, enemyValue, isNeutralOnly } = buildEnemySidesForSectorSim(state, sec, player.id);
+    const { defenders, enemyValue, isNeutralOnly } = buildEnemySidesForSectorSim(state, sec, player.id, peacefulAncients);
     const hasEnemyPlayer =
       (sec.discOwner && sec.discOwner !== player.id && !(player.ambassadorTiles || []).includes(sec.discOwner)) ||
       sec.ships.some((s) => s.ownerId !== player.id && s.ownerId !== 'ancient');
@@ -2588,7 +2814,7 @@ function findBestNormalMoveAction(state: GameState, player: PlayerState): Scored
     // Assault target: pack up to maxMoveActs strongest eligible ships & verify with Combat Simulator
     if (simCount >= 6) continue;
     const chosenUnits = eligibleShips.slice(0, maxMoveActs);
-    const { defenders, isNeutralOnly } = buildEnemySidesForSectorSim(state, cand.sector, player.id);
+    const { defenders, isNeutralOnly } = buildEnemySidesForSectorSim(state, cand.sector, player.id, peacefulAncients);
     if (defenders.length === 0) continue;
 
     const moves: MoveStep[] = [];
@@ -2714,7 +2940,7 @@ function findBestNormalInfluenceAction(state: GameState, player: PlayerState): S
     for (const c of claimableTargets) {
       if (chosenClaimIds.length >= maxInf) break;
       if (c.val < (isEndgame ? 10 : 12)) continue;
-      if (!canAffordExtraDisc(player, 2 + chosenClaimIds.length, isEndgame ? -2 : 0)) break;
+      if (!canAffordExtraDisc(player, 2 + chosenClaimIds.length, isEndgame ? -1 : 0, true, undefined, state)) break;
 
       const testSeq = findValidClaimSequence(
         [...chosenClaimIds, c.sec.id],
@@ -2935,6 +3161,9 @@ function findProactiveTradeAction(
     for (const src of viableSources) {
       const batchesNeeded = Math.ceil(deficit / src.receive);
       if (batchesNeeded > src.maxBatches) continue;
+      if (src.spend >= 4 && !isEndgame && candidateTarget.score < Math.max(bestDirectScore + 14, 78)) {
+        continue;
+      }
       const spendAmt = batchesNeeded * src.spend;
       const gained = batchesNeeded * src.receive;
 
@@ -2990,7 +3219,7 @@ function handleNormalActionPhase(state: GameState, player: PlayerState): GameAct
   const isPassed = player.hasPassed || state.passedPlayerIds.includes(player.id);
 
   if (state.pendingExploreActivations && state.pendingExploreActivations > 0) {
-    const nextExplore = findBestNormalExploreAction(state, player);
+    const nextExplore = findBestNormalExploreAction(state, player, true);
     if (nextExplore && nextExplore.score > 20) return nextExplore.action;
     const finishAct: GameAction = { type: 'FINISH_EXPLORE', playerId: player.id };
     if (validateAction(state, finishAct).valid) return finishAct;
@@ -2998,7 +3227,7 @@ function handleNormalActionPhase(state: GameState, player: PlayerState): GameAct
 
   // Passed player reactions (Move / Build / Upgrade or Pass)
   if (isPassed) {
-    if (player.influenceTrack.discsOnTrack <= 1 || !canAffordExtraDisc(player, 1, 2)) {
+    if (player.influenceTrack.discsOnTrack <= 1 || !canAffordExtraDisc(player, 1, 2, false, undefined, state)) {
       return { type: 'PASS', playerId: player.id };
     }
     const reactMove = findBestNormalMoveAction(state, player);

@@ -10,6 +10,7 @@ import {
   getAvailableFactions,
 } from '../../engine/rules/setup';
 import { BotDifficulty, FactionInfo } from '../../engine/types/player';
+import { isSupportedBotFaction } from '../../engine/ai/terranBot';
 import {
   Users,
   Play,
@@ -123,6 +124,7 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
 
   const handleSelectFaction = (factionId: string) => {
     if (!availableFactions.some((f) => f.id === factionId)) return;
+    if (botSeats[currentDrafterIndex] && !isSupportedBotFaction(factionId)) return;
     const conflictingPlayerIndex = draftedFactions.findIndex(
       (id, idx) => idx !== currentDrafterIndex && areFactionsConflictingColor(id, factionId)
     );
@@ -151,7 +153,7 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
   const availableFactions = getAvailableFactions(selectedExpansions);
 
   const handleRandomize = () => {
-    // Pick N factions with distinct colors randomly across all available factions
+    // Pick N factions with distinct colors randomly across all available factions (respecting AI seat restrictions)
     const colorGroups: FactionColorGroup[] = ['red', 'blue', 'green', 'yellow', 'white', 'black'];
     if (selectedExpansions.includes('seekers')) {
       colorGroups.push('purple', 'orange');
@@ -162,16 +164,33 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
     if (selectedExpansions.includes('community_factions')) {
       colorGroups.push('cyan', 'indigo', 'magenta', 'lime');
     }
-    const shuffledColors = [...colorGroups].sort(() => Math.random() - 0.5).slice(0, playerCount);
-    const selected: string[] = [];
-    for (const color of shuffledColors) {
-      const candidates = availableFactions.filter((f) => FACTION_COLOR_GROUP[f.id] === color);
-      if (candidates.length > 0) {
-        const chosen = candidates[Math.floor(Math.random() * candidates.length)]!;
-        selected.push(chosen.id);
+    const baseColorGroups: FactionColorGroup[] = ['red', 'blue', 'green', 'yellow', 'white', 'black'];
+    const selected: string[] = Array.from({ length: playerCount }, () => '');
+    const usedColors = new Set<string>();
+
+    // Assign bot seats first from base-color groups so they never collide into expansion-only colors
+    const seatIndices = Array.from({ length: playerCount }, (_, idx) => idx).sort(
+      (a, b) => Number(Boolean(botSeats[b])) - Number(Boolean(botSeats[a]))
+    );
+    for (const seatIdx of seatIndices) {
+      const poolGroups = (botSeats[seatIdx] ? baseColorGroups : colorGroups)
+        .filter((c) => !usedColors.has(c))
+        .sort(() => Math.random() - 0.5);
+      for (const color of poolGroups) {
+        const candidates = availableFactions.filter(
+          (f) =>
+            FACTION_COLOR_GROUP[f.id] === color &&
+            (!botSeats[seatIdx] || isSupportedBotFaction(f.id))
+        );
+        if (candidates.length > 0) {
+          const chosen = candidates[Math.floor(Math.random() * candidates.length)]!;
+          selected[seatIdx] = chosen.id;
+          usedColors.add(color);
+          break;
+        }
       }
     }
-    setDraftedFactions(selected);
+    setDraftedFactions(selected.filter(Boolean));
     setCurrentDrafterIndex(playerCount - 1);
   };
 
@@ -280,11 +299,60 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
           {/* Commander Stepper Chips */}
           <div>
             <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-              {isDraftMode ? l('Faction Selection:', '势力选择：') : l('Draft Progress:', '选择进度：')}
+              {isDraftMode ? l('Faction Selection & AI Seats:', '势力选择与 AI 席位：') : l('Draft Progress:', '选择进度：')}
             </div>
             {isDraftMode ? (
-              <div className="text-xs text-indigo-300 font-medium py-1">
-                {l('Drafted in-game in reverse turn order.', '开局后按逆行动顺序轮抽势力。')}
+              <div className="space-y-1.5">
+                <div className="text-[11px] text-indigo-300 font-medium">
+                  {l('Drafted in-game in reverse turn order.', '开局后按逆行动顺序轮抽势力。')}
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {Array.from({ length: playerCount }).map((_, pIdx) => (
+                    <div key={pIdx} className="flex items-center gap-1">
+                      <span className="font-mono text-[10px] text-slate-400">P{pIdx + 1}:</span>
+                      <button
+                        type="button"
+                        data-testid={`newgame-seat-ai-toggle-${pIdx}`}
+                        onClick={() => {
+                          const nextIsBot = !botSeats[pIdx];
+                          setBotSeats((prev) => {
+                            const next = [...prev];
+                            next[pIdx] = nextIsBot;
+                            return next;
+                          });
+                        }}
+                        className={`px-1.5 py-1 rounded-lg border text-[10px] font-bold transition cursor-pointer ${
+                          botSeats[pIdx]
+                            ? 'bg-emerald-950 text-emerald-300 border-emerald-500/70'
+                            : 'bg-slate-900 text-slate-500 border-slate-800 hover:border-slate-600'
+                        }`}
+                        title={l('Toggle AI Bot for this seat (Terrans & 6 Base Aliens)', '切换此席位为 AI（支持人族与 6 基础异星）')}
+                      >
+                        {botSeats[pIdx] ? '🤖' : '👤'}
+                      </button>
+                      {botSeats[pIdx] && (
+                        <select
+                          data-testid={`newgame-seat-ai-difficulty-${pIdx}`}
+                          value={botDifficulties[pIdx] || 'normal'}
+                          onChange={(e) => {
+                            const nextDiff = e.target.value as BotDifficulty;
+                            setBotDifficulties((prev) => {
+                              const next = [...prev];
+                              next[pIdx] = nextDiff;
+                              return next;
+                            });
+                          }}
+                          className="px-1 py-1 rounded-lg border border-emerald-700/60 bg-slate-900 text-[10px] font-bold text-emerald-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
+                          title={l('AI Difficulty Level', 'AI 难度级别')}
+                        >
+                          <option value="easy">{l('Easy', '简单')}</option>
+                          <option value="normal">{l('Normal', '普通')}</option>
+                          <option value="hard">{l('Hard', '困难')}</option>
+                        </select>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : (
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -329,16 +397,16 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
                             next[pIdx] = nextIsBot;
                             return next;
                           });
-                          if (nextIsBot && (!factionObj || !factionObj.isHuman)) {
-                            const freeTerran = availableFactions.find(
+                          if (nextIsBot && (!factionObj || !isSupportedBotFaction(factionObj.id))) {
+                            const freeBotFaction = availableFactions.find(
                               (f) =>
-                                f.isHuman &&
+                                isSupportedBotFaction(f.id) &&
                                 !draftedFactions.some((id, idx) => idx !== pIdx && areFactionsConflictingColor(id, f.id))
                             );
-                            if (freeTerran) {
+                            if (freeBotFaction) {
                               setDraftedFactions((prev) => {
                                 const next = [...prev];
-                                next[pIdx] = freeTerran.id;
+                                next[pIdx] = freeBotFaction.id;
                                 return next;
                               });
                             }
@@ -349,7 +417,7 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
                             ? 'bg-emerald-950 text-emerald-300 border-emerald-500/70'
                             : 'bg-slate-900 text-slate-500 border-slate-800 hover:border-slate-600'
                         }`}
-                        title={l('Toggle Terran AI Bot for this seat', '切换此席位为人族 AI')}
+                        title={l('Toggle AI Bot for this seat (Terrans & 6 Base Aliens)', '切换此席位为 AI（支持人族与 6 基础异星）')}
                       >
                         {botSeats[pIdx] ? '🤖' : '👤'}
                       </button>
@@ -672,20 +740,22 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
               (id, idx) => idx !== currentDrafterIndex && areFactionsConflictingColor(id, faction.id)
             );
             const isClaimedByOther = conflictingPlayerIndex !== -1;
+            const isBotRestricted = Boolean(botSeats[currentDrafterIndex] && !isSupportedBotFaction(faction.id));
+            const isDisabledCard = isClaimedByOther || isBotRestricted;
             const isSelectedByCurrent = draftedFactions[currentDrafterIndex] === faction.id;
 
             return (
               <div
                 key={faction.id}
                 onClick={() => {
-                  if (!isClaimedByOther) {
+                  if (!isDisabledCard) {
                     handleSelectFaction(faction.id);
                   }
                 }}
                 className={`p-3 rounded-xl border flex flex-col justify-between transition-all select-none ${
                   isSelectedByCurrent
                     ? 'border-cyan-400 bg-cyan-950/40 shadow-lg shadow-cyan-950 ring-2 ring-cyan-400/60 cursor-pointer'
-                    : isClaimedByOther
+                    : isDisabledCard
                     ? 'border-slate-800/80 bg-slate-950/40 opacity-45 cursor-not-allowed'
                     : 'border-slate-800 bg-slate-900/90 hover:border-slate-600 hover:bg-slate-850 cursor-pointer'
                 }`}
@@ -774,6 +844,10 @@ export const NewGameModal: React.FC<NewGameModalProps> = ({ onStartGame, onClose
                       {draftedFactions[conflictingPlayerIndex] === faction.id
                         ? l(`Claimed by Player ${conflictingPlayerIndex + 1}`, `已被玩家 ${conflictingPlayerIndex + 1} 选择`)
                         : l(`Color In Use (Player ${conflictingPlayerIndex + 1})`, `阵营颜色冲突（玩家 ${conflictingPlayerIndex + 1}）`)}
+                    </div>
+                  ) : isBotRestricted ? (
+                    <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider text-center py-1 bg-slate-950/60 rounded">
+                      {l('AI: Terran & 6 Base Aliens Only', 'AI 仅支持人族与 6 基础异星')}
                     </div>
                   ) : isSelectedByCurrent ? (
                     <div className="flex items-center justify-center gap-1 py-1 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/50 text-xs font-bold">

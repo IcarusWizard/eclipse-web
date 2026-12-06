@@ -7,7 +7,12 @@
 
 import { createInitialGame } from '../src/engine/rules/setup';
 import { computeCurrentScores, executeAction, validateAction } from '../src/engine/rules/gameReducer';
-import { computeBotAction, getPriorityActorId, TERRAN_FACTION_IDS } from '../src/engine/ai/terranBot';
+import {
+  computeBotAction,
+  getPriorityActorId,
+  STANDARD_ALIEN_FACTION_IDS,
+  TERRAN_FACTION_IDS,
+} from '../src/engine/ai/terranBot';
 import { BotDifficulty } from '../src/engine/types/player';
 import { GameState } from '../src/engine/types/state';
 import { GameAction } from '../src/engine/types/actions';
@@ -29,7 +34,7 @@ function parseDifficulty(val?: string): BotDifficulty | null {
 function parseCliArgs() {
   let games = 30;
   let players = 4;
-  let factions: 'terran' | 'mixed' = 'terran';
+  let factions: 'terran' | 'mixed' | 'aliens' = 'terran';
   let maxSteps = 4500;
   let tierA: BotDifficulty = 'hard';
   let tierB: BotDifficulty = 'normal';
@@ -43,7 +48,7 @@ function parseCliArgs() {
       if (Number.isFinite(n) && n >= 2 && n <= 6) players = Math.floor(n);
     } else if (arg.startsWith('--factions=')) {
       const val = arg.split('=')[1];
-      if (val === 'mixed' || val === 'terran') factions = val;
+      if (val === 'mixed' || val === 'terran' || val === 'aliens') factions = val;
     } else if (arg.startsWith('--max-steps=')) {
       const n = Number(arg.split('=')[1]);
       if (Number.isFinite(n) && n >= 500) maxSteps = Math.floor(n);
@@ -109,14 +114,34 @@ function emptyTierStats(): TierStats {
   };
 }
 
+interface FactionPerf {
+  seats: number;
+  totalVp: number;
+  bestVp: number;
+  wins: number;
+  bankruptcies: number;
+}
+
 function runBenchmark() {
   const { games, players: playerCount, factions, maxSteps, tierA, tierB } = parseCliArgs();
-  const basePool = factions === 'mixed' ? MIXED_FACTION_IDS : [...TERRAN_FACTION_IDS];
+  const basePool =
+    factions === 'aliens'
+      ? [...STANDARD_ALIEN_FACTION_IDS]
+      : factions === 'mixed'
+      ? MIXED_FACTION_IDS
+      : [...TERRAN_FACTION_IDS];
 
   const stats: Record<BotDifficulty, TierStats> = {
     easy: emptyTierStats(),
     normal: emptyTierStats(),
     hard: emptyTierStats(),
+  };
+  const factionStats: Record<string, FactionPerf> = {};
+  const ensureFaction = (fid: string): FactionPerf => {
+    if (!factionStats[fid]) {
+      factionStats[fid] = { seats: 0, totalVp: 0, bestVp: 0, wins: 0, bankruptcies: 0 };
+    }
+    return factionStats[fid]!;
   };
 
   let completedGames = 0;
@@ -125,8 +150,9 @@ function runBenchmark() {
 
   for (let g = 0; g < games; g++) {
     const selectedFactions: string[] = [];
+    const factionShift = Math.floor(g / 2);
     for (let i = 0; i < playerCount; i++) {
-      selectedFactions.push(basePool[(i + g) % basePool.length]!);
+      selectedFactions.push(basePool[(i + factionShift) % basePool.length]!);
     }
     const botSeats = Array.from({ length: playerCount }, () => true);
     const botDifficulties: BotDifficulty[] = Array.from({ length: playerCount }, (_, idx) =>
@@ -174,6 +200,9 @@ function runBenchmark() {
       }
       if (action.type === 'ABANDON_SECTOR_BANKRUPTCY') {
         stats[diff].bankruptcies += 1;
+        if (actor?.faction.id) {
+          ensureFaction(`${diff}:${actor.faction.id}`).bankruptcies += 1;
+        }
       }
 
       const check = validateAction(state, action);
@@ -225,7 +254,12 @@ function runBenchmark() {
     for (const p of state.players) {
       const diff = seatDifficulty.get(p.id) || 'normal';
       const bd = scoreSummary[p.id];
+      const fKey = `${diff}:${p.faction.id}`;
+      const fEntry = ensureFaction(fKey);
+      fEntry.seats += 1;
       if (bd) {
+        fEntry.totalVp += bd.total;
+        if (bd.total > fEntry.bestVp) fEntry.bestVp = bd.total;
         stats[diff].totalVp += bd.total;
         stats[diff].sectorsVp += bd.sectors;
         stats[diff].repVp += bd.reputation;
@@ -250,6 +284,7 @@ function runBenchmark() {
     for (const w of winners) {
       const wDiff = seatDifficulty.get(w.id) || 'normal';
       stats[wDiff].wins += 1 / winners.length;
+      ensureFaction(`${wDiff}:${w.faction.id}`).wins += 1 / winners.length;
       if (winners.length === 1) stats[wDiff].outrightWins += 1;
       else stats[wDiff].ties += 1;
     }
@@ -280,6 +315,24 @@ function runBenchmark() {
 
   printTier(tierA, stats[tierA]);
   printTier(tierB, stats[tierB]);
+
+  if (factions !== 'terran') {
+    console.log('\nPer-Faction Performance Breakdown:');
+    for (const fId of basePool) {
+      const parts: string[] = [];
+      for (const t of [tierA, tierB]) {
+        const fs = factionStats[`${t}:${fId}`];
+        if (fs && fs.seats > 0) {
+          const avg = (fs.totalVp / fs.seats).toFixed(1);
+          const win = ((fs.wins / fs.seats) * 100).toFixed(0);
+          parts.push(`${t}: ${avg} VP (win ${win}%, peak ${fs.bestVp}, bk ${fs.bankruptcies})`);
+        }
+      }
+      if (parts.length > 0) {
+        console.log(`  ${fId.padEnd(22)} ${parts.join(' | ')}`);
+      }
+    }
+  }
 
   const winAPct = (stats[tierA].wins / Math.max(1, completedGames)) * 100;
   const winBPct = (stats[tierB].wins / Math.max(1, completedGames)) * 100;

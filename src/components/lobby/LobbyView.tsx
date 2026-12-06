@@ -89,6 +89,7 @@ import {
 import { useLanguage } from '../../i18n/LanguageContext';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import type { BotDifficulty } from '../../engine/types/player';
+import { isSupportedBotFaction } from '../../engine/ai/terranBot';
 import {
   translateFactionName,
   translateExpansionName,
@@ -275,14 +276,18 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
     setSelectedFactions((currentFactions) => {
       const updated = [...currentFactions];
       for (let i = 0; i < updated.length; i++) {
-        if (!isFactionAvailable(updated[i]!, next)) {
+        const needsBotConstraint = gameMode === 'local' && botSeats[i];
+        if (!isFactionAvailable(updated[i]!, next) || (needsBotConstraint && !isSupportedBotFaction(updated[i]!))) {
           const replacement =
             nextAvailable.find(
               (cand) =>
+                (!needsBotConstraint || isSupportedBotFaction(cand.id)) &&
                 !updated
                   .slice(0, playerCount)
                   .some((otherId, otherIdx) => otherIdx !== i && areFactionsConflictingColor(otherId, cand.id))
-            ) || nextAvailable.find((cand) => cand.id !== updated[i]) || nextAvailable[0];
+            ) ||
+            nextAvailable.find((cand) => (!needsBotConstraint || isSupportedBotFaction(cand.id)) && cand.id !== updated[i]) ||
+            nextAvailable[0];
           if (replacement) {
             updated[i] = replacement.id;
           }
@@ -307,14 +312,18 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       setSelectedFactions((currentFactions) => {
         const updated = [...currentFactions];
         for (let i = 0; i < updated.length; i++) {
-          if (!isFactionAvailable(updated[i]!, next)) {
+          const needsBotConstraint = gameMode === 'local' && botSeats[i];
+          if (!isFactionAvailable(updated[i]!, next) || (needsBotConstraint && !isSupportedBotFaction(updated[i]!))) {
             const replacement =
               nextAvailable.find(
                 (cand) =>
+                  (!needsBotConstraint || isSupportedBotFaction(cand.id)) &&
                   !updated
                     .slice(0, playerCount)
                     .some((otherId, otherIdx) => otherIdx !== i && areFactionsConflictingColor(otherId, cand.id))
-              ) || nextAvailable.find((cand) => cand.id !== updated[i]) || nextAvailable[0];
+              ) ||
+              nextAvailable.find((cand) => (!needsBotConstraint || isSupportedBotFaction(cand.id)) && cand.id !== updated[i]) ||
+              nextAvailable[0];
             if (replacement) {
               updated[i] = replacement.id;
             }
@@ -329,6 +338,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
   const handleFactionChange = (playerIdx: number, factionId: string) => {
     if (!availableFactions.some((f) => f.id === factionId)) return;
+    if (gameMode === 'local' && botSeats[playerIdx] && !isSupportedBotFaction(factionId)) return;
     setSelectedFactions((prev) => {
       const next = [...prev];
       next[playerIdx] = factionId;
@@ -344,18 +354,19 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       return next;
     });
     if (nextIsBot) {
-      // Auto-assign a non-conflicting Terran faction for Level 1 Terran AI
+      // Keep Terrans or the 6 standard base-game aliens; replace only unsupported expansion/community factions
       setSelectedFactions((prev) => {
         const cur = prev[playerIdx];
         const curObj = availableFactions.find((f) => f.id === cur);
-        if (curObj?.isHuman) return prev;
-        const replacement = availableFactions.find(
-          (cand) =>
-            cand.isHuman &&
-            !prev
-              .slice(0, playerCount)
-              .some((otherId, otherIdx) => otherIdx !== playerIdx && areFactionsConflictingColor(otherId, cand.id))
-        ) || availableFactions.find((cand) => cand.isHuman);
+        if (curObj && isSupportedBotFaction(curObj.id)) return prev;
+        const replacement =
+          availableFactions.find(
+            (cand) =>
+              isSupportedBotFaction(cand.id) &&
+              !prev
+                .slice(0, playerCount)
+                .some((otherId, otherIdx) => otherIdx !== playerIdx && areFactionsConflictingColor(otherId, cand.id))
+          ) || availableFactions.find((cand) => isSupportedBotFaction(cand.id));
         if (!replacement) return prev;
         const next = [...prev];
         next[playerIdx] = replacement.id;
@@ -1188,8 +1199,8 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       <div className="font-bold text-white text-xs">{l('Local Hotseat / Solo vs AI Mode', '本地热座 / 单人对战 AI 模式')}</div>
                       <p className="text-[11px] text-purple-300/80 mt-0.5">
                         {l(
-                          `In a Local Game, play pass-and-play or toggle any seat below to 🤖 AI (Terran) to play solo against heuristic bots.`,
-                          `在本地对局中，你可以进行热座同屏对战，或将下方任意席位切换为 🤖 AI (人族) 进行单人对战。`
+                          `In a Local Game, play pass-and-play or toggle any seat below to 🤖 AI (Terran & 6 Base Aliens) to play solo against bots.`,
+                          `在本地对局中，你可以进行热座同屏对战，或将下方任意席位切换为 🤖 AI（支持人族与 6 个基础异星种族）进行单人对战。`
                         )}
                       </p>
                     </div>
@@ -1230,7 +1241,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               </div>
 
               {/* Preset Factions Roster (Only if not in draft mode) */}
-              {!isDraftMode && (
+              {!isDraftMode ? (
                 <div className="space-y-2.5">
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
                     {l(`Species Factions Selection (${playerCount} Required)`, `势力种族选择（需选 ${playerCount} 个）`)}
@@ -1253,9 +1264,9 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                                       ? 'bg-emerald-950 text-emerald-300 border-emerald-500/70'
                                       : 'bg-slate-900 text-slate-400 border-slate-700 hover:border-slate-500'
                                   }`}
-                                  title={l('Toggle between Human player and Terran AI Bot (Local Game)', '切换玩家控制或人类人族 AI 托管（仅限本地对局）')}
+                                  title={l('Toggle between Human player and AI Bot (Terrans & 6 Base Aliens)', '切换玩家控制或 AI 托管（支持人族与 6 基础异星）')}
                                 >
-                                  {botSeats[pIdx] ? l('🤖 AI (Terran)', '🤖 AI (人族)') : l('👤 Human', '👤 人类')}
+                                  {botSeats[pIdx] ? l('🤖 AI', '🤖 AI') : l('👤 Human', '👤 人类')}
                                 </button>
                               )}
                               {gameMode === 'local' && botSeats[pIdx] && (
@@ -1291,7 +1302,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                             className="w-full bg-slate-900 border border-slate-700 text-xs font-bold rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
                           >
                             {availableFactions
-                              .filter((f) => !(gameMode === 'local' && botSeats[pIdx]) || f.isHuman)
+                              .filter((f) => !(gameMode === 'local' && botSeats[pIdx]) || isSupportedBotFaction(f.id))
                               .map((f) => {
                                 const isTakenByOther = selectedFactions
                                   .slice(0, playerCount)
@@ -1312,6 +1323,56 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                     })}
                   </div>
                 </div>
+              ) : (
+                gameMode === 'local' && (
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
+                      {l('Local Draft AI Seats Configuration', '本地轮抽席位 AI 控制配置')}
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                      {Array.from({ length: playerCount }).map((_, pIdx) => (
+                        <div key={pIdx} className="bg-slate-950 p-2 rounded-xl border border-slate-800 flex flex-col gap-1.5">
+                          <div className="flex items-center justify-between text-[11px] text-slate-400">
+                            <span className="font-mono font-bold">{l(`Seat ${pIdx + 1}`, `席位 ${pIdx + 1}`)}</span>
+                            <button
+                              type="button"
+                              data-testid={`lobby-seat-ai-toggle-${pIdx}`}
+                              onClick={() => toggleSeatBot(pIdx)}
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold border transition cursor-pointer ${
+                                botSeats[pIdx]
+                                  ? 'bg-emerald-950 text-emerald-300 border-emerald-500/70'
+                                  : 'bg-slate-900 text-slate-400 border-slate-700 hover:border-slate-500'
+                              }`}
+                              title={l('Toggle between Human player and AI Bot (Terrans & 6 Base Aliens)', '切换玩家控制或 AI 托管（支持人族与 6 基础异星）')}
+                            >
+                              {botSeats[pIdx] ? l('🤖 AI', '🤖 AI') : l('👤 Human', '👤 人类')}
+                            </button>
+                          </div>
+                          {botSeats[pIdx] && (
+                            <select
+                              data-testid={`lobby-seat-ai-difficulty-${pIdx}`}
+                              value={botDifficulties[pIdx] || 'normal'}
+                              onChange={(e) => {
+                                const nextDiff = e.target.value as BotDifficulty;
+                                setBotDifficulties((prev) => {
+                                  const next = [...prev];
+                                  next[pIdx] = nextDiff;
+                                  return next;
+                                });
+                              }}
+                              className="w-full px-1.5 py-1 rounded text-[10px] font-bold border border-emerald-700/60 bg-slate-900 text-emerald-200 focus:outline-none focus:border-cyan-400 cursor-pointer"
+                              title={l('AI Difficulty Level', 'AI 难度级别')}
+                            >
+                              <option value="easy">{l('Easy', '简单')}</option>
+                              <option value="normal">{l('Normal', '普通')}</option>
+                              <option value="hard">{l('Hard', '困难')}</option>
+                            </select>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )
               )}
 
               {/* Expansions Selection (Default: No expansions) */}

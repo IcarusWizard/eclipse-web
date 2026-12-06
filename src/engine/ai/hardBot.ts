@@ -239,23 +239,45 @@ function getTradeableMoneyReserve(
   return fromSci + fromMat;
 }
 
+function getTradeReserveCap(
+  player: PlayerState,
+  state?: GameState,
+  highValueAction = false
+): number | undefined {
+  if (!state || state.round >= (state.maxRounds || 8) - 1) return undefined;
+  const worstSpend = Math.max(
+    getTradeRateForResource(player, 'material').spend,
+    getTradeRateForResource(player, 'science').spend
+  );
+  if (worstSpend >= 4) return highValueAction ? 1 : 0;
+  if (worstSpend === 3) return highValueAction ? 2 : 1;
+  return undefined;
+}
+
 function canAffordExtraDiscSafely(
   player: PlayerState,
   discsSpent = 1,
   minPostMoney = 0,
   allowTradeReserve = true,
-  spentRes?: { money?: number; science?: number; materials?: number }
+  spentRes?: { money?: number; science?: number; materials?: number },
+  state?: GameState,
+  maxTradeCredits?: number
 ): boolean {
   if (player.influenceTrack.discsOnTrack < discsSpent) return false;
   const { projectedMoney } = getProjectedMoneyAfterDiscs(player, discsSpent, spentRes?.money || 0);
   if (projectedMoney >= minPostMoney) return true;
   if (!allowTradeReserve) return false;
-  // Verify post-spend resources still cover Upkeep cleanly
-  const postTradeReserve = getTradeableMoneyReserve(
+  // Verify post-spend resources still cover Upkeep cleanly (respecting tradeRatio cap before endgame)
+  const rawReserve = getTradeableMoneyReserve(
     player,
     spentRes?.science || 0,
     spentRes?.materials || 0
   );
+  const cap =
+    maxTradeCredits !== undefined
+      ? (state && state.round >= (state.maxRounds || 8) - 1 ? undefined : maxTradeCredits)
+      : getTradeReserveCap(player, state, false);
+  const postTradeReserve = cap !== undefined ? Math.min(rawReserve, cap) : rawReserve;
   return projectedMoney + postTradeReserve >= Math.max(0, minPostMoney);
 }
 
@@ -267,9 +289,11 @@ function canAffordSectorClaimAfterColonize(
   player: PlayerState,
   sector: SectorTile,
   discsSpent = 1,
-  minPostMoney = 0
+  minPostMoney = 0,
+  state?: GameState
 ): boolean {
-  if (canAffordExtraDiscSafely(player, discsSpent, minPostMoney)) return true;
+  const highCap = getTradeReserveCap(player, state, true);
+  if (canAffordExtraDiscSafely(player, discsSpent, minPostMoney, true, undefined, state, highCap)) return true;
   if (player.influenceTrack.discsOnTrack < discsSpent || player.colonyShips.ready <= 0) return false;
 
   const simPlayer = clonePlayer(player);
@@ -299,7 +323,7 @@ function canAffordSectorClaimAfterColonize(
     simPlayer.population[prefRes].cubesOnBoard = Math.max(0, simPlayer.population[prefRes].cubesOnBoard - 1);
   }
 
-  return canAffordExtraDiscSafely(simPlayer, discsSpent, minPostMoney);
+  return canAffordExtraDiscSafely(simPlayer, discsSpent, minPostMoney, true, undefined, state, highCap);
 }
 
 /**
@@ -325,8 +349,10 @@ function applyFreeColonizationsForEval(state: GameState, playerId: string): void
       const gain = getMarginalIncomeGain(player, res);
       const sc =
         gain * 10 +
-        (res === 'money' && summary.projectedMoney < 2
+        (res === 'money' && (summary.projectedMoney < 2 || summary.income.money <= 2 || (player.faction.tradeRatio || 2) >= 4)
           ? 75
+          : res === 'material' && summary.income.materials <= 2
+          ? 48
           : res === 'material' && summary.income.materials <= 4
           ? 38
           : res === 'science' && summary.income.science <= 4
@@ -383,12 +409,15 @@ function getBestColonizableResource(
     if (res === 'money') {
       if (summary.projectedMoney < 0) score += 85;
       else if (summary.projectedMoney < 2) score += 44;
+      else if (moneyIncome <= 2 || (player.faction.tradeRatio || 2) >= 4) score += 36;
       else if (moneyIncome < 8) score += 28;
       else if (moneySurplus < 3) score += 24;
       else if (moneyIncome >= 10) score += 6;
       else score += 14;
     } else if (res === 'material') {
-      score += (matIncome <= 4 ? 44 : matIncome <= 8 ? 28 : 18) + (hasResearch(player, 'monolith') ? 14 : 0);
+      score +=
+        (matIncome <= 2 ? 52 : matIncome <= 4 ? 44 : matIncome <= 8 ? 28 : 18) +
+        (hasResearch(player, 'monolith') ? 14 : 0);
     } else {
       score += sciIncome <= 4 ? 36 : sciIncome <= 8 ? 24 : remRounds <= 1 ? 8 : 16;
     }
@@ -463,10 +492,19 @@ function evaluateBlueprintCombatHeuristic(
   shipType: ShipType,
   targetShield = 0
 ): number {
+  let totalWeaponDice = 0;
+  for (const sl of bp.slots) {
+    if (sl?.dice) {
+      for (const d of sl.dice) totalWeaponDice += d.count;
+    }
+  }
+  if (totalWeaponDice === 0 && shipType !== 'orbital') {
+    return -50;
+  }
   const cannonScore = getWeaponDamageExpectation(bp, stats.computerBonus, targetShield) * 15;
   const hullScore = stats.totalHull * 8;
   const shieldScore = stats.shieldBonus * 9.5;
-  const compScore = stats.computerBonus * 4.8;
+  const compScore = Math.min(4, stats.computerBonus) * 4.8 + Math.max(0, stats.computerBonus - 4) * 1.0;
   const initScore = stats.totalInitiative * 2.4;
   const driveScore = shipType === 'starbase' || shipType === 'orbital' ? 0 : Math.min(3, stats.totalDriveSpeed) * 4.5;
   const regenScore = (stats.hasMorphShield ? 7 : 0) + (stats.hasRegenerativeHull ? 6 : 0);
@@ -477,14 +515,15 @@ function evaluateBlueprintCombatHeuristic(
 function buildEnemySidesForSectorSim(
   state: GameState,
   sector: SectorTile,
-  playerId: string
+  playerId: string,
+  excludeAncients = false
 ): { defenders: SimulatorSideConfig[]; enemyValue: number; isNeutralOnly: boolean; defenderOwnerIds: string[] } {
   const defenders: SimulatorSideConfig[] = [];
   const defenderOwnerIds: string[] = [];
   let enemyValue = 0;
   let hasPlayerEnemy = false;
 
-  const neutralAncients = getNetNeutralAncients(sector);
+  const neutralAncients = excludeAncients ? 0 : getNetNeutralAncients(sector);
   if (neutralAncients > 0) {
     defenders.push(
       createDefaultSimulatorSide('ancient', {
@@ -619,6 +658,10 @@ function evaluateHardGameState(
   const tradeReserve = getTradeableMoneyReserve(player);
   const effectiveBalance = summary.projectedMoney + tradeReserve;
 
+  const worstSpend = Math.max(
+    getTradeRateForResource(player, 'material').spend,
+    getTradeRateForResource(player, 'science').spend
+  );
   if (summary.projectedMoney < 0) {
     if (effectiveBalance < 0) {
       evalScore -=
@@ -626,13 +669,21 @@ function evaluateHardGameState(
           ? 36 + Math.abs(effectiveBalance) * 6
           : 110 + Math.abs(effectiveBalance) * 28;
     } else {
-      evalScore -=
-        state.round >= state.maxRounds
-          ? 8 + Math.abs(summary.projectedMoney) * 3
-          : 28 + Math.abs(summary.projectedMoney) * 6;
+      const baseDefPen = state.round >= state.maxRounds ? 8 : worstSpend >= 4 ? 44 : worstSpend >= 3 ? 34 : 28;
+      const perDefPen = state.round >= state.maxRounds ? 3 : worstSpend >= 4 ? 14 : worstSpend >= 3 ? 9 : 6;
+      evalScore -= baseDefPen + Math.abs(summary.projectedMoney) * perDefPen;
     }
   } else {
-    evalScore += Math.min(8, summary.projectedMoney) * 1.4;
+    const bufferCap = player.faction.id === 'eridani_empire' && remRounds >= 3 ? 18 : 8;
+    evalScore += Math.min(bufferCap, summary.projectedMoney) * 1.4;
+  }
+
+  // Discourage burning starting treasury down on heavy upkeep early (e.g., Eridani 11-disc trap)
+  if (remRounds >= 3 && summary.projectedMoney >= 0 && player.resources.money >= 8) {
+    const cashBurn = Math.max(0, summary.upkeep - summary.income.money);
+    if (cashBurn > 6) {
+      evalScore -= (cashBurn - 6) * (remRounds >= 5 ? 4.5 : 2.5);
+    }
   }
 
   evalScore +=
@@ -665,8 +716,13 @@ function evaluateHardGameState(
 
   const advCounts = getOwnedUncolonizedAdvancedCounts(state, player);
   const techUtilScale = remRounds >= 2 ? 1.0 : remRounds === 1 ? 0.45 : 0.0;
-  if (researchedIds.has('quantum_grid')) evalScore += (remRounds >= 3 ? 48 : remRounds >= 2 ? 32 : 10) * techUtilScale;
-  if (researchedIds.has('advanced_robotics')) evalScore += (remRounds >= 3 ? 34 : remRounds >= 2 ? 22 : 8) * techUtilScale;
+  const lowDiscBoost = player.influenceTrack.totalDiscs <= 12 && remRounds >= 2 ? 26 : 0;
+  if (researchedIds.has('quantum_grid')) {
+    evalScore += ((remRounds >= 3 ? 48 : remRounds >= 2 ? 32 : 10) + lowDiscBoost) * techUtilScale;
+  }
+  if (researchedIds.has('advanced_robotics')) {
+    evalScore += ((remRounds >= 3 ? 34 : remRounds >= 2 ? 22 : 8) + Math.round(lowDiscBoost * 0.85)) * techUtilScale;
+  }
   const ownedForMono = getOwnedSectors(state, playerId);
   const hasSafeMonoSite = ownedForMono.some(
     (sec) =>
@@ -778,7 +834,7 @@ function evaluateHardGameState(
     }
 
     if (isPendingCombat) {
-      const { defenders } = buildEnemySidesForSectorSim(state, sec, playerId);
+      const { defenders } = buildEnemySidesForSectorSim(state, sec, playerId, peacefulAncients);
       if (defenders.length > 0) {
         const sim = runCachedCombatSim(
           simCtx,
@@ -811,6 +867,7 @@ function evaluateHardGameState(
             : 0.4;
         const secRewardVp =
           sec.victoryPoints +
+          (player.faction.id === 'planta' && sec.discOwner !== playerId ? 1 : 0) +
           (sec.structures?.monolith ? 3 : 0) +
           (sec.hasDiscovery && !sec.discoveryClaimed ? 2 : 0) +
           repEvVp;
@@ -840,6 +897,7 @@ function evaluateHardGameState(
       const isBrokenAlly = Boolean(sec.discOwner && (player.ambassadorTiles || []).includes(sec.discOwner));
       const secVpGain =
         sec.victoryPoints +
+        (player.faction.id === 'planta' ? 1 : 0) +
         (sec.structures?.monolith ? 3 : 0) +
         (sec.hasDiscovery && !sec.discoveryClaimed ? 2 : 0) +
         (sec.discoveryTile && !sec.discoveryClaimed && sec.isBlackHole ? 2 : 0);
@@ -873,7 +931,8 @@ function evaluateHardGameState(
   const monoExposeScale = standing.stance === 'ahead' ? 1.25 : standing.stance === 'behind' ? 0.85 : 1.0;
   for (const sec of ownedForMono) {
     const hasMono = Boolean(sec.structures?.monolith || sec.hasMonolith);
-    const safety = hasMono || (standing.stance === 'ahead' && sec.victoryPoints >= 2)
+    const colPop = player.faction.id === 'planta' ? sec.planets.filter((p) => p.colonizedBy === playerId).length : 0;
+    const safety = hasMono || (standing.stance === 'ahead' && sec.victoryPoints >= 2) || colPop >= 2
       ? assessSectorMonolithSafety(state, player, sec)
       : null;
     if (hasMono && safety?.isExposed) {
@@ -886,6 +945,16 @@ function evaluateHardGameState(
       safety?.isExposed
     ) {
       evalScore -= sec.victoryPoints * vpWeight * 0.28;
+    }
+    if (
+      player.faction.id === 'planta' &&
+      colPop >= 2 &&
+      !sec.ships.some((sh) => sh.ownerId === playerId) &&
+      safety &&
+      safety.directThreat > 0 &&
+      safety.localDefensePower === 0
+    ) {
+      evalScore -= remRounds >= 2 ? 12 + remRounds * 4 : 10;
     }
   }
 
@@ -912,7 +981,7 @@ function evaluateHardGameState(
 // ---------------------------------------------------------------------------
 
 function generateResearchCandidates(state: GameState, player: PlayerState, limit = 4): GameAction[] {
-  if (!canAffordExtraDiscSafely(player, 1, 0, true)) return [];
+  if (!canAffordExtraDiscSafely(player, 1, 0, true, undefined, state)) return [];
   const maxRes = getMaxResearchActivations(player);
   const researchedSet = new Set(player.techTrack.researched.map((t) => t.id));
   const advCounts = getOwnedUncolonizedAdvancedCounts(state, player);
@@ -982,16 +1051,18 @@ function generateResearchCandidates(state: GameState, player: PlayerState, limit
     const deepestTrackBonus = !singleLine && counts[track] === deepestTrackCount && counts[track] >= 2 ? 12 : 0;
 
     let prio = vpGain * (state.round >= state.maxRounds - 1 ? 30 : 12) + depthSlope * 0.65 + deepestTrackBonus - cost * 1.25;
-    if (tech.id === 'quantum_grid') prio += state.round <= 5 ? 62 : 20;
+    const lowDiscResBoost = player.influenceTrack.totalDiscs <= 12 && state.round < state.maxRounds ? 28 : 0;
+    const summaryRes = calculatePlayerRoundSummary(player);
+    if (tech.id === 'quantum_grid') prio += (state.round <= 5 ? 62 : 20) + lowDiscResBoost;
     else if (tech.id === 'monolith') {
       prio +=
-        state.round <= 4
+        (state.round <= 4
           ? 24
           : hasSafeMonoSiteRes && (state.round >= 7 || ownShipCountRes >= 2)
           ? state.round >= 7
             ? 74
             : 56
-          : 20;
+          : 20) + (player.faction.id === 'mechanema' ? 12 : 0);
     }
     else if (tech.id === 'plasma_cannon') prio += 54;
     else if (tech.id === 'positron_computer') prio += 48 + maxEnemyShield * 10;
@@ -1001,10 +1072,25 @@ function generateResearchCandidates(state: GameState, player: PlayerState, limit
     else if (tech.id === 'antimatter_cannon') prio += researchedSet.has('fusion_source') || researchedSet.has('tachyon_source') ? 60 : 38;
     else if (tech.id === 'plasma_missile') prio += 50;
     else if (tech.id === 'advanced_labs') prio += 34 + advCounts.science * 22 + advCounts.any * 12;
-    else if (tech.id === 'advanced_mining') prio += 36 + advCounts.material * 22 + advCounts.any * 12;
-    else if (tech.id === 'advanced_economy') prio += 36 + advCounts.money * 24 + advCounts.any * 12;
+    else if (tech.id === 'advanced_mining') {
+      prio +=
+        36 +
+        advCounts.material * 22 +
+        advCounts.any * 12 +
+        (player.faction.id === 'mechanema' && (advCounts.material > 0 || advCounts.any > 0 || summaryRes.income.materials <= 4) ? 14 : 0);
+    }
+    else if (tech.id === 'advanced_economy') {
+      prio +=
+        36 +
+        advCounts.money * 24 +
+        advCounts.any * 12 +
+        ((player.faction.id === 'orion_hegemony' && summaryRes.income.money <= 4) ||
+        (player.faction.id === 'eridani_empire' && summaryRes.income.money <= 6)
+          ? 22
+          : 0);
+    }
     else if (tech.id === 'metasynthesis') prio += 48 + (advCounts.money + advCounts.science + advCounts.material + advCounts.any) * 12;
-    else if (tech.id === 'advanced_robotics') prio += state.round <= 5 ? 48 : 16;
+    else if (tech.id === 'advanced_robotics') prio += (state.round <= 5 ? 48 : 16) + Math.round(lowDiscResBoost * 0.85);
     else if (tech.id === 'fusion_source' || tech.id === 'tachyon_source') prio += 42;
     else if (tech.id === 'starbase') prio += state.round >= 3 ? 38 : 24;
     else if (tech.id === 'wormhole_generator') prio += 40;
@@ -1018,7 +1104,7 @@ function generateResearchCandidates(state: GameState, player: PlayerState, limit
   const actions: GameAction[] = [];
 
   for (const s of scoredSingles) {
-    if (!canAffordExtraDiscSafely(player, 1, 0, true, { science: s.cost })) continue;
+    if (!canAffordExtraDiscSafely(player, 1, 0, true, { science: s.cost }, state)) continue;
     const act: GameAction = {
       type: 'RESEARCH',
       playerId: player.id,
@@ -1033,19 +1119,48 @@ function generateResearchCandidates(state: GameState, player: PlayerState, limit
   }
 
   if (maxRes >= 2 && scoredSingles.length >= 2) {
-    const first = scoredSingles[0]!;
-    const remSci = player.resources.science - first.cost;
-    const second = scoredSingles.find((x) => x.tech.id !== first.tech.id && x.cost <= remSci);
-    if (second && canAffordExtraDiscSafely(player, 1, 0, true, { science: first.cost + second.cost })) {
-      const multiAct: GameAction = {
-        type: 'RESEARCH',
-        playerId: player.id,
-        researches: [
-          { techId: first.tech.id, targetTrack: first.track },
-          { techId: second.tech.id, targetTrack: second.track },
-        ],
-      };
-      if (validateAction(state, multiAct).valid) actions.unshift(multiAct);
+    const comboCandidates: { act: GameAction; score: number }[] = [];
+    for (let i = 0; i < Math.min(4, scoredSingles.length); i++) {
+      const first = scoredSingles[i]!;
+      const remSci = player.resources.science - first.cost;
+      if (remSci <= 0) continue;
+      for (const tech2 of uniqueSupply.values()) {
+        if (tech2.id === first.tech.id) continue;
+        const tr2: 'military' | 'grid' | 'nano' =
+          tech2.category === 'military' || tech2.category === 'grid' || tech2.category === 'nano'
+            ? tech2.category
+            : counts.military >= counts.grid && counts.military >= counts.nano && counts.military < 7
+            ? 'military'
+            : counts.grid >= counts.nano && counts.grid < 7
+            ? 'grid'
+            : 'nano';
+        const nextTrackCnt = singleLine
+          ? researchedSet.size + 1
+          : counts[tr2] + (first.track === tr2 ? 1 : 0);
+        if (!singleLine && nextTrackCnt >= getTechTrackMaxSlots(tr2, player.faction.id)) continue;
+        if (singleLine && nextTrackCnt >= getTotalTechSlotsMax(player.faction.id)) continue;
+
+        const cost2 = calculateTechCost(tech2, nextTrackCnt, tr2, player.faction.id);
+        if (cost2 > remSci) continue;
+        if (!canAffordExtraDiscSafely(player, 1, 0, true, { science: first.cost + cost2 }, state)) continue;
+
+        const existingScore = scoredSingles.find((x) => x.tech.id === tech2.id)?.score ?? (30 - cost2);
+        const comboAct: GameAction = {
+          type: 'RESEARCH',
+          playerId: player.id,
+          researches: [
+            { techId: first.tech.id, targetTrack: first.track },
+            { techId: tech2.id, targetTrack: tr2 },
+          ],
+        };
+        if (validateAction(state, comboAct).valid) {
+          comboCandidates.push({ act: comboAct, score: first.score + existingScore * 0.8 + 14 });
+        }
+      }
+    }
+    comboCandidates.sort((a, b) => b.score - a.score);
+    for (const c of comboCandidates.slice(0, 2).reverse()) {
+      actions.unshift(c.act);
     }
   }
 
@@ -1058,7 +1173,7 @@ function generateUpgradeCandidates(
   pulsarSectorId?: string,
   limit = 2
 ): { actions: GameAction[]; unmountedReadyBonus: boolean } {
-  if (!pulsarSectorId && !canAffordExtraDiscSafely(player, 1, 0, true)) {
+  if (!pulsarSectorId && !canAffordExtraDiscSafely(player, 1, 0, true, undefined, state)) {
     return { actions: [], unmountedReadyBonus: false };
   }
   const maxUp = pulsarSectorId ? 1 : getMaxUpgradeActivations(player);
@@ -1192,6 +1307,12 @@ function generateUpgradeCandidates(
         (item, idx, arr) => arr.findIndex((x) => x.slotIndex === item.slotIndex && x.partId === item.partId) === idx
       );
       const p2Pool = Array.from(new Set([...prioritizedParts.slice(0, 7), ...powerSingles.map((p) => p.partId)]));
+      const topPairs: Array<{
+        s1: { slotIndex: number; partId: string };
+        s2: { slotIndex: number; partId: string };
+        bp: ShipBlueprint;
+        delta: number;
+      }> = [];
       for (const s1 of s1Pool) {
         for (let s2 = 0; s2 < bp.maxSlots; s2++) {
           if (s2 === s1.slotIndex || bp.slots[s2]?.id === 'shift_port') continue;
@@ -1200,19 +1321,105 @@ function generateUpgradeCandidates(
             const pairBp: ShipBlueprint = { ...s1.bp, slots: [...s1.bp.slots] };
             pairBp.slots[s2] = SHIP_PARTS[p2Id]!;
             const pStats = calculateBlueprintStats(pairBp, state.expansions);
-            if (!pStats.isValid) continue;
             if (st !== 'starbase' && !bp.noDrives && pStats.totalDriveSpeed <= 0) continue;
             const delta = evaluateBlueprintCombatHeuristic(pairBp, pStats, st, maxEnemyShield) - baseEval;
-            if (delta > 8) {
-              candidates.push({
-                upgrades: [
-                  { shipType: st, slotIndex: s1.slotIndex, partId: s1.partId },
-                  { shipType: st, slotIndex: s2, partId: p2Id },
-                ],
-                score: delta * fleetWeight + 7,
+            if (pStats.isValid) {
+              if (delta > 8) {
+                candidates.push({
+                  upgrades: [
+                    { shipType: st, slotIndex: s1.slotIndex, partId: s1.partId },
+                    { shipType: st, slotIndex: s2, partId: p2Id },
+                  ],
+                  score: delta * fleetWeight + 7,
+                });
+              }
+              if (maxUp >= 3 && (delta > 5 || SHIP_PARTS[p2Id]!.powerProduced >= 6)) {
+                topPairs.push({
+                  s1: { slotIndex: s1.slotIndex, partId: s1.partId },
+                  s2: { slotIndex: s2, partId: p2Id },
+                  bp: pairBp,
+                  delta,
+                });
+              }
+            } else if (maxUp >= 3 && (SHIP_PARTS[p2Id]!.powerProduced >= 6 || delta > 5)) {
+              topPairs.push({
+                s1: { slotIndex: s1.slotIndex, partId: s1.partId },
+                s2: { slotIndex: s2, partId: p2Id },
+                bp: pairBp,
+                delta,
               });
             }
           }
+        }
+      }
+
+      if (maxUp >= 3 && topPairs.length > 0) {
+        topPairs.sort((a, b) => b.delta - a.delta);
+        const thirdParts = p2Pool.slice(0, 6);
+        for (const pair of topPairs.slice(0, 3)) {
+          for (let s3 = 0; s3 < bp.maxSlots; s3++) {
+            if (s3 === pair.s1.slotIndex || s3 === pair.s2.slotIndex || bp.slots[s3]?.id === 'shift_port') continue;
+            for (const p3Id of thirdParts) {
+              if (p3Id === 'muon_source' || pair.bp.slots[s3]?.id === p3Id) continue;
+              const triBp: ShipBlueprint = { ...pair.bp, slots: [...pair.bp.slots] };
+              triBp.slots[s3] = SHIP_PARTS[p3Id]!;
+              const tStats = calculateBlueprintStats(triBp, state.expansions);
+              if (!tStats.isValid) continue;
+              if (st !== 'starbase' && !bp.noDrives && tStats.totalDriveSpeed <= 0) continue;
+              const delta = evaluateBlueprintCombatHeuristic(triBp, tStats, st, maxEnemyShield) - baseEval;
+              if (delta > 12) {
+                candidates.push({
+                  upgrades: [
+                    { shipType: st, slotIndex: pair.s1.slotIndex, partId: pair.s1.partId },
+                    { shipType: st, slotIndex: pair.s2.slotIndex, partId: pair.s2.partId },
+                    { shipType: st, slotIndex: s3, partId: p3Id },
+                  ],
+                  score: delta * fleetWeight + 12,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Cross-class multi-upgrades (especially useful for Mechanema Upgrade 3)
+  if (maxUp >= 2) {
+    const bestSingleByClass = new Map<ShipType, (typeof candidates)[0]>();
+    const bestPairByClass = new Map<ShipType, (typeof candidates)[0]>();
+    for (const c of candidates) {
+      if (c.upgrades.length === 1) {
+        const st = c.upgrades[0]!.shipType;
+        const cur = bestSingleByClass.get(st);
+        if (!cur || c.score > cur.score) bestSingleByClass.set(st, c);
+      } else if (c.upgrades.length === 2 && c.upgrades[0]!.shipType === c.upgrades[1]!.shipType) {
+        const st = c.upgrades[0]!.shipType;
+        const cur = bestPairByClass.get(st);
+        if (!cur || c.score > cur.score) bestPairByClass.set(st, c);
+      }
+    }
+    const singleList = Array.from(bestSingleByClass.values()).sort((a, b) => b.score - a.score);
+    if (singleList.length >= 2) {
+      candidates.push({
+        upgrades: [...singleList[0]!.upgrades, ...singleList[1]!.upgrades],
+        score: singleList[0]!.score + singleList[1]!.score * 0.72 + 4,
+      });
+    }
+    if (maxUp >= 3) {
+      if (singleList.length >= 3) {
+        candidates.push({
+          upgrades: [...singleList[0]!.upgrades, ...singleList[1]!.upgrades, ...singleList[2]!.upgrades],
+          score: singleList[0]!.score + singleList[1]!.score * 0.7 + singleList[2]!.score * 0.6 + 6,
+        });
+      }
+      for (const pair of bestPairByClass.values()) {
+        const other = singleList.find((s) => s.upgrades[0]!.shipType !== pair.upgrades[0]!.shipType);
+        if (other) {
+          candidates.push({
+            upgrades: [...pair.upgrades, ...other.upgrades],
+            score: pair.score + other.score * 0.7 + 6,
+          });
         }
       }
     }
@@ -1237,7 +1444,14 @@ function generateUpgradeCandidates(
     }
   }
 
-  return { actions, unmountedReadyBonus: unmountedCombatCount >= 2 };
+  return {
+    actions,
+    unmountedReadyBonus:
+      unmountedCombatCount >= 2 ||
+      ((player.faction.id === 'mechanema' || player.faction.id === 'eridani_empire') &&
+        unmountedCombatCount >= 1 &&
+        state.round <= 2),
+  };
 }
 
 function generateBuildCandidates(
@@ -1246,7 +1460,7 @@ function generateBuildCandidates(
   pulsarSectorId?: string,
   limit = 3
 ): GameAction[] {
-  if (!pulsarSectorId && !canAffordExtraDiscSafely(player, 1, 0, true)) return [];
+  if (!pulsarSectorId && !canAffordExtraDiscSafely(player, 1, 0, true, undefined, state)) return [];
   const owned = getOwnedSectors(state, player.id);
   if (owned.length === 0) return [];
 
@@ -1369,15 +1583,35 @@ function generateBuildCandidates(
     }
   }
 
-  // Bundle 1: Double Monolith (+6 VP!) or Monolith (+ Cruiser/Interceptor escort)
+  // Bundle 1: Triple / Double Monolith (+6..9 VP!) or Monolith (+ Cruiser/Interceptor escorts up to maxBuilds)
   if (hasResearch(player, 'monolith') && player.faction.id !== 'mega_war_inc' && safeRear && safeRearEntry) {
     const mCost = getBaseBuildItemCost(player, 'monolith');
-    if (maxBuilds >= 2 && safeRearList.length >= 2 && mat >= mCost * 2) {
+    if (maxBuilds >= 3 && safeRearList.length >= 3 && mat >= mCost * 3) {
       candidateBundles.push({
         items: [
           { sectorId: safeRearList[0]!.sec.id, itemType: 'monolith' },
           { sectorId: safeRearList[1]!.sec.id, itemType: 'monolith' },
+          { sectorId: safeRearList[2]!.sec.id, itemType: 'monolith' },
         ],
+        prio: (isEndgame ? 138 : 96) + aheadMonoBoost,
+      });
+    }
+    if (maxBuilds >= 2 && safeRearList.length >= 2 && mat >= mCost * 2) {
+      const dblItems: { sectorId: string; itemType: ShipType | 'orbital' | 'monolith' }[] = [
+        { sectorId: safeRearList[0]!.sec.id, itemType: 'monolith' },
+        { sectorId: safeRearList[1]!.sec.id, itemType: 'monolith' },
+      ];
+      if (maxBuilds >= 3) {
+        const rem2 = mat - mCost * 2;
+        for (const st of ['cruiser', 'interceptor'] as ShipType[]) {
+          if (player.blueprints[st] && (remSupply[st] || 0) > 0 && rem2 >= getBaseBuildItemCost(player, st)) {
+            dblItems.push({ sectorId: frontline.id, itemType: st });
+            break;
+          }
+        }
+      }
+      candidateBundles.push({
+        items: dblItems,
         prio: (isEndgame ? 125 : 88) + aheadMonoBoost,
       });
     }
@@ -1385,17 +1619,24 @@ function generateBuildCandidates(
       const items: { sectorId: string; itemType: ShipType | 'orbital' | 'monolith' }[] = [
         { sectorId: safeRear.id, itemType: 'monolith' },
       ];
-      if (maxBuilds >= 2) {
+      let rem = mat - mCost;
+      let remMCr = remSupply.cruiser || 0;
+      let remMInt = remSupply.interceptor || 0;
+      while (items.length < maxBuilds) {
         const escortSecId =
-          safeRearEntry.safety.nearThreat > 0 && safeRearEntry.safety.localDefensePower === 0
+          items.length === 1 && safeRearEntry.safety.nearThreat > 0 && safeRearEntry.safety.localDefensePower === 0
             ? safeRear.id
             : frontline.id;
-        const rem = mat - mCost;
-        for (const st of ['cruiser', 'interceptor'] as ShipType[]) {
-          if (player.blueprints[st] && (remSupply[st] || 0) > 0 && rem >= getBaseBuildItemCost(player, st)) {
-            items.push({ sectorId: escortSecId, itemType: st });
-            break;
-          }
+        if (player.blueprints.cruiser && remMCr > 0 && rem >= getBaseBuildItemCost(player, 'cruiser')) {
+          items.push({ sectorId: escortSecId, itemType: 'cruiser' });
+          rem -= getBaseBuildItemCost(player, 'cruiser');
+          remMCr -= 1;
+        } else if (player.blueprints.interceptor && remMInt > 0 && rem >= getBaseBuildItemCost(player, 'interceptor')) {
+          items.push({ sectorId: escortSecId, itemType: 'interceptor' });
+          rem -= getBaseBuildItemCost(player, 'interceptor');
+          remMInt -= 1;
+        } else {
+          break;
         }
       }
       candidateBundles.push({ items, prio: (isEndgame ? 105 : 74) + aheadMonoBoost });
@@ -1446,14 +1687,33 @@ function generateBuildCandidates(
     candidateBundles.push({ items: heavyItems, prio: (isEndgame ? 45 : 70) + behindHeavyBoost });
   }
 
-  // Bundle 3: Swarm Cruisers / Interceptors OR Starbase + Orbital
+  // Bundle 3: Swarm Cruisers / Interceptors OR Starbase + escorts OR Orbital
   if (hasResearch(player, 'starbase') && player.faction.id !== 'the_exiles' && (remSupply.starbase || 0) > 0) {
     const sbCost = getBaseBuildItemCost(player, 'starbase');
     const border = [...owned].sort((a, b) => b.victoryPoints - a.victoryPoints)[0]!;
     if (mat >= sbCost) {
+      const sbItems: { sectorId: string; itemType: ShipType | 'orbital' | 'monolith' }[] = [
+        { sectorId: border.id, itemType: 'starbase' },
+      ];
+      let sbRem = mat - sbCost;
+      let sRemCr = remSupply.cruiser || 0;
+      let sRemInt = remSupply.interceptor || 0;
+      while (sbItems.length < maxBuilds) {
+        if (player.blueprints.cruiser && sRemCr > 0 && sbRem >= getBaseBuildItemCost(player, 'cruiser')) {
+          sbItems.push({ sectorId: frontline.id, itemType: 'cruiser' });
+          sbRem -= getBaseBuildItemCost(player, 'cruiser');
+          sRemCr -= 1;
+        } else if (player.blueprints.interceptor && sRemInt > 0 && sbRem >= getBaseBuildItemCost(player, 'interceptor')) {
+          sbItems.push({ sectorId: frontline.id, itemType: 'interceptor' });
+          sbRem -= getBaseBuildItemCost(player, 'interceptor');
+          sRemInt -= 1;
+        } else {
+          break;
+        }
+      }
       candidateBundles.push({
-        items: [{ sectorId: border.id, itemType: 'starbase' }],
-        prio: 50 + aheadStarbaseBoost,
+        items: sbItems,
+        prio: 50 + aheadStarbaseBoost + (player.faction.id === 'planta' ? 8 : 0),
       });
     }
   }
@@ -1472,7 +1732,7 @@ function generateBuildCandidates(
       (sum, it) => sum + getBaseBuildItemCost(player, it.itemType, Boolean(it.upgradeFromShipId)),
       0
     );
-    if (!pulsarSectorId && !canAffordExtraDiscSafely(player, 1, 0, true, { materials: bundleMatCost })) continue;
+    if (!pulsarSectorId && !canAffordExtraDiscSafely(player, 1, 0, true, { materials: bundleMatCost }, state)) continue;
     if (!validateBuildItems(state, player, b.items).valid) continue;
     const key = b.items.map((i) => `${i.sectorId}:${i.itemType}`).join('|');
     if (seen.has(key)) continue;
@@ -1535,7 +1795,8 @@ function generateMoveCandidates(
   pulsarSectorId?: string,
   limit = 4
 ): GameAction[] {
-  if (!pulsarSectorId && !canAffordExtraDiscSafely(player, 1, 0, true)) return [];
+  const moveTradeCap = getTradeReserveCap(player, state, true);
+  if (!pulsarSectorId && !canAffordExtraDiscSafely(player, 1, 0, true, undefined, state, moveTradeCap)) return [];
   const maxActs = pulsarSectorId ? 1 : getEffectiveMoveActivationLimit(player);
   if (maxActs <= 0) return [];
 
@@ -1583,7 +1844,12 @@ function generateMoveCandidates(
     const attackers = mobileUnits.filter((u) => reachMap.get(u.shipId)?.has(sec.id));
     if (attackers.length === 0) continue;
 
-    const { defenders, enemyValue, isNeutralOnly } = buildEnemySidesForSectorSim(state, sec, player.id);
+    const { defenders, enemyValue, isNeutralOnly } = buildEnemySidesForSectorSim(
+      state,
+      sec,
+      player.id,
+      peacefulAncients
+    );
     const isAlly = Boolean(sec.discOwner && (player.ambassadorTiles || []).includes(sec.discOwner));
     const hasEnemyPlayer =
       (sec.discOwner && sec.discOwner !== player.id && !isAlly) ||
@@ -1651,7 +1917,7 @@ function generateMoveCandidates(
       .sort((a, b) => b.power - a.power);
     if (eligible.length === 0) continue;
 
-    const { defenders, isNeutralOnly } = buildEnemySidesForSectorSim(state, t.sec, player.id);
+    const { defenders, isNeutralOnly } = buildEnemySidesForSectorSim(state, t.sec, player.id, peacefulAncients);
     const chosen = eligible.slice(0, defenders.length > 0 ? maxActs : 1);
     const moves: MoveStep[] = [];
     const moved: typeof eligible = [];
@@ -1734,7 +2000,13 @@ function generateInfluenceCandidates(state: GameState, player: PlayerState, limi
     })
     .map((s) => {
       const openPlanets = s.planets.filter((p) => !p.colonizedBy && (!p.isAdvanced || canColonizePlanetSlot(player, p).canColonize)).length;
-      const val = s.victoryPoints * 12 + (s.isPulsar ? 14 : 0) + openPlanets * 10 + (s.hasArtifact && player.hasArtifactCodex ? 10 : 0);
+      const val =
+        s.victoryPoints * 12 +
+        (player.faction.id === 'planta' ? 11 : 0) +
+        (peacefulAncients ? getNetNeutralAncients(s) * 8 : 0) +
+        (s.isPulsar ? 14 : 0) +
+        openPlanets * 10 +
+        (s.hasArtifact && player.hasArtifactCodex ? 10 : 0);
       return { sec: s, val };
     })
     .sort((a, b) => b.val - a.val);
@@ -1747,8 +2019,8 @@ function generateInfluenceCandidates(state: GameState, player: PlayerState, limi
       if (c.val < 12) continue;
       const canAfford =
         seqIds.length === 0
-          ? canAffordSectorClaimAfterColonize(player, c.sec, 2, 0)
-          : canAffordExtraDiscSafely(player, 2 + seqIds.length, 0);
+          ? canAffordSectorClaimAfterColonize(player, c.sec, 2, 0, state)
+          : canAffordExtraDiscSafely(player, 2 + seqIds.length, 0, true, undefined, state);
       if (!canAfford) break;
       const validSeq = findValidClaimSequence(
         [...seqIds, c.sec.id],
@@ -1780,7 +2052,7 @@ function generateInfluenceCandidates(state: GameState, player: PlayerState, limi
     getInfluenceColonyShipRefreshes(player) > 0 &&
     player.colonyShips.ready <= 1 &&
     player.colonyShips.total - player.colonyShips.ready >= 2 &&
-    canAffordExtraDiscSafely(player, 1, 0)
+    canAffordExtraDiscSafely(player, 1, 0, true, undefined, state)
   ) {
     const openOwnedPlanets = getOwnedSectors(state, player.id).reduce(
       (cnt, s) =>
@@ -1812,7 +2084,7 @@ function generateInfluenceCandidates(state: GameState, player: PlayerState, limi
           ret = p.colonizedResource;
         }
       }
-      return { sec: s, cost: s.victoryPoints * 11 + cubePenalty, ret, moneyCubes };
+      return { sec: s, cost: s.victoryPoints * 11 + (player.faction.id === 'planta' ? 11 : 0) + cubePenalty, ret, moneyCubes };
     })
     .sort((a, b) => a.cost - b.cost);
 
@@ -1822,7 +2094,7 @@ function generateInfluenceCandidates(state: GameState, player: PlayerState, limi
       maxInf >= 2 &&
       claimable.length > 0 &&
       claimable[0]!.val >= ab.cost + 12 &&
-      canAffordExtraDiscSafely(player, 1, 0, true) &&
+      canAffordExtraDiscSafely(player, 1, 0, true, undefined, state) &&
       !(ab.moneyCubes > 0 && summary.projectedMoney < 2)
     ) {
       const swapSeq = findValidClaimSequence(
@@ -1864,8 +2136,12 @@ function generateInfluenceCandidates(state: GameState, player: PlayerState, limi
   return actions.slice(0, limit);
 }
 
-function generateExploreCandidate(state: GameState, player: PlayerState): { action: GameAction; staticVal: number } | null {
-  if (!canAffordExtraDiscSafely(player, 1, 0, true)) return null;
+function generateExploreCandidate(
+  state: GameState,
+  player: PlayerState,
+  isSecondActivation = false
+): { action: GameAction; staticVal: number } | null {
+  if (!isSecondActivation && !canAffordExtraDiscSafely(player, 1, 0, true, undefined, state)) return null;
   const targets = getExplorableHexes(
     state.sectors,
     player.id,
@@ -1890,8 +2166,18 @@ function generateExploreCandidate(state: GameState, player: PlayerState): { acti
       (state.round === 1 && t.ring === 3 ? 6 : 0) +
       (wantMoreSpace && state.round <= 5 ? 10 : 0) -
       (isEndgame ? 20 : 0);
-    const val = base + adj + (player.faction.id === 'descendants_of_draco' ? 8 : 0);
-    const act: GameAction = { type: 'START_EXPLORE', playerId: player.id, fromCoord: t.from, targetCoord: t.target };
+    const val =
+      base +
+      adj +
+      (player.faction.id === 'descendants_of_draco' ? 8 : 0) +
+      (player.faction.id === 'planta' ? 10 : 0);
+    const act: GameAction = {
+      type: 'START_EXPLORE',
+      playerId: player.id,
+      fromCoord: t.from,
+      targetCoord: t.target,
+      ...(isSecondActivation ? { isSecondActivation: true } : {}),
+    };
     if (val > bestVal && validateAction(state, act).valid) {
       bestVal = val;
       bestT = t;
@@ -1899,7 +2185,13 @@ function generateExploreCandidate(state: GameState, player: PlayerState): { acti
   }
   if (!bestT) return null;
   return {
-    action: { type: 'START_EXPLORE', playerId: player.id, fromCoord: bestT.from, targetCoord: bestT.target },
+    action: {
+      type: 'START_EXPLORE',
+      playerId: player.id,
+      fromCoord: bestT.from,
+      targetCoord: bestT.target,
+      ...(isSecondActivation ? { isSecondActivation: true } : {}),
+    },
     staticVal: bestVal,
   };
 }
@@ -1992,6 +2284,9 @@ function generateProactiveTradeCandidates(
       if (deficit <= 0) continue;
 
       for (const src of viable) {
+        if (!isEndgame && src.spend >= 4 && !priorityUnlock) {
+          continue;
+        }
         // Guard against destructive 2:1 Science -> Materials burns in Rounds 1-6 unless building a Monolith or topping up 1-2 mats for heavy ships
         if (!isEndgame && src.fromRes === 'science' && toRes === 'materials') {
           const isMonolith = follow.type === 'BUILD' && follow.items.some((i) => i.itemType === 'monolith');
@@ -2005,7 +2300,7 @@ function generateProactiveTradeCandidates(
         const batches = Math.ceil(deficit / src.receive);
         if (batches > src.maxBatches) continue;
         const spendAmt = batches * src.spend;
-        if (!isEndgame && src.fromRes === 'science' && toRes === 'materials' && player.resources.science - spendAmt < 6) {
+        if (!isEndgame && src.fromRes === 'science' && (player.resources.science - spendAmt < 6 || (src.spend >= 4 && toRes === 'materials'))) {
           const isMonolith = follow.type === 'BUILD' && follow.items.some((i) => i.itemType === 'monolith');
           if (!isMonolith) continue;
         }
@@ -2024,7 +2319,7 @@ function generateProactiveTradeCandidates(
           const postTradePlayer = simPost.newState.players.find((p) => p.id === player.id);
           const followSpent =
             follow.type === 'RESEARCH' ? { science: requiredCost } : { materials: requiredCost };
-          if (postTradePlayer && !canAffordExtraDiscSafely(postTradePlayer, 1, 0, true, followSpent)) {
+          if (postTradePlayer && !canAffordExtraDiscSafely(postTradePlayer, 1, 0, true, followSpent, simPost.newState)) {
             continue;
           }
           const isHeavyMoneyToMat =
@@ -2157,7 +2452,7 @@ function handleHardPendingExplore(state: GameState, player: PlayerState): GameAc
       : [0, 1, 2, 3, 4, 5];
     for (const rot of legalRots) {
       const testTile: SectorTile = { ...tile, coord: pe.targetCoord, rotation: rot };
-      let score = testTile.victoryPoints * 9;
+      let score = testTile.victoryPoints * 9 + (player.faction.id === 'planta' ? 10 : 0);
       if (testTile.hasArtifact) score += 6;
       if (testTile.hasDiscovery) score += isEndgame ? 11 : 10;
       if (testTile.isPulsar) score += 12;
@@ -2167,8 +2462,12 @@ function handleHardPendingExplore(state: GameState, player: PlayerState): GameAc
       }
 
       const anc = testTile.ancientsCount || 0;
-      if (anc > 0 && !peacefulAncients) {
-        score -= anc >= 2 && mobileCount < 4 && state.round <= 2 ? 22 : anc * 4;
+      if (anc > 0) {
+        if (peacefulAncients) {
+          score += anc * 13;
+        } else {
+          score -= anc >= 2 && mobileCount < 4 && state.round <= 2 ? 22 : anc * 4;
+        }
       }
 
       let ownConn = 0;
@@ -2201,15 +2500,16 @@ function handleHardPendingExplore(state: GameState, player: PlayerState): GameAc
   const openPlanets = chosen.planets.filter((p) => !p.isAdvanced || canColonizePlanetSlot(player, p).canColonize).length;
   const anc = chosen.ancientsCount || 0;
   const isTrap =
-    (anc >= 2 && !peacefulAncients && mobileCount < 3 && openPlanets < 2) ||
-    (best.score < 8 && openPlanets === 0 && !chosen.hasDiscovery && state.round <= 5);
+    !(peacefulAncients && anc > 0) &&
+    ((anc >= 2 && !peacefulAncients && mobileCount < 3 && openPlanets < 2) ||
+      (best.score < 8 && openPlanets === 0 && !chosen.hasDiscovery && state.round <= 5));
 
   const canClaim =
     !isTrap &&
     player.influenceTrack.discsOnTrack > 0 &&
     (anc === 0 || peacefulAncients) &&
-    (openPlanets > 0 || chosen.victoryPoints >= 2 || Boolean(chosen.isPulsar)) &&
-    canAffordSectorClaimAfterColonize(player, chosen, pe.isSecondActivation ? 1 : 2, 0);
+    (openPlanets > 0 || chosen.victoryPoints >= 2 || Boolean(chosen.isPulsar) || (peacefulAncients && anc > 0)) &&
+    canAffordSectorClaimAfterColonize(player, chosen, pe.isSecondActivation ? 1 : 2, 0, state);
 
   return {
     type: 'EXPLORE',
@@ -2304,13 +2604,14 @@ function handleHardPendingDiscovery(state: GameState, player: PlayerState): Game
   }
 
   const sector = state.sectors.find((s) => s.id === pd.sectorId);
+  const peacefulAncients = coexistsPeacefullyWithNeutralAncients(player);
   let claimInfluence: boolean | undefined = undefined;
-  if (pd.fromExplore && sector && !sector.discOwner) {
+  if (pd.fromExplore && sector && !sector.discOwner && (!(sector.ancientsCount || 0) || peacefulAncients)) {
     const openP = sector.planets.filter((p) => !p.isAdvanced || canColonizePlanetSlot(player, p).canColonize).length;
     claimInfluence =
       player.influenceTrack.discsOnTrack > 0 &&
-      (openP > 0 || sector.victoryPoints >= 2 || Boolean(sector.isPulsar)) &&
-      canAffordSectorClaimAfterColonize(player, sector, 1, 0);
+      (openP > 0 || sector.victoryPoints >= 2 || Boolean(sector.isPulsar) || (peacefulAncients && (sector.ancientsCount || 0) > 0)) &&
+      canAffordSectorClaimAfterColonize(player, sector, 1, 0, state);
   }
 
   const act: GameAction = {
@@ -2340,6 +2641,7 @@ function handleHardPendingDiscovery(state: GameState, player: PlayerState): Game
 function handleHardPendingExploreControl(state: GameState, player: PlayerState): GameAction {
   const pec = state.pendingExploreControl!;
   const sector = state.sectors.find((s) => s.id === pec.sectorId);
+  const peacefulAncients = coexistsPeacefullyWithNeutralAncients(player);
   if (!sector || player.influenceTrack.discsOnTrack <= 0 || sector.isNebula || sector.isBlackHole) {
     return { type: 'EXPLORE_CONTROL', playerId: player.id, sectorId: pec.sectorId, claimInfluence: false };
   }
@@ -2347,8 +2649,9 @@ function handleHardPendingExploreControl(state: GameState, player: PlayerState):
     player.colonyShips.ready > 0 &&
     sector.planets.some((p) => !p.colonizedBy && canColonizePlanetSlot(player, p).canColonize);
   const want =
-    (canCol || sector.victoryPoints >= 2 || Boolean(sector.isPulsar)) &&
-    canAffordSectorClaimAfterColonize(player, sector, 1, 0);
+    (!(sector.ancientsCount || 0) || peacefulAncients) &&
+    (canCol || sector.victoryPoints >= 2 || Boolean(sector.isPulsar) || (peacefulAncients && (sector.ancientsCount || 0) > 0)) &&
+    canAffordSectorClaimAfterColonize(player, sector, 1, 0, state);
   return { type: 'EXPLORE_CONTROL', playerId: player.id, sectorId: pec.sectorId, claimInfluence: want };
 }
 
@@ -2394,8 +2697,8 @@ function handleHardPendingCombatConquest(state: GameState, player: PlayerState):
     sector.discOwner === player.id ||
     (canClaim &&
       player.influenceTrack.discsOnTrack > 0 &&
-      (canAffordSectorClaimAfterColonize(player, sector, 1, 0) ||
-        (hasSacrificeableSec && canAffordSectorClaimAfterColonize(player, sector, 1, -4))));
+      (canAffordSectorClaimAfterColonize(player, sector, 1, 0, state) ||
+        (hasSacrificeableSec && canAffordSectorClaimAfterColonize(player, sector, 1, -4, state))));
 
   const colonizePlanetIndices: number[] = [];
   const planetResourceChoices: Record<number, 'money' | 'science' | 'material'> = {};
@@ -2614,7 +2917,7 @@ function assignExactOptimalDamage(
 
   const aliveForSearch = enemies.filter((e) => e.currentDamage < e.maxHull);
 
-  if (nonSplitRolls.length > 0 && nonSplitRolls.length <= 7 && aliveForSearch.length <= 6) {
+  if (nonSplitRolls.length > 0 && nonSplitRolls.length <= 7 && aliveForSearch.length > 0 && aliveForSearch.length <= 6) {
     const remHp = aliveForSearch.map((e) => e.maxHull - e.currentDamage);
     const eScores = aliveForSearch.map((e) => enemyPriorityScore(e));
 
@@ -2683,14 +2986,17 @@ function assignExactOptimalDamage(
     };
 
     dfs(0, [...remHp]);
-    nonSplitRolls.forEach(({ rollIndex }, d) => {
-      assignmentsMap.set(rollIndex, { rollIndex, targetShipId: aliveForSearch[bestPick[d]!]!.id });
+    nonSplitRolls.forEach(({ roll, rollIndex }, d) => {
+      const fallbackTarget = enemies.find((u) => canHitTarget(roll, u)) || enemies[0]!;
+      const targetUnit = (elig[d]!.length > 0 ? aliveForSearch[bestPick[d]!] : undefined) || fallbackTarget;
+      assignmentsMap.set(rollIndex, { rollIndex, targetShipId: targetUnit.id });
     });
   } else {
     // Sorted fallback if large battle
     for (const { roll, rollIndex, dmg } of nonSplitRolls) {
       const pool = enemies.filter((u) => u.currentDamage < u.maxHull && canHitTarget(roll, u));
-      const fallbackPool = pool.length > 0 ? pool : enemies;
+      const hittable = pool.length > 0 ? pool : enemies.filter((u) => canHitTarget(roll, u));
+      const fallbackPool = hittable.length > 0 ? [...hittable] : [...enemies];
       fallbackPool.sort((a, b) => {
         const hpA = a.maxHull - a.currentDamage;
         const hpB = b.maxHull - b.currentDamage;
@@ -2705,7 +3011,7 @@ function assignExactOptimalDamage(
     }
   }
 
-  return pending.rolls.map((_, idx) => assignmentsMap.get(idx) || { rollIndex: idx, targetShipId: enemies[0]!.id });
+  return pending.rolls.map((_, idx) => assignmentsMap.get(idx) || { rollIndex: idx, targetShipId: enemies[0]?.id || '' });
 }
 
 function handleHardActiveCombat(state: GameState, player: PlayerState, simCtx: SimContext): GameAction {
@@ -2911,9 +3217,13 @@ function findFreeHardColonizeAction(state: GameState, player: PlayerState): Game
     if (!res) continue;
     const gain = getMarginalIncomeGain(player, res);
     let score = gain * 10;
-    if (res === 'money' && summary.projectedMoney < 2) score += 80;
-    else if (res === 'material') score += 16;
-    else if (res === 'science') score += 15;
+    if (res === 'money' && (summary.projectedMoney < 2 || summary.income.money <= 2 || (player.faction.tradeRatio || 2) >= 4)) {
+      score += 80;
+    } else if (res === 'material') {
+      score += summary.income.materials <= 2 ? 32 : 16;
+    } else if (res === 'science') {
+      score += 15;
+    }
     if (score > bestScore) {
       const act: GameAction = {
         type: 'COLONIZE',
@@ -2961,7 +3271,7 @@ function handleHardActionPhase(state: GameState, player: PlayerState, simCtx: Si
   const isPassed = player.hasPassed || state.passedPlayerIds.includes(player.id);
 
   if (state.pendingExploreActivations && state.pendingExploreActivations > 0) {
-    const exp = generateExploreCandidate(state, player);
+    const exp = generateExploreCandidate(state, player, true);
     if (exp && exp.staticVal > 22) return exp.action;
     const fin: GameAction = { type: 'FINISH_EXPLORE', playerId: player.id };
     if (validateAction(state, fin).valid) return fin;

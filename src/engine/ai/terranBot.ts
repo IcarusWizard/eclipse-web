@@ -21,7 +21,7 @@ import { SectorTile, HexEdge, ShipType, PlanetSlot } from '../types/galaxy';
 import { ShipBlueprint, ShipPart } from '../types/blueprints';
 import { Technology } from '../types/tech';
 import { SHIP_PARTS, isSpiralPhase2 } from '../rules/partData';
-import { calculateTechCost, getEligibleSpiralStartingTechs, isSingleTechLineFaction } from '../rules/techData';
+import { calculateTechCost, getEligibleSpiralStartingTechs, isSingleTechLineFaction, getTechTrackMaxSlots, getTotalTechSlotsMax } from '../rules/techData';
 import {
   calculatePlayerRoundSummary,
   getIncomeForTrack,
@@ -34,6 +34,7 @@ import {
   SHIP_LIMITS,
   calculateBlueprintStats,
   getRemainingShipSupply,
+  getBaseBuildItemCost,
   getShiftPortSlotIndex,
 } from '../rules/shipValidation';
 import {
@@ -70,9 +71,11 @@ import {
   getColonizeColonyShipCost,
   canExchangeAmbassadors,
   playerHasWormholeGenerator,
+  coexistsPeacefullyWithNeutralAncients,
   computePinningState,
   getMaxBuildActivations,
   getMaxMoveActivations,
+  getMaxResearchActivations,
   getMaxUpgradeActivations,
   getColonizablePlanetsForPlayer,
   buildDefaultTechnoMagicUpgrades,
@@ -87,6 +90,25 @@ export const TERRAN_FACTION_IDS = [
   'terran_union',
   'terran_alliance',
 ] as const;
+
+export const STANDARD_ALIEN_FACTION_IDS = [
+  'eridani_empire',
+  'hydran_progress',
+  'planta',
+  'descendants_of_draco',
+  'mechanema',
+  'orion_hegemony',
+] as const;
+
+export const SUPPORTED_BOT_FACTION_IDS = [
+  ...TERRAN_FACTION_IDS,
+  ...STANDARD_ALIEN_FACTION_IDS,
+] as const;
+
+export function isSupportedBotFaction(factionId?: string | null): boolean {
+  if (!factionId) return false;
+  return (SUPPORTED_BOT_FACTION_IDS as readonly string[]).includes(factionId);
+}
 
 const STANDARD_PART_IDS = [
   'nuclear_source',
@@ -614,6 +636,9 @@ export function buildSafeFallbackAction(state: GameState, player: PlayerState): 
     return { type: 'READY_FOR_UPKEEP', playerId: player.id };
   }
   if (state.phase === 'ACTION_PHASE') {
+    if (state.pendingExploreActivations && state.pendingExploreActivations > 0) {
+      return { type: 'FINISH_EXPLORE', playerId: player.id };
+    }
     return { type: 'PASS', playerId: player.id, enableAutoPass: true };
   }
   return null;
@@ -647,9 +672,27 @@ function canSafelyAffordDiscs(
   const remainingAfter = Math.max(0, player.influenceTrack.discsOnTrack - discsToSpend);
   const projectedUpkeep = getUpkeepForDiscs(remainingAfter);
   const summary = calculatePlayerRoundSummary(player);
+  if (
+    player.faction.id === 'eridani_empire' &&
+    state.round <= 2 &&
+    projectedUpkeep > summary.income.money + 10 &&
+    remainingAfter < 4
+  ) {
+    return false;
+  }
   const projectedCash = player.resources.money + summary.income.money;
   const maxReserve = getTradeableMoneyReserve(player);
-  return projectedCash + Math.floor(maxReserve * 0.5) >= projectedUpkeep + extraMoneyBuffer;
+  const halfReserve = Math.floor(maxReserve * 0.5);
+  const isPreEndgame = state.round < (state.maxRounds || 8) - 1;
+  const ratio = getTradeRatio(player);
+  const usableReserve = isPreEndgame
+    ? ratio >= 4
+      ? 0
+      : ratio === 3
+      ? Math.min(1, halfReserve)
+      : halfReserve
+    : halfReserve;
+  return projectedCash + usableReserve >= projectedUpkeep + extraMoneyBuffer;
 }
 
 function getBestColonizableResource(
@@ -662,7 +705,8 @@ function getBestColonizableResource(
     const sciInc = getIncomeForTrack(player.population.science.cubesOnBoard);
     if (player.population.money.cubesOnBoard <= 0) return 'science';
     if (player.population.science.cubesOnBoard <= 0) return 'money';
-    return moneyInc <= sciInc + 2 ? 'money' : 'science';
+    const moneyBonus = moneyInc <= 2 || (player.faction.tradeRatio || 2) >= 4 ? 10 : 2;
+    return moneyInc <= sciInc + moneyBonus ? 'money' : 'science';
   }
   if (planet.resource !== 'any') {
     return planet.resource as 'money' | 'science' | 'material';
@@ -674,10 +718,11 @@ function getBestColonizableResource(
   const sciInc = getIncomeForTrack(player.population.science.cubesOnBoard);
   const matInc = getIncomeForTrack(player.population.material.cubesOnBoard);
   const upkeep = calculatePlayerRoundSummary(player).upkeep;
+  const lowMoneyBoost = moneyInc <= 2 || (player.faction.tradeRatio || 2) >= 4 ? 10 : 0;
 
   if (player.population.money.cubesOnBoard > 0) {
     const upkeepPressure = upkeep >= moneyInc - 2 ? 12 : 4;
-    candidates.push({ res: 'money', score: 20 + upkeepPressure + (state.round >= 4 ? 8 : 0) });
+    candidates.push({ res: 'money', score: 20 + upkeepPressure + lowMoneyBoost + (state.round >= 4 ? 8 : 0) });
   }
   if (player.population.science.cubesOnBoard > 0) {
     candidates.push({ res: 'science', score: 18 + (sciInc < 8 ? 6 : 0) + (state.round <= 4 ? 5 : 0) });
@@ -691,6 +736,10 @@ function getBestColonizableResource(
 
 function scoreSectorControlValue(state: GameState, player: PlayerState, sector: SectorTile): number {
   let score = (sector.victoryPoints || 0) * 6;
+  if (player.faction.id === 'planta') score += 6;
+  if (coexistsPeacefullyWithNeutralAncients(player) && (sector.ancientsCount || 0) > 0) {
+    score += (sector.ancientsCount || 0) * 6;
+  }
   if (sector.sectorNumber === 1) score += 20;
   if (sector.hasArtifact) score += 5;
   if (sector.hasWarpPortal) score += 4;
@@ -722,8 +771,18 @@ function scoreSectorControlValue(state: GameState, player: PlayerState, sector: 
 function handleDraftFaction(state: GameState, player: PlayerState): GameAction | null {
   const draft = state.factionDraft;
   if (!draft || draft.availableFactionIds.length === 0) return null;
-  const preferredTerran = TERRAN_FACTION_IDS.find((id) => draft.availableFactionIds.includes(id));
-  const chosenId = preferredTerran || draft.availableFactionIds[0]!;
+  const supportedAvailable = draft.availableFactionIds.filter((id) => isSupportedBotFaction(id));
+  const alienPool = supportedAvailable.filter((id) =>
+    (STANDARD_ALIEN_FACTION_IDS as readonly string[]).includes(id)
+  );
+  const pool =
+    alienPool.length > 0 && (alienPool.length >= supportedAvailable.length || Math.random() < 0.6)
+      ? alienPool
+      : supportedAvailable;
+  const chosenId =
+    pool.length > 0
+      ? pool[Math.floor(Math.random() * pool.length)]!
+      : draft.availableFactionIds[0]!;
   return {
     type: 'DRAFT_FACTION',
     playerId: player.id,
@@ -779,113 +838,137 @@ function handleDiplomacyProposal(state: GameState, player: PlayerState, initiato
 
 function handlePendingExplore(state: GameState, player: PlayerState): GameAction {
   const pe = state.pendingExplore!;
-  const tile = pe.tile;
+  const tiles = pe.tiles && pe.tiles.length > 0 ? pe.tiles : [pe.tile];
   const sourceSector = state.sectors.find((s) => areCoordsEqual(s.coord, pe.fromCoord));
   const hasWormholeGen = playerHasWormholeGenerator(player);
-
-  if (!tile || !sourceSector) {
-    return {
-      type: 'EXPLORE',
-      playerId: player.id,
-      fromCoord: pe.fromCoord,
-      targetCoord: pe.targetCoord,
-      rotation: 0,
-      discard: true,
-      claimInfluence: false,
-      isSecondActivation: pe.isSecondActivation,
-    };
-  }
-
-  const legalRotations = findLegalExploreRotations(
-    sourceSector,
-    tile,
-    pe.targetCoord,
-    hasWormholeGen,
-    state.sectors,
-    player.id,
-    state.warpedUniverse?.conduits
-  );
-
-  if (legalRotations.length === 0) {
-    return {
-      type: 'EXPLORE',
-      playerId: player.id,
-      fromCoord: pe.fromCoord,
-      targetCoord: pe.targetCoord,
-      rotation: 0,
-      discard: true,
-      claimInfluence: false,
-      isSecondActivation: pe.isSecondActivation,
-    };
-  }
-
-  // Evaluate whether tile is worth keeping vs discarding (avoid weak 0-planet Ancient traps if unready)
-  const sectorVal = scoreSectorControlValue(state, player, tile);
-  const hasAncients = (tile.ancientsCount || 0) > 0;
+  const peacefulAncients = coexistsPeacefullyWithNeutralAncients(player);
   const myFleetCount = state.sectors.reduce(
     (sum, s) => sum + s.ships.filter((sh) => sh.ownerId === player.id).length,
     0
   );
-  if (hasAncients && myFleetCount < 2 && tile.ancientsCount >= 2 && state.round >= 3) {
-    // Still okay to place and simply not claim unless completely barren
-  }
-  if (sectorVal <= 2 && !tile.hasDiscovery && (tile.planets?.length || 0) === 0 && !tile.isPulsar) {
+
+  if (!sourceSector || tiles.every((t) => !t)) {
     return {
       type: 'EXPLORE',
       playerId: player.id,
       fromCoord: pe.fromCoord,
       targetCoord: pe.targetCoord,
-      rotation: legalRotations[0]!,
+      rotation: 0,
       discard: true,
       claimInfluence: false,
       isSecondActivation: pe.isSecondActivation,
     };
   }
 
-  // Pick rotation maximizing wormhole connections into unexplored space and minimizing back-door exposure to enemies
-  let bestRot = legalRotations[0]!;
-  let bestRotScore = -Infinity;
+  let bestChoice: {
+    chosenTileIndex: number;
+    tile: SectorTile;
+    sectorVal: number;
+    bestRot: number;
+    totalScore: number;
+  } | null = null;
 
-  for (const rot of legalRotations) {
-    let score = 0;
-    const rotatedTile: SectorTile = { ...tile, rotation: rot as HexEdge };
-    for (let edge = 0; edge < 6; edge++) {
-      if (!hasWormholeOnEdge(rotatedTile, edge as HexEdge)) continue;
-      const nbrCoord = getNeighborCoord(pe.targetCoord, edge as HexEdge);
-      const ring = getRingFromCoord(nbrCoord);
-      if (ring === 0) {
-        score += 1; // points toward Galactic Center
-      } else if (ring >= 1 && ring <= 3) {
-        const nbrSec = state.sectors.find((s) => areCoordsEqual(s.coord, nbrCoord));
-        if (!nbrSec) {
-          score += 3; // opens new exploration frontier
-        } else if (nbrSec.discOwner === player.id) {
-          score += 2; // reinforces own network
-        } else if (nbrSec.discOwner && nbrSec.discOwner !== player.id) {
-          score -= 1; // avoids opening free highways into opponent territory early
+  tiles.forEach((tile, idx) => {
+    if (!tile) return;
+    const legalRotations = findLegalExploreRotations(
+      sourceSector,
+      tile,
+      pe.targetCoord,
+      hasWormholeGen,
+      state.sectors,
+      player.id,
+      state.warpedUniverse?.conduits
+    );
+    if (legalRotations.length === 0) return;
+
+    const sectorVal = scoreSectorControlValue(state, player, tile);
+    const ancients = tile.ancientsCount || 0;
+    const ancientAdj = peacefulAncients ? ancients * 10 : -ancients * 4;
+    const tileEval =
+      sectorVal +
+      ancientAdj +
+      (tile.hasDiscovery ? 8 : 0) +
+      (player.faction.id === 'planta' ? 6 : 0);
+
+    for (const rot of legalRotations) {
+      let rotScore = 0;
+      const rotatedTile: SectorTile = { ...tile, rotation: rot as HexEdge };
+      for (let edge = 0; edge < 6; edge++) {
+        if (!hasWormholeOnEdge(rotatedTile, edge as HexEdge)) continue;
+        const nbrCoord = getNeighborCoord(pe.targetCoord, edge as HexEdge);
+        const ring = getRingFromCoord(nbrCoord);
+        if (ring === 0) {
+          rotScore += 1; // points toward Galactic Center
+        } else if (ring >= 1 && ring <= 3) {
+          const nbrSec = state.sectors.find((s) => areCoordsEqual(s.coord, nbrCoord));
+          if (!nbrSec) {
+            rotScore += 3; // opens new exploration frontier
+          } else if (nbrSec.discOwner === player.id) {
+            rotScore += 2; // reinforces own network
+          } else if (nbrSec.discOwner && nbrSec.discOwner !== player.id) {
+            rotScore -= 1; // avoids opening free highways into opponent territory early
+          }
         }
       }
+      const totalScore = tileEval + rotScore;
+      if (!bestChoice || totalScore > bestChoice.totalScore) {
+        bestChoice = { chosenTileIndex: idx, tile, sectorVal, bestRot: rot, totalScore };
+      }
     }
-    if (score > bestRotScore) {
-      bestRotScore = score;
-      bestRot = rot;
-    }
+  });
+
+  if (!bestChoice) {
+    return {
+      type: 'EXPLORE',
+      playerId: player.id,
+      fromCoord: pe.fromCoord,
+      targetCoord: pe.targetCoord,
+      rotation: 0,
+      discard: true,
+      claimInfluence: false,
+      isSecondActivation: pe.isSecondActivation,
+    };
   }
 
+  const chosenTile: SectorTile = bestChoice.tile;
+  const hasAncients = (chosenTile.ancientsCount || 0) > 0;
+  if (
+    !(hasAncients && peacefulAncients) &&
+    bestChoice.sectorVal <= 2 &&
+    !chosenTile.hasDiscovery &&
+    (chosenTile.planets?.length || 0) === 0 &&
+    !chosenTile.isPulsar &&
+    !(hasAncients && myFleetCount >= 2 && state.round >= 3)
+  ) {
+    return {
+      type: 'EXPLORE',
+      playerId: player.id,
+      fromCoord: pe.fromCoord,
+      targetCoord: pe.targetCoord,
+      rotation: bestChoice.bestRot,
+      chosenTileIndex: bestChoice.chosenTileIndex,
+      discard: true,
+      claimInfluence: false,
+      isSecondActivation: pe.isSecondActivation,
+    };
+  }
+
+  const discsNeededForClaim = pe.isSecondActivation ? 1 : 2;
   const willClaimInfluence =
-    !hasAncients &&
-    !tile.hasDiscovery &&
-    !tile.isNebula &&
-    !tile.isBlackHole &&
-    sectorVal >= 10 &&
-    canSafelyAffordDiscs(state, player, 1);
+    (!hasAncients || peacefulAncients) &&
+    !chosenTile.hasDiscovery &&
+    !chosenTile.isNebula &&
+    !chosenTile.isBlackHole &&
+    bestChoice.sectorVal >= 10 &&
+    canSafelyAffordDiscs(state, player, discsNeededForClaim);
 
   return {
     type: 'EXPLORE',
     playerId: player.id,
     fromCoord: pe.fromCoord,
     targetCoord: pe.targetCoord,
-    rotation: bestRot,
+    rotation: bestChoice.bestRot,
+    chosenTileIndex: bestChoice.chosenTileIndex,
     discard: false,
     claimInfluence: willClaimInfluence,
     isSecondActivation: pe.isSecondActivation,
@@ -943,7 +1026,15 @@ function handlePendingDiscovery(state: GameState, player: PlayerState): GameActi
   const reward = disc.immediateReward;
 
   let claimInfluence: boolean | undefined = undefined;
-  if (pd.fromExplore && sec && !sec.discOwner && !sec.ancientsCount && !sec.isNebula && !sec.isBlackHole) {
+  const peacefulAncients = coexistsPeacefullyWithNeutralAncients(player);
+  if (
+    pd.fromExplore &&
+    sec &&
+    !sec.discOwner &&
+    (!sec.ancientsCount || peacefulAncients) &&
+    !sec.isNebula &&
+    !sec.isBlackHole
+  ) {
     const val = scoreSectorControlValue(state, player, sec);
     claimInfluence = val >= 10 && canSafelyAffordDiscs(state, player, 1);
   }
@@ -1074,11 +1165,13 @@ function handlePendingDiscovery(state: GameState, player: PlayerState): GameActi
 function handlePendingExploreControl(state: GameState, player: PlayerState): GameAction {
   const pec = state.pendingExploreControl!;
   const sec = state.sectors.find((s) => s.id === pec.sectorId);
+  const peacefulAncients = coexistsPeacefullyWithNeutralAncients(player);
   const shouldClaim =
     Boolean(sec) &&
     !sec!.isNebula &&
     !sec!.isBlackHole &&
     !sec!.discOwner &&
+    (!(sec!.ancientsCount || 0) || peacefulAncients) &&
     scoreSectorControlValue(state, player, sec!) >= 10 &&
     canSafelyAffordDiscs(state, player, 1);
 
@@ -1429,8 +1522,12 @@ function findBestColonizeAction(state: GameState, player: PlayerState): GameActi
   };
 }
 
-function findBestExploreAction(state: GameState, player: PlayerState): { action: GameAction; score: number } | null {
-  if (!canSafelyAffordDiscs(state, player, 1)) return null;
+function findBestExploreAction(
+  state: GameState,
+  player: PlayerState,
+  isSecondActivation = false
+): { action: GameAction; score: number } | null {
+  if (!isSecondActivation && !canSafelyAffordDiscs(state, player, 1)) return null;
   const hasWormholeGen = playerHasWormholeGenerator(player);
   const explorable = getExplorableHexes(
     state.sectors,
@@ -1456,8 +1553,10 @@ function findBestExploreAction(state: GameState, player: PlayerState): { action:
       let score = t.ring === 1 ? 66 : t.ring === 2 ? 60 : 48;
       if (state.round <= 3 && controlledCount < 5) score += 16;
       if (controlledCount >= 7) score -= 22;
-      if (player.influenceTrack.discsOnTrack <= 2) score -= 20;
+      if (!isSecondActivation && player.influenceTrack.discsOnTrack <= 2) score -= 20;
       if (t.ring === 3 && state.round <= 2) score -= 10;
+      if (player.faction.id === 'planta') score += 6;
+      if (player.faction.id === 'descendants_of_draco') score += 8;
       return { target: t, score };
     })
     .filter((x): x is { target: (typeof explorable)[number]; score: number } => Boolean(x))
@@ -1470,6 +1569,7 @@ function findBestExploreAction(state: GameState, player: PlayerState): { action:
     playerId: player.id,
     fromCoord: top.target.from,
     targetCoord: top.target.target,
+    ...(isSecondActivation ? { isSecondActivation: true } : {}),
   };
   return validateAction(state, action).valid ? { action, score: top.score } : null;
 }
@@ -1477,6 +1577,7 @@ function findBestExploreAction(state: GameState, player: PlayerState): { action:
 function findBestResearchAction(state: GameState, player: PlayerState): { action: GameAction; score: number } | null {
   if (!canSafelyAffordDiscs(state, player, 1)) return null;
 
+  const maxRes = getMaxResearchActivations(player);
   const ownedIds = new Set(player.techTrack.researched.map((t) => t.id));
   const uniqueSupply: Technology[] = [];
   const seen = new Set<string>();
@@ -1487,9 +1588,18 @@ function findBestResearchAction(state: GameState, player: PlayerState): { action
     }
   }
 
-  let bestTech: Technology | null = null;
-  let bestTargetTrack: 'military' | 'grid' | 'nano' | undefined;
-  let bestScore = -Infinity;
+  const isSingleLine = isSingleTechLineFaction(player.faction.id);
+  const getTrackMax = (tr: 'military' | 'grid' | 'nano') =>
+    getTechTrackMaxSlots(tr, player.faction.id);
+
+  const scoredSingles: Array<{
+    tech: Technology;
+    trackForCalc: 'military' | 'grid' | 'nano';
+    targetTrack?: 'military' | 'grid' | 'nano';
+    cost: number;
+    score: number;
+    warpSectorId?: string;
+  }> = [];
 
   for (const tech of uniqueSupply) {
     let trackForCalc: 'military' | 'grid' | 'nano' =
@@ -1500,7 +1610,6 @@ function findBestResearchAction(state: GameState, player: PlayerState): { action
             ? 'grid'
             : 'nano')
         : tech.category;
-    const isSingleLine = isSingleTechLineFaction(player.faction.id);
     const getTrackLen = (tr: 'military' | 'grid' | 'nano') =>
       isSingleLine
         ? player.techTrack.researched.length
@@ -1509,8 +1618,6 @@ function findBestResearchAction(state: GameState, player: PlayerState): { action
         : tr === 'grid'
         ? player.techTrack.gridCount
         : player.techTrack.nanoCount;
-    const getTrackMax = (tr: 'military' | 'grid' | 'nano') =>
-      isSingleLine ? 7 : tr === 'nano' && (player.faction.id === 'vorlons' || player.faction.id === 'mega_war_inc') ? 6 : player.faction.id === 'the_horde' ? 4 : 7;
 
     if (player.faction.id === 'vorlons' && getTrackLen(trackForCalc) >= getTrackMax(trackForCalc)) {
       const alt = (['military', 'grid', 'nano'] as const).find((tr) => getTrackLen(tr) < getTrackMax(tr));
@@ -1519,6 +1626,9 @@ function findBestResearchAction(state: GameState, player: PlayerState): { action
     }
 
     const currentTrackLen = getTrackLen(trackForCalc);
+    if (!isSingleLine && currentTrackLen >= getTrackMax(trackForCalc)) continue;
+    if (isSingleLine && ownedIds.size >= getTotalTechSlotsMax(player.faction.id)) continue;
+
     const vorlonSwitchExtra =
       player.faction.id === 'vorlons' && tech.category !== 'rare' && trackForCalc !== tech.category
         ? 2 + (player.vorlonTechTrackSwitchCount || 0)
@@ -1526,7 +1636,6 @@ function findBestResearchAction(state: GameState, player: PlayerState): { action
     const cost = calculateTechCost(tech, currentTrackLen, trackForCalc, player.faction.id) + vorlonSwitchExtra;
     if (cost > player.resources.science) continue;
 
-    // Respect Warp Portal requirement if applicable
     if (tech.id === 'warp_portal' && !state.sectors.some((s) => s.discOwner === player.id)) continue;
 
     let score = TECH_PRIORITY_WEIGHTS[tech.id] ?? 40;
@@ -1534,39 +1643,82 @@ function findBestResearchAction(state: GameState, player: PlayerState): { action
       score += state.round >= 5 ? 25 : -18;
     }
     if (tech.id === 'advanced_robotics' || tech.id === 'quantum_grid') {
-      score += player.influenceTrack.discsOnTrack <= 4 ? 22 : 10;
+      score += player.influenceTrack.discsOnTrack <= 4 || player.influenceTrack.totalDiscs <= 12 ? 22 : 10;
     }
-    // Slight bonus for hitting higher VP bracket on a track
     if (currentTrackLen === 3 || currentTrackLen === 4 || currentTrackLen === 5) score += 8;
-
-    // Penalize spending 0 science on junk when better techs are affordable next round unless round 7-8 VP push
     if (state.round >= (state.maxRounds || 8) - 1 && currentTrackLen >= 3) score += 12;
 
-    if (score > bestScore) {
-      bestScore = score;
-      bestTech = tech;
-      bestTargetTrack =
-        tech.category === 'rare' || (player.faction.id === 'vorlons' && trackForCalc !== tech.category)
-          ? trackForCalc
-          : undefined;
+    const targetTrack =
+      tech.category === 'rare' || (player.faction.id === 'vorlons' && trackForCalc !== tech.category)
+        ? trackForCalc
+        : undefined;
+    const warpSectorId =
+      tech.id === 'warp_portal'
+        ? state.sectors.find((s) => s.discOwner === player.id)?.id
+        : undefined;
+
+    scoredSingles.push({ tech, trackForCalc, targetTrack, cost, score, warpSectorId });
+  }
+
+  scoredSingles.sort((a, b) => b.score - a.score);
+  if (scoredSingles.length === 0) return null;
+
+  let bestResult: { action: GameAction; score: number } | null = null;
+  for (const s of scoredSingles) {
+    const action: GameAction = {
+      type: 'RESEARCH',
+      playerId: player.id,
+      techId: s.tech.id,
+      targetTrack: s.targetTrack,
+      warpPortalSectorId: s.warpSectorId,
+    };
+    if (validateAction(state, action).valid) {
+      bestResult = { action, score: s.score };
+      break;
     }
   }
 
-  if (!bestTech) return null;
+  // Hydran Progress / Research-2: pair two affordable techs in one Research action
+  if (maxRes >= 2 && scoredSingles.length >= 2) {
+    const baseCounts = {
+      military: player.techTrack.militaryCount,
+      grid: player.techTrack.gridCount,
+      nano: player.techTrack.nanoCount,
+    };
+    for (let i = 0; i < Math.min(3, scoredSingles.length); i++) {
+      const first = scoredSingles[i]!;
+      const remSci = player.resources.science - first.cost;
+      if (remSci <= 0) continue;
+      for (let j = 0; j < Math.min(6, scoredSingles.length); j++) {
+        if (i === j) continue;
+        const second = scoredSingles[j]!;
+        const tr2 = second.trackForCalc;
+        const nextLen2 = isSingleLine
+          ? ownedIds.size + 1
+          : baseCounts[tr2] + (first.trackForCalc === tr2 ? 1 : 0);
+        if (!isSingleLine && nextLen2 >= getTrackMax(tr2)) continue;
+        if (isSingleLine && ownedIds.size + 1 >= getTotalTechSlotsMax(player.faction.id)) continue;
 
-  const warpSectorId =
-    bestTech.id === 'warp_portal'
-      ? state.sectors.find((s) => s.discOwner === player.id)?.id
-      : undefined;
+        const cost2 = calculateTechCost(second.tech, nextLen2, tr2, player.faction.id);
+        if (cost2 > remSci) continue;
 
-  const action: GameAction = {
-    type: 'RESEARCH',
-    playerId: player.id,
-    techId: bestTech.id,
-    targetTrack: bestTargetTrack,
-    warpPortalSectorId: warpSectorId,
-  };
-  return validateAction(state, action).valid ? { action, score: bestScore } : null;
+        const comboAct: GameAction = {
+          type: 'RESEARCH',
+          playerId: player.id,
+          researches: [
+            { techId: first.tech.id, targetTrack: first.targetTrack, warpPortalSectorId: first.warpSectorId },
+            { techId: second.tech.id, targetTrack: second.targetTrack, warpPortalSectorId: second.warpSectorId },
+          ],
+        };
+        const comboScore = first.score + second.score * 0.7 + 12;
+        if ((!bestResult || comboScore > bestResult.score) && validateAction(state, comboAct).valid) {
+          bestResult = { action: comboAct, score: comboScore };
+        }
+      }
+    }
+  }
+
+  return bestResult;
 }
 
 function getUnlockedPartIds(player: PlayerState): string[] {
@@ -1596,6 +1748,9 @@ function scoreBlueprintCombatPower(bp: ShipBlueprint, shipType: ShipType): numbe
         }
       }
     }
+  }
+  if (cannonScore === 0 && missileScore === 0 && shipType !== 'orbital') {
+    return -50;
   }
   const speedWeight = shipType === 'starbase' ? 0 : Math.min(2, s.totalDriveSpeed) * 3;
   return (
@@ -1799,14 +1954,6 @@ function findBestUpgradeAction(
   return { action, score: baseActionScore };
 }
 
-function getBuildCost(itemType: ShipType | 'orbital' | 'monolith'): number {
-  if (itemType === 'cruiser') return 5;
-  if (itemType === 'dreadnought') return 8;
-  if (itemType === 'orbital') return 4;
-  if (itemType === 'monolith') return 10;
-  return 3; // interceptor / starbase
-}
-
 function findBestBuildAction(
   state: GameState,
   player: PlayerState,
@@ -1834,7 +1981,8 @@ function findBestBuildAction(
 
   // Late game VP priority: Monolith if researched & affordable & defensible sector
   const hasMonolith = player.techTrack.researched.some((t) => t.id === 'monolith');
-  if (!isReaction && state.round >= 5 && hasMonolith && mats >= 10) {
+  const monoCost = getBaseBuildItemCost(player, 'monolith');
+  if (!isReaction && state.round >= 5 && hasMonolith && mats >= monoCost) {
     const monoSector = ownedSectors
       .filter((s) => !s.structures?.monolith && !s.hasMonolith && !s.ships.some((sh) => sh.ownerId !== player.id))
       .map((s) => ({ s, safety: assessSectorMonolithSafety(state, player, s) }))
@@ -1847,11 +1995,15 @@ function findBestBuildAction(
       )[0]?.s;
     if (monoSector) {
       items.push({ sectorId: monoSector.id, itemType: 'monolith' });
-      spent += getBuildCost('monolith');
+      spent += monoCost;
     }
   }
 
   // Fill remaining build activations with Dreadnoughts / Cruisers / Interceptors / Orbitals
+  const dreadCost = getBaseBuildItemCost(player, 'dreadnought');
+  const cruiserCost = getBaseBuildItemCost(player, 'cruiser');
+  const intCost = getBaseBuildItemCost(player, 'interceptor');
+  const orbitalCost = getBaseBuildItemCost(player, 'orbital');
   while (items.length < maxBuild) {
     const remMats = mats - spent;
     const dreadRemaining = supply.dreadnought - items.filter((i) => i.itemType === 'dreadnought').length;
@@ -1860,19 +2012,19 @@ function findBestBuildAction(
 
     const totalFleet = deployed.interceptor + deployed.cruiser + deployed.dreadnought + items.length;
 
-    if (dreadRemaining > 0 && remMats >= 8 && (totalFleet >= 3 || state.round >= 4)) {
+    if (dreadRemaining > 0 && remMats >= dreadCost && (totalFleet >= 3 || state.round >= 4)) {
       items.push({ sectorId: primaryYard.id, itemType: 'dreadnought' });
-      spent += 8;
-    } else if (cruiserRemaining > 0 && remMats >= 5) {
+      spent += dreadCost;
+    } else if (cruiserRemaining > 0 && remMats >= cruiserCost) {
       items.push({ sectorId: primaryYard.id, itemType: 'cruiser' });
-      spent += 5;
-    } else if (intRemaining > 0 && remMats >= 3 && (totalFleet < 5 || isReaction)) {
+      spent += cruiserCost;
+    } else if (intRemaining > 0 && remMats >= intCost && (totalFleet < 5 || isReaction)) {
       items.push({ sectorId: primaryYard.id, itemType: 'interceptor' });
-      spent += 3;
+      spent += intCost;
     } else if (
       !isReaction &&
       player.techTrack.researched.some((t) => t.id === 'orbital') &&
-      remMats >= 4
+      remMats >= orbitalCost
     ) {
       const orbSec = ownedSectors.find(
         (s) =>
@@ -1883,7 +2035,7 @@ function findBestBuildAction(
       );
       if (orbSec) {
         items.push({ sectorId: orbSec.id, itemType: 'orbital' });
-        spent += 4;
+        spent += orbitalCost;
       } else {
         break;
       }
@@ -1913,12 +2065,15 @@ function findBestInfluenceAction(state: GameState, player: PlayerState): { actio
   const waitingPlanets = getColonizablePlanetsForPlayer(state, player.id);
   const needsColonyRefresh =
     player.colonyShips.ready === 0 && player.colonyShips.total > 0 && waitingPlanets.length > 0;
+  const peacefulAncients = coexistsPeacefullyWithNeutralAncients(player);
 
   // Claim up to 2 unclaimed non-hostile sectors where we have ships (or empty adjacent space if safe)
   const unownedTargets = state.sectors
     .filter((s) => {
       if (s.discOwner || s.isNebula || s.isBlackHole || s.isSupernovaExploded) return false;
-      const hasHostiles = s.ships.some((sh) => sh.ownerId !== player.id);
+      const hasHostiles = s.ships.some(
+        (sh) => sh.ownerId !== player.id && (!peacefulAncients || sh.ownerId !== 'ancient')
+      );
       if (hasHostiles) return false;
       const hasOwnShip = s.ships.some((sh) => sh.ownerId === player.id);
       return hasOwnShip;
@@ -2116,6 +2271,13 @@ export function assessSectorMonolithSafety(
       localDefensePower += estimateShipPower(player, sh.type);
     }
   }
+  if (coexistsPeacefullyWithNeutralAncients(player)) {
+    const neutralAncients = Math.max(
+      sector.ancientsCount || 0,
+      sector.ships.filter((sh) => sh.ownerId === 'ancient').length
+    );
+    localDefensePower += neutralAncients * 28;
+  }
 
   const pHasWh = playerHasWormholeGenerator(player);
   for (const o of state.sectors) {
@@ -2211,13 +2373,20 @@ function buildAttackerSimSide(player: PlayerState, movedShips: { type: ShipType 
 function buildEnemySimDefenders(
   state: GameState,
   sector: SectorTile,
-  myPlayerId: string
+  myPlayerId: string,
+  excludeAncients = false
 ): SimulatorSideConfig[] {
   const defenders: SimulatorSideConfig[] = [];
   const enemyOwners = Array.from(
-    new Set(sector.ships.map((s) => s.ownerId).filter((id) => id !== myPlayerId))
+    new Set(
+      sector.ships
+        .map((s) => s.ownerId)
+        .filter((id) => id !== myPlayerId && (!excludeAncients || id !== 'ancient'))
+    )
   );
-  if ((sector.ancientsCount || 0) > 0 && !enemyOwners.includes('ancient')) enemyOwners.push('ancient');
+  if (!excludeAncients && (sector.ancientsCount || 0) > 0 && !enemyOwners.includes('ancient')) {
+    enemyOwners.push('ancient');
+  }
   if (sector.hasGCDS && !enemyOwners.includes('gcds')) enemyOwners.push('gcds');
 
   for (const ownerId of enemyOwners) {
@@ -2297,6 +2466,7 @@ function findBestMoveAction(
   );
 
   // Score potential destination sectors
+  const peacefulAncients = coexistsPeacefullyWithNeutralAncients(player);
   const targetCandidates: { sector: SectorTile; baseScore: number; minWinRate: number; isDefense: boolean }[] = [];
   for (const sec of state.sectors) {
     if (sec.isBlackHole || sec.isNebula || sec.isSupernovaExploded) continue;
@@ -2304,7 +2474,9 @@ function findBestMoveAction(
     if (alliedSectorIds.has(sec.id)) continue;
 
     const myShipsAlready = sec.ships.filter((s) => s.ownerId === player.id).length;
-    const hasEnemies = sec.ships.some((s) => s.ownerId !== player.id);
+    const hasEnemies = sec.ships.some(
+      (s) => s.ownerId !== player.id && (!peacefulAncients || s.ownerId !== 'ancient')
+    );
 
     // 1. Defend controlled sectors under attack
     if (sec.discOwner === player.id && hasEnemies) {
@@ -2316,7 +2488,12 @@ function findBestMoveAction(
     if (sec.discOwner === player.id && !hasEnemies) continue;
 
     // 2. Neutral/Ancient sectors or unclaimed discovery/planet sectors
-    const hasNpc = sec.ships.some((s) => ['ancient', 'guardian', 'gcds'].includes(s.ownerId));
+    const hasNpc = sec.ships.some(
+      (s) =>
+        s.ownerId === 'guardian' ||
+        s.ownerId === 'gcds' ||
+        (!peacefulAncients && s.ownerId === 'ancient')
+    );
     const hasRivalPlayer = sec.ships.some((s) => s.ownerId.startsWith('player_') && s.ownerId !== player.id);
     const val = scoreSectorControlValue(state, player, sec);
 
@@ -2345,7 +2522,7 @@ function findBestMoveAction(
         });
       }
     } else if (!sec.discOwner && val >= 10 && myShipsAlready === 0) {
-      // Walk into empty neutral valuable sector to claim next or with Influence
+      // Walk into empty (or peaceful Ancient) neutral valuable sector to claim next or with Influence
       targetCandidates.push({ sector: sec, baseScore: 44 + Math.min(18, val), minWinRate: 0, isDefense: false });
     }
   }
@@ -2386,13 +2563,17 @@ function findBestMoveAction(
     const chosenShips = shipPaths.slice(0, maxActs);
 
     // Check combat win rate via combatSimulator if enemies are present in destination
-    if (dest.ships.some((s) => s.ownerId !== player.id) || (dest.ancientsCount || 0) > 0 || dest.hasGCDS) {
+    const destHasCombatEnemies =
+      dest.ships.some((s) => s.ownerId !== player.id && (!peacefulAncients || s.ownerId !== 'ancient')) ||
+      (!peacefulAncients && (dest.ancientsCount || 0) > 0) ||
+      dest.hasGCDS;
+    if (destHasCombatEnemies) {
       const existingFriendly = dest.ships.filter((s) => s.ownerId === player.id) as { type: ShipType }[];
       const attackingSide = buildAttackerSimSide(player, [
         ...chosenShips.map((c) => ({ type: c.ship.type })),
         ...existingFriendly,
       ]);
-      const defenders = buildEnemySimDefenders(state, dest, player.id);
+      const defenders = buildEnemySimDefenders(state, dest, player.id, peacefulAncients);
       if (defenders.length > 0) {
         const sim = runCombatSimulation(attackingSide, defenders, 60, {
           allowIllegalBlueprints: true,
@@ -2437,6 +2618,13 @@ function findBestMoveAction(
 
 function handleActionPhase(state: GameState, player: PlayerState): GameAction {
   const isReaction = player.hasPassed || state.passedPlayerIds.includes(player.id);
+
+  if (state.pendingExploreActivations && state.pendingExploreActivations > 0) {
+    const nextExplore = findBestExploreAction(state, player, true);
+    if (nextExplore && nextExplore.score >= 36) return nextExplore.action;
+    const finishAct: GameAction = { type: 'FINISH_EXPLORE', playerId: player.id };
+    if (validateAction(state, finishAct).valid) return finishAct;
+  }
 
   if (isReaction) {
     const candidates: { action: GameAction; score: number }[] = [];
