@@ -177,8 +177,8 @@ const FACTION_SHEET_META: Record<string, FactionSheetMetadata> = {
       {
         id: 'planta_colony',
         icon: 'colony',
-        en: 'Start with 4 Colony Ships (instead of 3) and Starbase technology. Planet cubes are automatically destroyed by 1+ cannon damage.',
-        zh: '起始拥有 4 艘殖民船及星际基地科技；防守被炮火命中即自动损失行星人口方块。',
+        en: 'Start with 4 Colony Ships (instead of 3) and Starbase technology. Your Population Cubes are automatically destroyed by opponent Ships at the end of the Combat Phase.',
+        zh: '起始拥有 4 艘殖民船及星际基地科技；战斗阶段结束时，敌方舰船所在星区的你的行星人口方块会自动被消灭。',
       },
     ],
   },

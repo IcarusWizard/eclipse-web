@@ -9069,9 +9069,7 @@ function applySelectedBombardmentDestruction(
   for (const { p, idx } of targetPlanetsWithIndices) {
     const defPlayer = state.players.find((pl) => pl.id === p.colonizedBy);
     const isPlanta = defPlayer?.faction.id === 'planta';
-    if (isPlanta) {
-      if (cannonDamage <= 0) continue;
-    } else if (!chosenSet.has(idx)) {
+    if (!isPlanta && !chosenSet.has(idx)) {
       continue;
     }
 
@@ -9340,37 +9338,72 @@ export function resolveAttackingPopulationAndConquest(
     const hasNeutronBombs = attackerPlayer.techTrack.researched.some(
       (t) => t.id === 'neutron_bombs'
     );
+    const survivingAttackerShips = sector.ships.filter((s) => s.ownerId === actualWinnerId);
     const rolls: import('../types/state').BombardmentRoll[] = [];
     const cubesDestroyed: { resource: string; planetIndex: number }[] = [];
     const firstDefPlayer = state.players.find((pl) => pl.id === opponentCubes[0]?.colonizedBy);
     let neutronAbsorberActive = false;
+    let plantaDestroyedCount = 0;
+    let neutronDestroyedCount = 0;
 
-    if (hasNeutronBombs) {
-      // Neutron Bombs automatically annihilate all unshielded population cubes in the sector
-      let destroyedCount = 0;
+    if (survivingAttackerShips.length > 0) {
+      let plantaDefenderName = 'Planta';
       sector.planets.forEach((p, pIdx) => {
         if (p.colonizedBy && p.colonizedBy !== actualWinnerId) {
           const defPlayer = state.players.find((pl) => pl.id === p.colonizedBy);
-          const hasAbsorber = defPlayer?.techTrack.researched.some((t) => t.id === 'neutron_absorber');
-          if (hasAbsorber) {
-            // Absorber shields against neutron bombs
-            neutronAbsorberActive = true;
+          const isPlanta = defPlayer?.faction.id === 'planta';
+          if (isPlanta) {
+            // Planta Species Weakness: Population Cubes are automatically destroyed by opponent Ships
+            // at the end of the Combat Phase without rolling dice (Neutron Absorber does NOT prevent this).
+            if (defPlayer?.name) plantaDefenderName = defPlayer.name;
+            const resName = p.colonizedResource || p.resource;
+            if (defPlayer) {
+              queueOrReturnDestroyedCube(state, defPlayer, sector, p, pIdx);
+            } else {
+              p.colonizedBy = undefined;
+              p.colonizedResource = undefined;
+            }
+            cubesDestroyed.push({ resource: resName, planetIndex: pIdx });
+            plantaDestroyedCount++;
             return;
           }
-          const resName = p.colonizedResource || p.resource;
-          if (defPlayer) {
-            queueOrReturnDestroyedCube(state, defPlayer, sector, p, pIdx);
-          } else {
-            p.colonizedBy = undefined;
-            p.colonizedResource = undefined;
+          if (hasNeutronBombs) {
+            const hasAbsorber = defPlayer?.techTrack.researched.some((t) => t.id === 'neutron_absorber');
+            if (hasAbsorber) {
+              // Absorber shields against neutron bombs
+              neutronAbsorberActive = true;
+              return;
+            }
+            const resName = p.colonizedResource || p.resource;
+            if (defPlayer) {
+              queueOrReturnDestroyedCube(state, defPlayer, sector, p, pIdx);
+            } else {
+              p.colonizedBy = undefined;
+              p.colonizedResource = undefined;
+            }
+            cubesDestroyed.push({ resource: resName, planetIndex: pIdx });
+            neutronDestroyedCount++;
           }
-          cubesDestroyed.push({ resource: resName, planetIndex: pIdx });
-          destroyedCount++;
         }
       });
+      if (plantaDestroyedCount > 0) {
+        state.log.unshift({
+          id: `log_${Date.now()}_${Math.random()}`,
+          timestamp: Date.now(),
+          round: state.round,
+          phase: state.phase,
+          message: `🌿 ${plantaDefenderName}'s ${plantaDestroyedCount} Planta population cube(s) in Sector ${sector.sectorNumber} were automatically destroyed without rolling dice! (Cubes placed in Casualty Slot)`,
+          type: 'combat',
+        });
+      }
       if (neutronAbsorberActive) {
         const absorberPlayer = state.players.find((pl) =>
-          opponentCubes.some((c) => c.colonizedBy === pl.id && pl.techTrack.researched.some((t) => t.id === 'neutron_absorber'))
+          opponentCubes.some(
+            (c) =>
+              c.colonizedBy === pl.id &&
+              pl.faction.id !== 'planta' &&
+              pl.techTrack.researched.some((t) => t.id === 'neutron_absorber')
+          )
         );
         const absorberPlayerName = absorberPlayer?.name || firstDefPlayer?.name || 'Defender';
         state.log.unshift({
@@ -9382,13 +9415,13 @@ export function resolveAttackingPopulationAndConquest(
           type: 'combat',
         });
       }
-      if (destroyedCount > 0) {
+      if (neutronDestroyedCount > 0) {
         state.log.unshift({
           id: `log_${Date.now()}_${Math.random()}`,
           timestamp: Date.now(),
           round: state.round,
           phase: state.phase,
-          message: `${attackerPlayer.name}'s Neutron Bombs annihilated ${destroyedCount} opponent population cube(s) in Sector ${sector.sectorNumber}! (Cubes placed in Casualty Slot)`,
+          message: `${attackerPlayer.name}'s Neutron Bombs annihilated ${neutronDestroyedCount} opponent population cube(s) in Sector ${sector.sectorNumber}! (Cubes placed in Casualty Slot)`,
           type: 'combat',
         });
       }
@@ -9400,7 +9433,6 @@ export function resolveAttackingPopulationAndConquest(
 
     // If opponent cubes remain (either no neutron bombs, or defender has neutron_absorber - Bug 59), resolve standard cannon bombardment
     if (remainingOppCubesBeforeCannons.length > 0) {
-      const survivingAttackerShips = sector.ships.filter((s) => s.ownerId === actualWinnerId);
 
       for (const s of survivingAttackerShips) {
         const rawBp = attackerPlayer.blueprints[s.type];
@@ -9499,7 +9531,8 @@ export function resolveAttackingPopulationAndConquest(
       (p) => p.colonizedBy && p.colonizedBy !== actualWinnerId
     ).length;
 
-    const bombsEffective = hasNeutronBombs && !neutronAbsorberActive;
+    const bombsEffective = hasNeutronBombs && !neutronAbsorberActive && neutronDestroyedCount > 0;
+    const plantaWeaknessActive = plantaDestroyedCount > 0;
 
     bombardmentSummary = {
       attackerName: attackerPlayer.name,
@@ -9509,6 +9542,7 @@ export function resolveAttackingPopulationAndConquest(
       cubesDestroyed,
       cubesRemaining: finalRemainingOppCubes,
       hasNeutronBombs: bombsEffective,
+      plantaWeaknessActive,
       neutronAbsorberActive,
     };
   }

@@ -40437,6 +40437,74 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         }
       }
     });
+
+    it('362. automatically destroys Planta population cubes at end of Combat Phase without bombardment rolls (even against Neutron Absorber or ships without cannons)', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { resolveAttackingPopulationAndConquest } = await import('../rules/gameReducer');
+      const { translateChronicleMessage } = await import('../../i18n/chronicleTranslator');
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { CombatConquestModal } = await import('../../components/combat/CombatConquestModal');
+
+      const game = createInitialGame(2, ['terran_directorate', 'planta']);
+      const attacker = game.players[0]!;
+      const planta = game.players[1]!;
+
+      // Even if Planta researched Neutron Absorber, Species Weakness still applies!
+      planta.techTrack.researched.push({
+        id: 'neutron_absorber',
+        name: 'Neutron Absorber',
+        category: 'rare',
+        cost: 5,
+        minCost: 5,
+      });
+
+      // Attacker has an Interceptor with NO weapons (cannons removed) -> cannot roll cannon hits
+      attacker.blueprints.interceptor!.slots = [null, null, null, null];
+
+      const sec = game.sectors.find((s) => s.discOwner === planta.id)!;
+      sec.planets = [
+        { id: 'pl_m', resource: 'money', isAdvanced: false, colonizedBy: planta.id, colonizedResource: 'money' },
+        { id: 'pl_s', resource: 'science', isAdvanced: false, colonizedBy: planta.id, colonizedResource: 'science' },
+      ];
+      sec.ships = [{ id: 'att_unarmed_int', ownerId: attacker.id, type: 'interceptor', damage: 0 }];
+      const plantaDiscsBefore = planta.influenceTrack.discsOnTrack;
+
+      game.phase = 'COMBAT_PHASE';
+      resolveAttackingPopulationAndConquest(game, sec, attacker.id);
+
+      expect(sec.planets.every((p) => !p.colonizedBy)).toBe(true);
+      expect(sec.discOwner).toBeUndefined();
+      expect(planta.influenceTrack.discsOnTrack).toBe(plantaDiscsBefore + 1);
+      expect(planta.graveyardCubes?.money).toBe(1);
+      expect(planta.graveyardCubes?.science).toBe(1);
+
+      const conquest = game.pendingCombatConquest;
+      expect(conquest).toBeDefined();
+      expect(conquest?.canClaimInfluence).toBe(true);
+      expect(conquest?.bombardmentSummary?.plantaWeaknessActive).toBe(true);
+      expect(conquest?.bombardmentSummary?.hasNeutronBombs).toBe(false);
+      expect(conquest?.bombardmentSummary?.neutronAbsorberActive).toBe(false);
+      expect(conquest?.bombardmentSummary?.rolls.length).toBe(0);
+      expect(conquest?.bombardmentSummary?.cubesRemaining).toBe(0);
+      expect(conquest?.bombardmentSummary?.cubesDestroyed.length).toBe(2);
+
+      const autoLog = game.log.find((l) => l.message.includes('Planta population cube(s)'));
+      expect(autoLog).toBeDefined();
+      expect(translateChronicleMessage(autoLog!.message, 'zh')).toContain('植物种族弱点生效');
+
+      const modalHtml = renderToString(
+        React.createElement(CombatConquestModal, {
+          state: game,
+          conquest: conquest!,
+          currentSeat: 0,
+          onConfirm: () => {},
+        })
+      );
+      expect(modalHtml).toContain('Planta Species Weakness');
+      expect(modalHtml).not.toContain('Neutron Bombs Active');
+      expect(modalHtml).not.toContain('No non-missile weapons available to bombard.');
+    });
   });
 });
 

@@ -756,6 +756,9 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^(.+?)'s Neutron Bombs annihilated (\d+) opponent population cube\(s\) in Sector (\d+)! \(Cubes placed in Casualty Slot\)$/);
   if (m) return `${m[1]} 的「中子炸弹」摧毁了星区 ${m[3]} 内 ${m[2]} 枚敌方人口方块！（已移入伤亡区）`;
 
+  m = message.match(/^🌿 (.+?)'s (\d+) Planta population cube\(s\) in Sector (\d+) were automatically destroyed without rolling dice! \(Cubes placed in Casualty Slot\)$/);
+  if (m) return `🌿 植物种族弱点生效：${m[1]} 在星区 ${m[3]} 的 ${m[2]} 枚人口方块无需掷骰已被自动消灭！（已移入伤亡区）`;
+
   m = message.match(/^💥 Rift Cannon backfire during bombardment destroyed (\d+) ship\(s\) of (.+?)!$/);
   if (m) return `💥 轰炸期间裂隙炮反噬摧毁了 ${m[2]} 的 ${m[1]} 艘飞船！`;
 

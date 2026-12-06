@@ -389,6 +389,23 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
                 </div>
               )}
 
+              {conquest.bombardmentSummary.plantaWeaknessActive && (
+                <div className="p-3 rounded-lg bg-emerald-950/30 border border-emerald-700/40 flex items-start gap-2.5">
+                  <Flame className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="text-xs font-bold text-emerald-300">
+                      {l('Planta Species Weakness', '植物种族弱点')}
+                    </span>
+                    <p className="text-[11px] text-slate-300 mt-0.5">
+                      {l(
+                        'All Planta population cubes in the sector were automatically destroyed by surviving opponent ships at the end of the Combat Phase without rolling dice (Neutron Absorber does not prevent this).',
+                        '植物种族弱点生效：战斗阶段结束时，敌方存活舰船所在星区的植物人口方块无需掷骰即已被自动消灭（中子吸收器无法阻挡此效果）。'
+                      )}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {conquest.bombardmentSummary.hasNeutronBombs ? (
                 <div className="p-3 rounded-lg bg-emerald-950/30 border border-emerald-700/40 flex items-start gap-2.5">
                   <Flame className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -402,7 +419,7 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
                     </p>
                   </div>
                 </div>
-              ) : (
+              ) : !conquest.bombardmentSummary.plantaWeaknessActive || (conquest.bombardmentSummary.rolls?.length || 0) > 0 ? (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="text-slate-400">
@@ -505,7 +522,7 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
                     </div>
                   )}
                 </div>
-              )}
+              ) : null}
 
               {/* Casualty Slot Callout */}
               {(conquest.bombardmentSummary.cubesDestroyed?.length || 0) > 0 && (
