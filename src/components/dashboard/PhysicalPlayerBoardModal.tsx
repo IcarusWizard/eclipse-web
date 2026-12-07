@@ -56,7 +56,6 @@ import {
   Users,
   Wrench,
   ChevronRight,
-  Info,
   Lock,
   Handshake,
 } from 'lucide-react';
@@ -835,7 +834,8 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
               })()}
 
               {/* DIPLOMATIC RELATIONS / AMBASSADOR EXCHANGE */}
-              <div className="pt-3 border-t border-slate-800/80">
+              {players.length >= 4 && (
+              <div data-testid="physical-board-diplomacy-section" className="pt-3 border-t border-slate-800/80">
                 <div className="flex items-center justify-between mb-3">
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5 font-display">
@@ -853,13 +853,6 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                     {l('Ambassadors:', '大使:')} <strong className="text-indigo-300">{player.ambassadorTiles?.length || 0} / {player.faction.ambassadorSlots ?? 3}</strong>
                   </div>
                 </div>
-
-                {players.length < 4 && (
-                  <div className="text-xs text-amber-400/90 bg-amber-950/30 border border-amber-900/50 rounded-lg p-2.5 mb-3 flex items-center gap-2">
-                    <Info className="w-4 h-4 shrink-0 text-amber-400" />
-                    <span>{l('Diplomatic Relations (Ambassador Exchange) are only allowed in games with 4 or more players.', '外交关系（交换大使）仅在 4 名及以上玩家的游戏中启用。')}</span>
-                  </div>
-                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {players.filter((other) => other.id !== player.id).map((other) => {
@@ -922,6 +915,7 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                   })}
                 </div>
               </div>
+              )}
 
               {/* Kept Discovery Tiles for VP (Bug 165) */}
               <div className="bg-slate-900/90 border border-amber-950/80 rounded-xl p-3.5 shadow-md">

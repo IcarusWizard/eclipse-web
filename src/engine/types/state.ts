@@ -320,6 +320,7 @@ export interface GameState {
   pendingExplore: PendingExplore | null;
   pendingExploreActivations?: number; // for multi-activation explore (e.g. Planta)
   pendingDiscovery: PendingDiscovery | null;
+  pendingDiscoveryQueue?: PendingDiscovery[];
   pendingExploreControl?: PendingExploreControl | null;
   pendingCombatConquest: PendingCombatConquest | null;
   pendingArtifactReward?: PendingArtifactReward | null;

@@ -24,6 +24,7 @@ interface DiscoveryChoiceModalProps {
   sectors?: SectorTile[];
   sectorId?: string;
   fromExplore?: boolean;
+  queuedCount?: number;
   onChoice: (
     keepForVictoryPoints: boolean,
     equipShipType?: ShipType,
@@ -43,6 +44,7 @@ export const DiscoveryChoiceModal: React.FC<DiscoveryChoiceModalProps> = ({
   sectors,
   sectorId,
   fromExplore,
+  queuedCount = 0,
   onChoice,
 }) => {
   const { language, l } = useLanguage();
@@ -197,9 +199,19 @@ export const DiscoveryChoiceModal: React.FC<DiscoveryChoiceModalProps> = ({
 
         {/* Header Action Bar */}
         <div className="w-full flex items-center justify-between mb-3">
-          <span className="text-[10px] uppercase tracking-widest text-amber-400 font-mono font-bold px-2 py-0.5 rounded bg-amber-950/80 border border-amber-800/80">
-            {l('Ancient Artifact', '远古探索发现')}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] uppercase tracking-widest text-amber-400 font-mono font-bold px-2 py-0.5 rounded bg-amber-950/80 border border-amber-800/80">
+              {l('Ancient Artifact', '远古探索发现')}
+            </span>
+            {queuedCount > 0 && (
+              <span
+                data-testid="discovery-queued-badge"
+                className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-500/60 text-cyan-300"
+              >
+                {l(`+${queuedCount} more pending`, `后续还有 ${queuedCount} 张待结算`)}
+              </span>
+            )}
+          </div>
           <button
             onClick={() => setIsMinimized(true)}
             className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold border border-slate-700 transition-colors shadow-sm cursor-pointer"

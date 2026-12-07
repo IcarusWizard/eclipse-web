@@ -4807,10 +4807,14 @@ const AppContent: React.FC = () => {
 
         {/* Pre-Upkeep Colonization & Readiness Bar (Bottom-Center, Bug 249) */}
         {state.phase === 'UPKEEP_PHASE' && state.upkeepReadyPlayers && !state.pendingBankruptcy && (
-          <div className="fixed bottom-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-3 md:bottom-5 left-1/2 -translate-x-1/2 z-40 flex flex-col md:flex-row items-center gap-2 md:gap-4 bg-slate-950/95 backdrop-blur-md p-3 md:px-6 md:py-3.5 rounded-2xl border-2 border-cyan-500/60 shadow-2xl shadow-cyan-950/50 animate-in fade-in slide-in-from-bottom-3 duration-200 w-[calc(100vw-12px)] max-w-2xl md:w-auto md:max-w-fit font-sans">
-            <div className="flex items-center gap-3">
+          <div
+            data-testid="upkeep-colonization-bar"
+            className="fixed bottom-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-3 md:bottom-5 left-1/2 -translate-x-1/2 z-40 flex flex-col gap-2.5 bg-slate-950/95 backdrop-blur-md px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl border-2 border-cyan-500/60 shadow-2xl shadow-cyan-950/50 animate-in fade-in slide-in-from-bottom-3 duration-200 w-[calc(100vw-24px)] max-w-2xl font-sans"
+          >
+            {/* Top Row: Phase Title, Active Turn Badge & Instruction */}
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
               <div
-                className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border shadow-sm"
+                className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border shadow-sm mt-0.5 sm:mt-0"
                 style={{
                   backgroundColor: `${effectiveColonizingPlayer.color}25`,
                   borderColor: effectiveColonizingPlayer.color,
@@ -4819,14 +4823,14 @@ const AppContent: React.FC = () => {
               >
                 <Rocket className="w-4 h-4" />
               </div>
-              <div className="flex flex-col text-left">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-cyan-300 uppercase tracking-widest font-bold">
+              <div className="flex flex-col text-left min-w-0 flex-1 gap-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] text-cyan-300 uppercase tracking-widest font-bold whitespace-nowrap">
                     {l('Upkeep Phase • Pre-Income Colonization', '维护阶段 • 收益结算前殖民')}
                   </span>
                   {currentSeat === 'all' && (
                     <span
-                      className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider border shadow-sm"
+                      className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider border shadow-sm whitespace-nowrap"
                       style={{
                         backgroundColor: `${effectiveColonizingPlayer.color}30`,
                         borderColor: effectiveColonizingPlayer.color,
@@ -4841,7 +4845,7 @@ const AppContent: React.FC = () => {
                     </span>
                   )}
                 </div>
-                <span className="text-xs text-slate-300">
+                <span className="text-xs text-slate-300 leading-snug">
                   {effectiveColonizingPlayer.colonyShips.ready > 0
                     ? l(
                         `${getPlayerDisplayName(effectiveColonizingPlayer)} has ${effectiveColonizingPlayer.colonyShips.ready} ready Colony Ship(s). Click planet slots to colonize before income!`,
@@ -4855,70 +4859,74 @@ const AppContent: React.FC = () => {
               </div>
             </div>
 
-            {/* In hotseat mode, show faction switcher so players can take turns or switch */}
-            {currentSeat === 'all' && (
-              <div className="flex items-center gap-1.5 border-t md:border-t-0 md:border-l border-slate-800/80 pt-2 md:pt-0 md:pl-3">
-                {state.players
-                  .filter((p) => !p.isEliminated)
-                  .map((p) => {
-                    const isReady = Boolean(state.upkeepReadyPlayers?.[p.id]);
-                    const isSelected = p.id === effectiveColonizingPlayer.id;
-                    const factionLabel = p.faction?.id
-                      ? translateFactionName(p.faction.id, p.faction.name || p.name, language)
-                      : (p.faction?.name || p.name);
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setSelectedViewIndex(state.players.findIndex((pl) => pl.id === p.id))}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1.5 transition-all cursor-pointer border ${
-                          isSelected
-                            ? 'bg-slate-800 text-white shadow ring-1 ring-cyan-400'
-                            : isReady
-                            ? 'bg-slate-900/60 text-emerald-400 border-emerald-900/40 opacity-70'
-                            : 'bg-slate-900/80 text-slate-300 border-slate-800 hover:bg-slate-800'
-                        }`}
-                        title={isReady ? l(`${p.name} is Ready`, `${p.name} 已就绪`) : l(`Switch turn to ${p.name}`, `切换至 ${p.name}`)}
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: p.color }}
-                        />
-                        <span className="truncate max-w-[80px]">{factionLabel}</span>
-                        {isReady ? (
-                          <Check className="w-3 h-3 text-emerald-400 stroke-[3]" />
-                        ) : null}
-                      </button>
-                    );
-                  })}
-              </div>
-            )}
-
-            <div className="flex items-center gap-2 w-full md:w-auto justify-end">
-              {state.upkeepReadyPlayers[effectiveColonizingPlayer.id] ? (
-                <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-400">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span>
-                    {l('Ready', '已就绪')} ({Object.values(state.upkeepReadyPlayers).filter(Boolean).length}/{state.players.filter((p) => !p.isEliminated).length})
-                  </span>
+            {/* Bottom Row: Hotseat Player Switcher & Confirm Action Button */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-800/80">
+              {currentSeat === 'all' ? (
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  {state.players
+                    .filter((p) => !p.isEliminated)
+                    .map((p) => {
+                      const isReady = Boolean(state.upkeepReadyPlayers?.[p.id]);
+                      const isSelected = p.id === effectiveColonizingPlayer.id;
+                      const factionLabel = p.faction?.id
+                        ? translateFactionName(p.faction.id, p.faction.name || p.name, language)
+                        : (p.faction?.name || p.name);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setSelectedViewIndex(state.players.findIndex((pl) => pl.id === p.id))}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1.5 transition-all cursor-pointer border whitespace-nowrap ${
+                            isSelected
+                              ? 'bg-slate-800 text-white shadow ring-1 ring-cyan-400'
+                              : isReady
+                              ? 'bg-slate-900/60 text-emerald-400 border-emerald-900/40 opacity-70'
+                              : 'bg-slate-900/80 text-slate-300 border-slate-800 hover:bg-slate-800'
+                          }`}
+                          title={isReady ? l(`${p.name} is Ready`, `${p.name} 已就绪`) : l(`Switch turn to ${p.name}`, `切换至 ${p.name}`)}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: p.color }}
+                          />
+                          <span className="truncate max-w-[96px]">{factionLabel}</span>
+                          {isReady ? (
+                            <Check className="w-3 h-3 text-emerald-400 stroke-[3]" />
+                          ) : null}
+                        </button>
+                      );
+                    })}
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => handleReadyForUpkeep(effectiveColonizingPlayer.id)}
-                  className="flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-black text-xs uppercase tracking-wider transition shadow-lg shadow-cyan-950/80 cursor-pointer"
-                >
-                  <Check className="w-4 h-4 stroke-[3]" />
-                  <span>
-                    {currentSeat === 'all'
-                      ? l(
-                          `Ready for Upkeep (${getPlayerDisplayName(effectiveColonizingPlayer)})`,
-                          `确认进入维护 (${getPlayerDisplayName(effectiveColonizingPlayer)})`
-                        )
-                      : l('Ready for Upkeep', '确认进入维护')}
-                  </span>
-                </button>
+                <div />
               )}
+
+              <div className="flex items-center gap-2 ml-auto shrink-0">
+                {state.upkeepReadyPlayers[effectiveColonizingPlayer.id] ? (
+                  <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-400 whitespace-nowrap">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>
+                      {l('Ready', '已就绪')} ({Object.values(state.upkeepReadyPlayers).filter(Boolean).length}/{state.players.filter((p) => !p.isEliminated).length})
+                    </span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleReadyForUpkeep(effectiveColonizingPlayer.id)}
+                    className="flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-black text-xs uppercase tracking-wider transition shadow-lg shadow-cyan-950/80 cursor-pointer whitespace-nowrap"
+                  >
+                    <Check className="w-4 h-4 stroke-[3] shrink-0" />
+                    <span>
+                      {currentSeat === 'all'
+                        ? l(
+                            `Ready for Upkeep (${getPlayerDisplayName(effectiveColonizingPlayer)})`,
+                            `确认进入维护 (${getPlayerDisplayName(effectiveColonizingPlayer)})`
+                          )
+                        : l('Ready for Upkeep', '确认进入维护')}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -5528,6 +5536,7 @@ const AppContent: React.FC = () => {
       {!state.pendingReputationDraw && !state.pendingCombatConquest && state.pendingDiscovery && (
         canActForPlayer(state.pendingDiscovery.playerId) ? (
           <DiscoveryChoiceModal
+            key={`${state.pendingDiscovery.discovery.id}-${state.pendingDiscovery.sectorId}-${state.pendingDiscoveryQueue?.length ?? 0}`}
             discovery={state.pendingDiscovery.discovery}
             discoveryOptions={state.pendingDiscovery.discoveryOptions}
             player={
@@ -5538,6 +5547,7 @@ const AppContent: React.FC = () => {
             sectors={state.sectors}
             sectorId={state.pendingDiscovery.sectorId}
             fromExplore={state.pendingDiscovery.fromExplore}
+            queuedCount={state.pendingDiscoveryQueue?.length ?? 0}
             onChoice={handleDiscoveryChoice}
           />
         ) : (

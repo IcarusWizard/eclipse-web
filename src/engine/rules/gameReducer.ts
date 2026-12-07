@@ -2,7 +2,7 @@
  * Game State Reducer and Action Validation Engine for Eclipse: Second Dawn
  */
 
-import { GameState, GamePhase, GameLogEntry, CombatState, ChatMessage } from '../types/state';
+import { GameState, GamePhase, GameLogEntry, CombatState, ChatMessage, PendingDiscovery } from '../types/state';
 import {
   GameAction,
   BuildAction,
@@ -2287,12 +2287,15 @@ function executeMoveSteps(
           if (toSector.isBlackHole) {
             if (toSector.hasDiscovery && toSector.discoveryTile && !toSector.discoveryClaimed) {
               toSector.discoveryClaimed = true;
-              newState.pendingDiscovery = buildPendingDiscoveryForPlayer(
-                newState.discoveryBag,
-                player,
-                toSector.id,
-                toSector.discoveryTile,
-                false
+              enqueuePendingDiscovery(
+                newState,
+                buildPendingDiscoveryForPlayer(
+                  newState.discoveryBag,
+                  player,
+                  toSector.id,
+                  toSector.discoveryTile,
+                  false
+                )
               );
               addLog(`${logPrefix}${player.name}'s ${movedShip.type.toUpperCase()} entered Black Hole Sector ${toSector.sectorNumber} (${toSector.name}) and claimed the Discovery Tile!`);
             }
@@ -5037,6 +5040,28 @@ function validateShrinePlacementRequest(
   return { valid: true };
 }
 
+/**
+ * Enqueues a discovery decision on state: sets `state.pendingDiscovery` directly
+ * when idle, or appends to `state.pendingDiscoveryQueue` when one is already active.
+ */
+export function enqueuePendingDiscovery(state: GameState, pd: PendingDiscovery): void {
+  if (!state.pendingDiscovery) {
+    state.pendingDiscovery = pd;
+  } else {
+    state.pendingDiscoveryQueue = [...(state.pendingDiscoveryQueue || []), pd];
+  }
+}
+
+function shiftNextPendingDiscovery(state: GameState): void {
+  if (state.pendingDiscovery) return;
+  if (state.pendingDiscoveryQueue && state.pendingDiscoveryQueue.length > 0) {
+    state.pendingDiscovery = state.pendingDiscoveryQueue.shift() || null;
+    if (state.pendingDiscoveryQueue.length === 0) {
+      state.pendingDiscoveryQueue = undefined;
+    }
+  }
+}
+
 export function applyShrinePlacement(
   state: GameState,
   player: PlayerState,
@@ -5110,13 +5135,14 @@ export function applyShrinePlacement(
           type: 'tech',
         });
       } else {
-        state.pendingDiscovery = buildPendingDiscoveryForPlayer(
+        const pd = buildPendingDiscoveryForPlayer(
           state.discoveryBag,
           player,
           startingSector?.id || state.sectors[0]?.id || 'sec_1',
           disc,
           false
         );
+        enqueuePendingDiscovery(state, pd);
         state.log.unshift({
           id: `log_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
           timestamp: Date.now(),
@@ -5185,13 +5211,14 @@ export function checkMagellanFourthTechDiscovery(state: GameState, player: Playe
           type: 'tech',
         });
       } else {
-        state.pendingDiscovery = buildPendingDiscoveryForPlayer(
+        const pd = buildPendingDiscoveryForPlayer(
           state.discoveryBag,
           player,
           startingSector?.id || state.sectors[0]?.id || 'sec_1',
           tile,
           false
         );
+        enqueuePendingDiscovery(state, pd);
         state.log.unshift({
           id: `log_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
           timestamp: Date.now(),
@@ -5770,7 +5797,7 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
               disc,
               false
             );
-            newState.pendingDiscovery = pd;
+            enqueuePendingDiscovery(newState, pd);
             addLog(
               `${player.name} researched Ancient Labs and drew Discovery Tile "${pd.discovery.name}"${pd.discoveryOptions && pd.discoveryOptions.length > 1 ? ` & "${pd.discoveryOptions[1]!.name}"` : ''}! Must decide whether to claim reward or keep for 2 VP.`,
               'tech'
@@ -6648,22 +6675,27 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         }
       }
 
+      // Surface any queued pending discovery (e.g. Ancient Labs + Lyra Row 2 Shrine, or multiple Black Holes)
+      shiftNextPendingDiscovery(newState);
+
       // If there are other sectors claimed by this player with unclaimed discovery tiles, trigger the next one
-      const nextUnclaimedSec = newState.sectors.find(
-        (s) => s.discOwner === player.id && s.discoveryTile && !s.discoveryClaimed && (!s.ancientsCount || s.ancientsCount === 0)
-      );
-      if (nextUnclaimedSec && nextUnclaimedSec.discoveryTile) {
-        newState.pendingDiscovery = buildPendingDiscoveryForPlayer(
-          newState.discoveryBag,
-          player,
-          nextUnclaimedSec.id,
-          nextUnclaimedSec.discoveryTile,
-          false
+      if (!newState.pendingDiscovery) {
+        const nextUnclaimedSec = newState.sectors.find(
+          (s) => s.discOwner === player.id && s.discoveryTile && !s.discoveryClaimed && (!s.ancientsCount || s.ancientsCount === 0)
         );
-        addLog(`${player.name} uncovered another Ancient artifact "${newState.pendingDiscovery.discovery.name}" in Sector ${nextUnclaimedSec.sectorNumber}! Awaiting commander's decision...`);
+        if (nextUnclaimedSec && nextUnclaimedSec.discoveryTile) {
+          newState.pendingDiscovery = buildPendingDiscoveryForPlayer(
+            newState.discoveryBag,
+            player,
+            nextUnclaimedSec.id,
+            nextUnclaimedSec.discoveryTile,
+            false
+          );
+          addLog(`${player.name} uncovered another Ancient artifact "${newState.pendingDiscovery.discovery.name}" in Sector ${nextUnclaimedSec.sectorNumber}! Awaiting commander's decision...`);
+        }
       }
       if (newState.phase === 'COMBAT_PHASE') {
-        if (!newState.pendingCombatConquest && !newState.activeCombat) {
+        if (!newState.pendingCombatConquest && !newState.pendingDiscovery && !newState.activeCombat) {
           checkAndTriggerCombat(newState);
         }
         return { success: true, newState };
@@ -6707,6 +6739,11 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
 
       const discoverySnapshot = state.pendingExploreControl.discoverySnapshot;
       newState.pendingExploreControl = null;
+
+      shiftNextPendingDiscovery(newState);
+      if (newState.pendingDiscovery) {
+        return { success: true, newState };
+      }
 
       autoFinishExploreActivationsIfExhausted();
       if (newState.pendingExploreActivations && newState.pendingExploreActivations > 0) {
@@ -10479,13 +10516,16 @@ export function checkAndTriggerCombat(state: GameState): void {
             const pClaimant = state.players.find((p) => p.id === claimantId);
             const disc = sub.discoveryTile;
             sub.discoveryTile = null;
-            state.pendingDiscovery = pClaimant
-              ? buildPendingDiscoveryForPlayer(state.discoveryBag, pClaimant, sec.id, disc, false)
-              : {
-                  sectorId: sec.id,
-                  discovery: disc,
-                  playerId: claimantId,
-                };
+            enqueuePendingDiscovery(
+              state,
+              pClaimant
+                ? buildPendingDiscoveryForPlayer(state.discoveryBag, pClaimant, sec.id, disc, false)
+                : {
+                    sectorId: sec.id,
+                    discovery: disc,
+                    playerId: claimantId,
+                  }
+            );
             state.log.unshift({
               id: `log_${Date.now()}_nebula_claim_${sec.sectorNumber}_sub${sub.subsectorIndex}`,
               timestamp: Date.now(),

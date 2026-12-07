@@ -991,6 +991,7 @@ function hasAuthoritativeStateTurnOverride(parsedState: any): boolean {
       parsedState.pendingCombatConquest ||
       parsedState.pendingReputationDraw ||
       parsedState.pendingDiscovery ||
+      (Array.isArray(parsedState.pendingDiscoveryQueue) && parsedState.pendingDiscoveryQueue.length > 0) ||
       parsedState.pendingExplore ||
       parsedState.pendingExploreControl ||
       parsedState.pendingBankruptcy ||

@@ -9761,6 +9761,8 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           })
         );
         expect(techHtml).toContain('Enlightened of Lyra — Shrine Placement');
+        expect(techHtml).toContain('Lyra Research &amp; Shrine Staging');
+        expect(techHtml).toContain('Shrine Optional');
 
         // HexGalaxyMap rendering with Shrine marker
         const { HexGalaxyMap } = await import('../../components/map/HexGalaxyMap');
@@ -14704,7 +14706,7 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         const React = await import('react');
         const { PhysicalPlayerBoardModal } = await import('../../components/dashboard/PhysicalPlayerBoardModal');
 
-        // In 2p game, diplomacy section shows 4+ players restriction notice
+        // In 2p game without Diplomacy enabled, diplomacy section is hidden completely
         const modal2pHtml = renderToString(
           React.createElement(PhysicalPlayerBoardModal, {
             player: game2p.players[0]!,
@@ -14717,7 +14719,9 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
             onOpenTechMarket: () => {},
           })
         );
-        expect(modal2pHtml).toContain('Diplomatic Relations (Ambassador Exchange) are only allowed in games with 4 or more players');
+        expect(modal2pHtml).not.toContain('Diplomatic Relations &amp; Ambassadors');
+        expect(modal2pHtml).not.toContain('Diplomacy is only allowed in games with 4 or more players');
+        expect(modal2pHtml).not.toContain('physical-board-diplomacy-section');
 
         // In 4p game with active alliance, shows Allied (+1 VP) without a standalone Betray button
         const modal4pHtml = renderToString(
@@ -22411,12 +22415,42 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         expect(moveSrc).toContain('Keep Moving (Plan More)');
         expect(moveSrc).toContain('Confirm & Execute');
 
-        // 4. Verify TechMarketModal unused activation warning (for Hydran 2-tech research)
+        // 4. Verify TechMarketModal unused activation warning (for Hydran 2-tech research & Lyra optional Shrine placement)
         const techSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'tech', 'TechMarketModal.tsx'), 'utf-8');
         expect(techSrc).toContain('showUnusedWarning');
         expect(techSrc).toContain('Unused Research Activation');
         expect(techSrc).toContain('Keep Selecting (Add More)');
         expect(techSrc).toContain('Confirm & Research');
+        expect(techSrc).toContain('Unused Shrine Placement');
+        expect(techSrc).toContain('Keep Selecting (Choose Shrine)');
+        expect(techSrc).toContain('Confirm & Research Without Shrine');
+        expect(techSrc).toContain('missingOptionalShrine');
+
+        const { createInitialGame } = await import('../rules/setup');
+        const { TechMarketModal } = await import('../../components/tech/TechMarketModal');
+        const React = (await import('react')).default;
+        const { renderToString } = await import('react-dom/server');
+        const lyraGame = createInitialGame(2, ['enlightened_of_lyra', 'terran_federation'], ['seekers']);
+        const lyraP = lyraGame.players[0]!;
+        lyraP.resources = { money: 10, science: 10, materials: 10 };
+        const lyraTechHtml = renderToString(
+          React.createElement(TechMarketModal, {
+            player: lyraP,
+            activePlayer: lyraP,
+            players: lyraGame.players,
+            sectors: lyraGame.sectors,
+            techSupply: lyraGame.techSupply,
+            onResearchTech: () => {},
+            onClose: () => {},
+          })
+        );
+        expect(lyraTechHtml).toContain('Lyra Research &amp; Shrine Staging');
+        expect(lyraTechHtml).toContain('Select 1 technology and optionally 1 Shrine (in any order)');
+        expect(lyraTechHtml).toContain('>Select</button>');
+        expect(lyraTechHtml).toContain('Research Selected');
+        expect(lyraTechHtml).toContain('data-testid="lyra-scrollable-research-body"');
+        expect(techSrc).toContain('Ready to build Shrine on Sector ${targetSecLabel}');
+        expect(techSrc).not.toContain('Ready to build Shrine on Sector ${selectedPlanetTarget.sectorId}');
 
         // 5. Verify ActionBar does not show a redundant second confirmation modal
         const actionBarSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'layout', 'ActionBar.tsx'), 'utf-8');
@@ -25293,6 +25327,7 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         const fs = await import('fs');
         const path = await import('path');
         const appSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf-8');
+        expect(appSrc).toContain('data-testid="upkeep-colonization-bar"');
         expect(appSrc).toContain('维护阶段 • 收益结算前殖民');
         expect(appSrc).toContain('确认进入维护');
         expect(appSrc).not.toContain('圆盘');
@@ -27577,7 +27612,7 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
     });
 
     it('269. Top-left PlayerBoard displays Traitor Tile banner for the traitor player, reminds others in Ambassadors panel, and shows dagger in Header', async () => {
-      const game = createInitialGame(3, ['terran_federation', 'orion_hegemony', 'rho_indi_syndicate']);
+      const game = createInitialGame(4, ['terran_federation', 'orion_hegemony', 'rho_indi_syndicate', 'planta']);
       const terran = game.players[0]!;
       const orion = game.players[1]!;
       const rhoIndi = game.players[2]!;
@@ -40504,6 +40539,190 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(modalHtml).toContain('Planta Species Weakness');
       expect(modalHtml).not.toContain('Neutron Bombs Active');
       expect(modalHtml).not.toContain('No non-missile weapons available to bombard.');
+    });
+
+    it('363. queues both Discovery Tiles when Lyra researches Ancient Labs and completes Shrine Row 2 simultaneously, resolving each sequentially', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { executeAction } = await import('../rules/gameReducer');
+      const { RARE_TECHS } = await import('../rules/techData');
+      const { DISCOVERY_TILES } = await import('../rules/sectorData');
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { DiscoveryChoiceModal } = await import('../../components/discovery/DiscoveryChoiceModal');
+
+      const game = createInitialGame(2, ['enlightened_of_lyra', 'terran_directorate']);
+      const lyra = game.players[0]!;
+      lyra.resources = { money: 20, science: 20, materials: 20 };
+
+      // Prepare Lyra's home sector with eligible planets so Row 2 slots 0 & 1 can be built, leaving slot (1, 2) ready
+      const lyraHome = game.sectors.find((s) => s.id === `home_sector_${lyra.id}`)!;
+      const moneySlot = lyra.shrineBoard!.slots[1]![0]!;
+      const sciSlot = lyra.shrineBoard!.slots[1]![1]!;
+      const matSlot = lyra.shrineBoard!.slots[1]![2]!;
+      moneySlot.built = true;
+      sciSlot.built = true;
+      matSlot.built = false;
+
+      const targetPlanet = {
+        id: 'lyra_shrine_test_planet',
+        resource: matSlot.costResource === 'money' ? 'money' : matSlot.costResource === 'science' ? 'science' : 'material',
+        isAdvanced: false,
+      } as const;
+      lyraHome.planets.push(targetPlanet);
+
+      const ancientLabs = RARE_TECHS.find((t) => t.id === 'ancient_labs')!;
+      if (!game.techSupply.some((t) => t.id === 'ancient_labs')) {
+        game.techSupply.push({ ...ancientLabs });
+      }
+
+      // Two distinct non-structure discovery tiles in bag (draw order randomized)
+      const cacheA = { ...DISCOVERY_TILES[0]!, id: 'disc_test_a', name: 'Test Discovery A', immediateReward: { money: 8 } };
+      const cacheB = { ...DISCOVERY_TILES[0]!, id: 'disc_test_b', name: 'Test Discovery B', immediateReward: { science: 6 } };
+      game.discoveryBag = [cacheB, cacheA];
+
+      const res = executeAction(game, {
+        type: 'RESEARCH',
+        playerId: lyra.id,
+        techId: 'ancient_labs',
+        targetTrack: 'nano',
+        shrinePlacement: {
+          row: 1,
+          col: 2,
+          sectorId: lyraHome.id,
+          planetId: targetPlanet.id,
+        },
+        requireConfirmation: true,
+      });
+
+      expect(res.success).toBe(true);
+      let s = res.newState;
+      expect(s.pendingActionConfirmation).toBeFalsy();
+      expect(s.activePlayerIndex).toBe(0);
+      const firstId = s.pendingDiscovery?.discovery.id;
+      const secondId = s.pendingDiscoveryQueue?.[0]?.discovery.id;
+      expect(s.pendingDiscoveryQueue?.length).toBe(1);
+      expect([firstId, secondId].sort()).toEqual(['disc_test_a', 'disc_test_b']);
+
+      // DiscoveryChoiceModal displays queued badge while Discovery #1 is open
+      const modalHtml = renderToString(
+        React.createElement(DiscoveryChoiceModal, {
+          discovery: s.pendingDiscovery!.discovery,
+          player: s.players[0]!,
+          techSupply: s.techSupply,
+          sectors: s.sectors,
+          sectorId: s.pendingDiscovery!.sectorId,
+          queuedCount: s.pendingDiscoveryQueue!.length,
+          onChoice: () => {},
+        })
+      );
+      expect(modalHtml).toContain('data-testid="discovery-queued-badge"');
+      expect(modalHtml).toContain('+1 more pending');
+
+      // Resolve Discovery #1: keep for 2 VP
+      const d1Res = executeAction(s, {
+        type: 'DISCOVERY_CHOICE',
+        playerId: lyra.id,
+        sectorId: s.pendingDiscovery!.sectorId,
+        keepForVictoryPoints: true,
+        requireConfirmation: true,
+      });
+      expect(d1Res.success).toBe(true);
+      s = d1Res.newState;
+      expect(s.players[0]!.keptDiscoveryTiles?.map((d) => d.id)).toEqual([firstId!]);
+      expect(s.pendingDiscovery?.discovery.id).toBe(secondId);
+      expect(s.pendingDiscoveryQueue).toBeUndefined();
+      expect(s.pendingActionConfirmation).toBeFalsy();
+
+      // Resolve Discovery #2: claim reward (+8 Money or +6 Science)
+      const moneyBeforeD2 = s.players[0]!.resources.money;
+      const sciBeforeD2 = s.players[0]!.resources.science;
+      const d2Res = executeAction(s, {
+        type: 'DISCOVERY_CHOICE',
+        playerId: lyra.id,
+        sectorId: s.pendingDiscovery!.sectorId,
+        keepForVictoryPoints: false,
+        requireConfirmation: true,
+      });
+      expect(d2Res.success).toBe(true);
+      s = d2Res.newState;
+      if (secondId === 'disc_test_a') {
+        expect(s.players[0]!.resources.money).toBe(moneyBeforeD2 + 8);
+      } else {
+        expect(s.players[0]!.resources.science).toBe(sciBeforeD2 + 6);
+      }
+      expect(s.pendingDiscovery).toBeNull();
+      expect(s.pendingDiscoveryQueue).toBeUndefined();
+      expect(s.pendingActionConfirmation).toBeDefined();
+
+      const confirmRes = executeAction(s, {
+        type: 'CONFIRM_TURN_ACTION',
+        playerId: lyra.id,
+      });
+      expect(confirmRes.success).toBe(true);
+      expect(confirmRes.newState.activePlayerIndex).toBe(1);
+    });
+
+    it('364. hides Diplomacy / Ambassadors UI in PlayerBoard and PhysicalPlayerBoardModal when < 4 players (unless Minor Species is active)', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { PlayerBoard } = await import('../../components/dashboard/PlayerBoard');
+      const { PhysicalPlayerBoardModal } = await import('../../components/dashboard/PhysicalPlayerBoardModal');
+
+      // 2-player base game: no Diplomacy module in PlayerBoard or PhysicalPlayerBoardModal
+      const game2p = createInitialGame(2, ['enlightened_of_lyra', 'orion_hegemony']);
+      const pb2pHtml = renderToString(
+        React.createElement(PlayerBoard, {
+          player: game2p.players[0]!,
+          isActive: true,
+          sectors: game2p.sectors,
+          allPlayers: game2p.players,
+          hasMinorSpeciesExpansion: false,
+          onOpenBlueprints: () => {},
+          onOpenTechMarket: () => {},
+          onOpenTrade: () => {},
+        })
+      );
+      expect(pb2pHtml).not.toContain('Ambassadors');
+      expect(pb2pHtml).not.toContain('Diplomacy is only allowed');
+
+      const phy2pHtml = renderToString(
+        React.createElement(PhysicalPlayerBoardModal, {
+          player: game2p.players[0]!,
+          players: game2p.players,
+          activePlayerId: game2p.players[0]!.id,
+          sectors: game2p.sectors,
+          onClose: () => {},
+          onSelectPlayer: () => {},
+          onOpenBlueprintEditor: () => {},
+          onOpenTechMarket: () => {},
+        })
+      );
+      expect(phy2pHtml).not.toContain('physical-board-diplomacy-section');
+      expect(phy2pHtml).not.toContain('Diplomacy is only allowed');
+
+      // 3-player game with Minor Species enabled: shows Minor Species controls without player-to-player "Diplomacy is only allowed" rows
+      const game3pMs = createInitialGame(
+        3,
+        ['enlightened_of_lyra', 'orion_hegemony', 'terran_directorate'],
+        ['minor_species']
+      );
+      const pb3pMsHtml = renderToString(
+        React.createElement(PlayerBoard, {
+          player: game3pMs.players[0]!,
+          isActive: true,
+          sectors: game3pMs.sectors,
+          allPlayers: game3pMs.players,
+          hasMinorSpeciesExpansion: true,
+          minorSpeciesSupply: game3pMs.minorSpeciesSupply || [],
+          onOpenBlueprints: () => {},
+          onOpenTechMarket: () => {},
+          onOpenTrade: () => {},
+        })
+      );
+      expect(pb3pMsHtml).toContain('Ambassadors');
+      expect(pb3pMsHtml).toContain('Minor Species:');
+      expect(pb3pMsHtml).not.toContain('Diplomacy is only allowed');
     });
   });
 });

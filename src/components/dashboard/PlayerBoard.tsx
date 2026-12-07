@@ -117,6 +117,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
   const trackSlots = getPlayerReputationTrackSlots(player, allPlayers);
   const occupiedSlotCount = trackSlots.filter((s) => Boolean(s.tile)).length;
   const totalShipsDeployed = deployed.interceptor + deployed.cruiser + deployed.dreadnought + deployed.starbase;
+  const isDiplomacyEnabled = allPlayers.length >= 4;
 
   const traitorPlayer = traitorPlayerId
     ? allPlayers.find((p) => p.id === traitorPlayerId) || (traitorPlayerId === player.id ? player : null)
@@ -389,7 +390,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
           )}
 
           {/* Ambassadors & Minor Species */}
-          {((allPlayers && allPlayers.length > 1) || hasMinorSpeciesExpansion) && (
+          {(isDiplomacyEnabled || hasMinorSpeciesExpansion) && (
             <div
               className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] ${
                 hasMinorSpeciesExpansion && onOpenMinorSpecies ? 'cursor-pointer hover:border-indigo-400' : ''
@@ -686,7 +687,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
       )}
 
       {/* Ambassadors & Diplomatic Relations (including Minor Species) */}
-      {((allPlayers && allPlayers.length > 1) || hasMinorSpeciesExpansion) && (() => {
+      {(isDiplomacyEnabled || hasMinorSpeciesExpansion) && (() => {
         const renderResourceCubeIcon = (cubeType?: 'money' | 'science' | 'material', testIdPrefix?: string) => {
           if (cubeType === 'money') {
             return <Coins className="w-3 h-3 text-yellow-400 shrink-0" data-testid={testIdPrefix ? `${testIdPrefix}-money` : undefined} />;
@@ -743,7 +744,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                 })}
 
             {/* 2. Player-to-Player Diplomatic Relations */}
-            {allPlayers &&
+            {isDiplomacyEnabled &&
               allPlayers
                 .filter((other) => other.id !== player.id)
                 .map((other) => {
@@ -879,7 +880,13 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
 
             {/* 3. Minor Species Expansion Contacts Button / Status */}
             {hasMinorSpeciesExpansion && (
-              <div className="pt-1.5 border-t border-slate-800/80 mt-1 flex items-center justify-between text-[10px]">
+              <div
+                className={`flex items-center justify-between text-[10px] ${
+                  isDiplomacyEnabled || (player.ambassadorTiles || []).some((id) => id.startsWith('minor_species_'))
+                    ? 'pt-1.5 border-t border-slate-800/80 mt-1'
+                    : ''
+                }`}
+              >
                 <div className="flex items-center gap-1 text-slate-400">
                   <span className="text-xs">🌿</span>
                   <span>{l('Minor Species:', '次要物种:')}</span>

@@ -81,6 +81,7 @@ function isTurnStartClean(stateObj: any): boolean {
   return Boolean(
     !stateObj.pendingExplore &&
       !stateObj.pendingDiscovery &&
+      !(Array.isArray(stateObj.pendingDiscoveryQueue) && stateObj.pendingDiscoveryQueue.length > 0) &&
       !stateObj.pendingExploreControl &&
       !stateObj.pendingDiplomacyProposal &&
       !(stateObj.pendingActionConfirmation && stateObj.pendingActionConfirmation.canRevert !== false)

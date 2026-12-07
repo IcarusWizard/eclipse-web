@@ -113,6 +113,9 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
     commander.faction.id === 'legion_of_midas' && isCommanderTurn && hasActionDiscs && !hasPassed;
   const effectiveMidasTouch = isMidasTouchEligible && useMidasTouch;
   const maxResearch = getMaxResearchActivations(commander, effectiveMidasTouch);
+  const isLyraStagedResearch =
+    commander.faction.id === 'enlightened_of_lyra' && Boolean(commander.shrineBoard);
+  const useStagedResearch = maxResearch > 1 || isLyraStagedResearch;
 
   // Player-controlled sectors for Warp Portal placement (Bug 79)
   const controlledSectors = React.useMemo(
@@ -182,6 +185,7 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
   }, [selectedShrineSlot, selectedPlanetTarget]);
 
   const isShrinePartiallySelected = Boolean(selectedShrineSlot && !selectedPlanetTarget);
+  const selectedShrineScienceCost = selectedShrine?.costResource === 'science' ? selectedShrine.costAmount : 0;
 
   // Build tech counts in techSupply
   const supplyCountMap = new Map<string, number>();
@@ -222,6 +226,28 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
 
     return { items, totalScience };
   }, [selectedForResearch, commander.techTrack, commander.faction.id, commander.vorlonTechTrackSwitchCount, isSingleLine, techSupply]);
+
+  const hasPlaceableShrine = React.useMemo(() => {
+    if (!isLyraStagedResearch || !commander.shrineBoard) return false;
+    for (const rowSlots of commander.shrineBoard.slots) {
+      for (const slot of rowSlots) {
+        if (slot.built) continue;
+        const availRes =
+          slot.costResource === 'science'
+            ? commander.resources.science - stagedResearches.totalScience
+            : commander.resources[slot.costResource];
+        if (availRes < slot.costAmount) continue;
+        const hasTarget = controlledSectors.some((sec) =>
+          sec.planets.some((p) => isPlanetEligibleForShrine(p, slot.costResource))
+        );
+        if (hasTarget) return true;
+      }
+    }
+    return false;
+  }, [isLyraStagedResearch, commander.shrineBoard, commander.resources, stagedResearches.totalScience, controlledSectors]);
+
+  const unusedResearchActivations = Math.max(0, maxResearch - selectedForResearch.length);
+  const missingOptionalShrine = isLyraStagedResearch && !shrinePlacement && hasPlaceableShrine;
 
   // Rare techs in supply
   const rareTechsInSupply = ALL_RARE_TECHS.filter((t) => supplyCountMap.has(t.id));
@@ -289,7 +315,7 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
         tech.minCost,
         calculateTechCost(tech, trackCount, chosenTrack, commander.faction.id) - msDiscount
       ) + vorlonSwitchExtra;
-    const canAfford = commander.resources.science >= discountedCost;
+    const canAfford = commander.resources.science >= discountedCost + selectedShrineScienceCost;
     const canResearch =
       isCommanderTurn &&
       !hasPassed &&
@@ -342,10 +368,14 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
       if (isSelected) {
         setSelectedForResearch((prev) => prev.filter((s) => s.techId !== tech.id));
       } else {
-        if (selectedForResearch.length >= maxResearch) return;
         if (isTrackFull) return;
         const tr = chosenTrack || 'nano';
-        setSelectedForResearch((prev) => [...prev, { techId: tech.id, targetTrack: tr }]);
+        if (maxResearch === 1) {
+          setSelectedForResearch([{ techId: tech.id, targetTrack: tr }]);
+        } else {
+          if (selectedForResearch.length >= maxResearch) return;
+          setSelectedForResearch((prev) => [...prev, { techId: tech.id, targetTrack: tr }]);
+        }
       }
     };
 
@@ -646,11 +676,11 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
                 <X className="w-3 h-3" /> {l('Deselect', '取消选择')}
               </button>
             ) : canResearch ? (
-              maxResearch > 1 ? (
+              useStagedResearch ? (
                 <button
                   type="button"
                   onClick={toggleSelect}
-                  disabled={selectedForResearch.length >= maxResearch}
+                  disabled={maxResearch > 1 && selectedForResearch.length >= maxResearch}
                   className="w-full py-1 rounded-lg text-xs font-bold bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-600/70 text-cyan-300 disabled:opacity-30 disabled:cursor-not-allowed shadow transition-all font-sans cursor-pointer flex items-center justify-center"
                 >
                   {l('Select', '选择')}
@@ -912,8 +942,15 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
           ))}
         </div>
 
-        {/* Tray Rows Body */}
-        <div className={`p-4 sm:p-6 ${viewMode === 'all' ? 'overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable]' : 'overflow-visible min-h-[420px] pb-44'} space-y-6 flex-1 min-h-0 bg-slate-950/90 relative z-20`}>
+        {/* Tray Rows Body (+ Lyra Shrine Panel inside shared scroll area so Staging & Footer stay pinned and scrollable) */}
+        {(() => {
+          const showLyraShrinePanel = commander.faction.id === 'enlightened_of_lyra' && Boolean(commander.shrineBoard) && isCommanderTurn;
+          const trayBodyClass = showLyraShrinePanel
+            ? 'p-4 sm:p-6 pb-6 shrink-0 space-y-6'
+            : `p-4 sm:p-6 ${viewMode === 'all' ? 'overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable]' : 'overflow-visible min-h-[420px] pb-44'} space-y-6 flex-1 min-h-0 bg-slate-950/90 relative z-20`;
+
+          const trayRows = (
+            <div data-testid="tech-tray-rows-body" className={trayBodyClass}>
           {/* 1. MILITARY TRACK ROW */}
           {(viewMode === 'all' || viewMode === 'military') && (
             <div className="relative hover:z-40 focus-within:z-40 bg-slate-900/50 rounded-2xl p-4 border border-rose-950/60 shadow-inner transition-[z-index]">
@@ -1001,9 +1038,13 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
             </div>
           )}
         </div>
+          );
 
-        {/* Atlantians Ancient Instinct / Vorlons Organic Tech Upgrade 1 Panel */}
-        {(commander.faction.id === 'atlantians' || commander.faction.id === 'vorlons') && ancientInstinctPending && instinctPart && isCommanderTurn && (
+          const ancientInstinctPanel =
+            (commander.faction.id === 'atlantians' || commander.faction.id === 'vorlons') &&
+            ancientInstinctPending &&
+            instinctPart &&
+            isCommanderTurn ? (
           <div
             data-testid="research-bonus-upgrade-panel"
             className="px-5 py-3.5 bg-cyan-950/25 border-t border-cyan-500/50 shrink-0 relative z-20 space-y-3"
@@ -1127,175 +1168,227 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
               </div>
             )}
           </div>
-        )}
+            ) : null;
 
-        {/* Enlightened of Lyra Shrine Placement Panel */}
-        {commander.faction.id === 'enlightened_of_lyra' && commander.shrineBoard && isCommanderTurn && (
-          <div className="px-5 py-3.5 bg-orange-950/20 border-t border-orange-500/40 shrink-0 relative z-10">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-2.5">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-orange-400" />
-                <h4 className="text-xs font-bold text-orange-200 uppercase tracking-wider font-display">
-                  {l('Enlightened of Lyra — Shrine Placement (Optional with this Research Action)', '天琴座启蒙者 — 建造神殿（本次研发行动可选）')}
-                </h4>
-              </div>
-              {selectedShrineSlot && (
-                <button
-                  onClick={() => {
-                    setSelectedShrineSlot(null);
-                    setSelectedPlanetTarget(null);
-                  }}
-                  className="text-[11px] text-slate-400 hover:text-white underline font-sans"
-                >
-                  {l('Cancel Shrine Placement', '取消建造神殿')}
-                </button>
-              )}
-            </div>
-
-            <p className="text-[11px] text-slate-400 mb-3">
-              {l('With each Research action, you may also place one Shrine onto an eligible planet slot in a controlled hex (matching resource color or gray). Complete rows to unlock bonuses!', '每次执行研发行动时，你还可以在已控制星区的一个符合条件的星球格（同色或灰色）上放置一座神殿。填满整行即可解锁奖励！')}
-            </p>
-
-            {/* Shrine Slot Selector */}
-            <div className="space-y-2">
-              <div className="text-[11px] font-bold text-slate-300">
-                {l('Step 1: Choose an unbuilt Shrine from your 3x3 board:', '第 1 步：从你的 3x3 神殿面板中选择一座尚未建造的神殿：')}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {commander.shrineBoard.slots.map((rowSlots, rIdx) => {
-                  const rowNames = [
-                    l('Row 1 (Wormhole Gen)', '第 1 行（虫洞发生器）'),
-                    l('Row 2 (Discovery Tile)', '第 2 行（探索发现板块）'),
-                    l('Row 3 (+1 Disc)', '第 3 行（+1 圆片）'),
-                  ];
-                  return (
-                    <div key={`lyra_shrine_row_${rIdx}`} className="bg-slate-900/90 border border-slate-800 rounded-lg p-2">
-                      <div className="text-[10px] font-bold text-orange-300/80 mb-1.5">{rowNames[rIdx]}</div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {rowSlots.map((slot, cIdx) => {
-                          const isSelected = selectedShrineSlot?.row === rIdx && selectedShrineSlot?.col === cIdx;
-                          const canAfford = commander.resources[slot.costResource] >= slot.costAmount;
-                          return (
-                            <button
-                              key={`shrine_opt_${rIdx}_${cIdx}`}
-                              disabled={slot.built || (!canAfford && !isSelected)}
-                              onClick={() => {
-                                if (isSelected) {
-                                  setSelectedShrineSlot(null);
-                                  setSelectedPlanetTarget(null);
-                                } else {
-                                  setSelectedShrineSlot({ row: rIdx, col: cIdx });
-                                  setSelectedPlanetTarget(null);
-                                }
-                              }}
-                              className={`p-1.5 rounded border text-[10px] font-mono transition-all flex flex-col items-center justify-center ${
-                                slot.built
-                                  ? 'bg-slate-900 border-slate-800 text-slate-600 opacity-60 cursor-not-allowed'
-                                  : isSelected
-                                  ? 'bg-orange-500 border-orange-400 text-slate-950 font-black shadow-md ring-2 ring-orange-400/50'
-                                  : canAfford
-                                  ? 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-700 text-slate-200'
-                                  : 'bg-slate-950/40 border-slate-900 text-slate-600 cursor-not-allowed opacity-50'
-                              }`}
-                            >
-                              {slot.built ? (
-                                <span>{l('Built ✓', '已建 ✓')}</span>
-                              ) : (
-                                <>
-                                  <span className="font-bold">{slot.costAmount}</span>
-                                  <span className="text-[9px] uppercase">{language === 'zh' ? translateResourceType(slot.costResource, language) : slot.costResource.slice(0, 3)}</span>
-                                </>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Step 2: Target Planet Slot Selector (only shown if a shrine is selected) */}
-            {selectedShrineSlot && selectedShrine && (
-              <div className="mt-3 pt-3 border-t border-orange-950/60 space-y-2">
-                <div className="text-[11px] font-bold text-slate-300 flex items-center justify-between">
-                  <span>
-                    {l(`Step 2: Choose target planet slot in a controlled hex (Cost: ${selectedShrine.costAmount} ${selectedShrine.costResource}):`, `第 2 步：选择已控制星区中的目标星球格（费用：${selectedShrine.costAmount} ${translateResourceType(selectedShrine.costResource, language)}）：`)}
-                  </span>
-                  {selectedPlanetTarget && (
-                    <span className="text-emerald-400 font-bold">
-                      ✓ {l(`Ready to build Shrine on Sector ${selectedPlanetTarget.sectorId}`, `准备在星区 ${selectedPlanetTarget.sectorId} 建造神殿`)}
-                    </span>
-                  )}
+          const shrinePanel = showLyraShrinePanel && commander.shrineBoard ? (
+            <div data-testid="lyra-shrine-placement-panel" className="px-5 py-3.5 bg-orange-950/20 border-t border-orange-500/40 shrink-0 relative z-10">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-2.5">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-orange-400" />
+                  <h4 className="text-xs font-bold text-orange-200 uppercase tracking-wider font-display">
+                    {l('Enlightened of Lyra — Shrine Placement (Optional with this Research Action)', '天琴座启蒙者 — 建造神殿（本次研发行动可选）')}
+                  </h4>
                 </div>
-
-                {eligiblePlanetSlots.length === 0 ? (
-                  <div className="text-xs text-rose-400 bg-rose-950/30 border border-rose-900/60 rounded-lg p-2.5">
-                    {l(`No eligible planet slots available for this shrine in your controlled sectors. The planet must match the shrine color (${selectedShrine.costResource}) or be gray/wildcard, and cannot already have a shrine.`, `你所控制的星区中没有符合此神殿条件的星球格。星球颜色必须与神殿费用（${translateResourceType(selectedShrine.costResource, language)}）一致或为灰色万能格，且尚未建有神殿。`)}
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {eligiblePlanetSlots.map(({ sector: sec, planet: pl, planetIndex }) => {
-                      const isTargeted = selectedPlanetTarget?.sectorId === sec.id && selectedPlanetTarget?.planetId === pl.id;
-                      const resBadgeColors = {
-                        science: 'bg-pink-950/60 text-pink-300 border-pink-700',
-                        money: 'bg-amber-950/60 text-amber-300 border-amber-700',
-                        materials: 'bg-amber-900/60 text-amber-200 border-amber-800',
-                        material: 'bg-amber-900/60 text-amber-200 border-amber-800',
-                        any: 'bg-slate-800 text-slate-300 border-slate-700',
-                      };
-                      const badgeClass = resBadgeColors[pl.resource as keyof typeof resBadgeColors] || 'bg-slate-800 text-slate-300 border-slate-700';
-
-                      return (
-                        <button
-                          key={`pl_target_${sec.id}_${pl.id}`}
-                          onClick={() => setSelectedPlanetTarget({ sectorId: sec.id, planetId: pl.id })}
-                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition-all ${
-                            isTargeted
-                              ? 'bg-orange-500 border-orange-300 text-slate-950 font-bold shadow-md ring-2 ring-orange-400/50'
-                              : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
-                          }`}
-                        >
-                          <span>{l(`Sector ${sec.sectorNumber || sec.id}`, `星区 ${sec.sectorNumber || sec.id}`)}</span>
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded border uppercase font-mono ${badgeClass}`}>
-                            {pl.resource === 'any' ? l('Wild', '万能') : translateResourceType(pl.resource, language)}
-                          </span>
-                          {pl.isAdvanced && <span className="text-[10px]">★</span>}
-                          {pl.colonizedBy && <span className="text-[10px] text-emerald-400">{l('(Colonized)', '(已殖民)')}</span>}
-                        </button>
-                      );
-                    })}
-                  </div>
+                {selectedShrineSlot && (
+                  <button
+                    onClick={() => {
+                      setSelectedShrineSlot(null);
+                      setSelectedPlanetTarget(null);
+                    }}
+                    className="text-[11px] text-slate-400 hover:text-white underline font-sans"
+                  >
+                    {l('Cancel Shrine Placement', '取消建造神殿')}
+                  </button>
                 )}
               </div>
-            )}
-          </div>
-        )}
 
-        {/* Hydran Double Research Staging Panel */}
-        {maxResearch > 1 && (
+              <p className="text-[11px] text-slate-400 mb-3">
+                {l('With each Research action, you may also place one Shrine onto an eligible planet slot in a controlled hex (matching resource color or gray). You can select a Technology and a Shrine in any order, then confirm below.', '每次执行研发行动时，你还可以在已控制星区的一个符合条件的星球格（同色或灰色）上放置一座神殿。你可以按任意顺序选择科技与神殿，最后点击底部确认研发。')}
+              </p>
+
+              {/* Shrine Slot Selector */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold text-slate-300">
+                  {l('Choose an unbuilt Shrine from your 3x3 board:', '从你的 3x3 神殿面板中选择一座尚未建造的神殿：')}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {commander.shrineBoard.slots.map((rowSlots, rIdx) => {
+                    const rowNames = [
+                      l('Row 1 (Wormhole Gen)', '第 1 行（虫洞发生器）'),
+                      l('Row 2 (Discovery Tile)', '第 2 行（探索发现板块）'),
+                      l('Row 3 (+1 Disc)', '第 3 行（+1 圆片）'),
+                    ];
+                    return (
+                      <div key={`lyra_shrine_row_${rIdx}`} className="bg-slate-900/90 border border-slate-800 rounded-lg p-2">
+                        <div className="text-[10px] font-bold text-orange-300/80 mb-1.5">{rowNames[rIdx]}</div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {rowSlots.map((slot, cIdx) => {
+                            const isSelected = selectedShrineSlot?.row === rIdx && selectedShrineSlot?.col === cIdx;
+                            const availForShrine =
+                              slot.costResource === 'science'
+                                ? commander.resources.science - stagedResearches.totalScience
+                                : commander.resources[slot.costResource];
+                            const canAfford = availForShrine >= slot.costAmount;
+                            return (
+                              <button
+                                key={`shrine_opt_${rIdx}_${cIdx}`}
+                                disabled={slot.built || (!canAfford && !isSelected)}
+                                onClick={() => {
+                                  if (showUnusedWarning) setShowUnusedWarning(false);
+                                  if (isSelected) {
+                                    setSelectedShrineSlot(null);
+                                    setSelectedPlanetTarget(null);
+                                  } else {
+                                    setSelectedShrineSlot({ row: rIdx, col: cIdx });
+                                    setSelectedPlanetTarget(null);
+                                  }
+                                }}
+                                className={`p-1.5 rounded border text-[10px] font-mono transition-all flex flex-col items-center justify-center ${
+                                  slot.built
+                                    ? 'bg-slate-900 border-slate-800 text-slate-600 opacity-60 cursor-not-allowed'
+                                    : isSelected
+                                    ? 'bg-orange-500 border-orange-400 text-slate-950 font-black shadow-md ring-2 ring-orange-400/50'
+                                    : canAfford
+                                    ? 'bg-slate-800/80 hover:bg-slate-700/80 border-slate-700 text-slate-200'
+                                    : 'bg-slate-950/40 border-slate-900 text-slate-600 cursor-not-allowed opacity-50'
+                                }`}
+                              >
+                                {slot.built ? (
+                                  <span>{l('Built ✓', '已建 ✓')}</span>
+                                ) : (
+                                  <>
+                                    <span className="font-bold">{slot.costAmount}</span>
+                                    <span className="text-[9px] uppercase">{language === 'zh' ? translateResourceType(slot.costResource, language) : slot.costResource.slice(0, 3)}</span>
+                                  </>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Step 2: Target Planet Slot Selector (only shown if a shrine is selected) */}
+              {selectedShrineSlot && selectedShrine && (
+                <div className="mt-3 pt-3 border-t border-orange-950/60 space-y-2">
+                  <div className="text-[11px] font-bold text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      {l(`Step 2: Choose target planet slot in a controlled hex (Cost: ${selectedShrine.costAmount} ${selectedShrine.costResource}):`, `第 2 步：选择已控制星区中的目标星球格（费用：${selectedShrine.costAmount} ${translateResourceType(selectedShrine.costResource, language)}）：`)}
+                    </span>
+                    {selectedPlanetTarget && (() => {
+                      const targetSec = controlledSectors.find((s) => s.id === selectedPlanetTarget.sectorId);
+                      const targetSecLabel = targetSec?.sectorNumber || selectedPlanetTarget.sectorId;
+                      return (
+                        <span className="text-emerald-400 font-bold">
+                          ✓ {l(`Ready to build Shrine on Sector ${targetSecLabel}`, `准备在星区 ${targetSecLabel} 建造神殿`)}
+                        </span>
+                      );
+                    })()}
+                  </div>
+
+                  {eligiblePlanetSlots.length === 0 ? (
+                    <div className="text-xs text-rose-400 bg-rose-950/30 border border-rose-900/60 rounded-lg p-2.5">
+                      {l(`No eligible planet slots available for this shrine in your controlled sectors. The planet must match the shrine color (${selectedShrine.costResource}) or be gray/wildcard, and cannot already have a shrine.`, `你所控制的星区中没有符合此神殿条件的星球格。星球颜色必须与神殿费用（${translateResourceType(selectedShrine.costResource, language)}）一致或为灰色万能格，且尚未建有神殿。`)}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {eligiblePlanetSlots.map(({ sector: sec, planet: pl }) => {
+                        const isTargeted = selectedPlanetTarget?.sectorId === sec.id && selectedPlanetTarget?.planetId === pl.id;
+                        const resBadgeColors = {
+                          science: 'bg-pink-950/60 text-pink-300 border-pink-700',
+                          money: 'bg-amber-950/60 text-amber-300 border-amber-700',
+                          materials: 'bg-amber-900/60 text-amber-200 border-amber-800',
+                          material: 'bg-amber-900/60 text-amber-200 border-amber-800',
+                          any: 'bg-slate-800 text-slate-300 border-slate-700',
+                        };
+                        const badgeClass = resBadgeColors[pl.resource as keyof typeof resBadgeColors] || 'bg-slate-800 text-slate-300 border-slate-700';
+
+                        return (
+                          <button
+                            key={`pl_target_${sec.id}_${pl.id}`}
+                            onClick={() => {
+                              if (showUnusedWarning) setShowUnusedWarning(false);
+                              setSelectedPlanetTarget({ sectorId: sec.id, planetId: pl.id });
+                            }}
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition-all ${
+                              isTargeted
+                                ? 'bg-orange-500 border-orange-300 text-slate-950 font-bold shadow-md ring-2 ring-orange-400/50'
+                                : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+                            }`}
+                          >
+                            <span>{l(`Sector ${sec.sectorNumber || sec.id}`, `星区 ${sec.sectorNumber || sec.id}`)}</span>
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded border uppercase font-mono ${badgeClass}`}>
+                              {pl.resource === 'any' ? l('Wild', '万能') : translateResourceType(pl.resource, language)}
+                            </span>
+                            {pl.isAdvanced && <span className="text-[10px]">★</span>}
+                            {pl.colonizedBy && <span className="text-[10px] text-emerald-400">{l('(Colonized)', '(已殖民)')}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : null;
+
+          if (showLyraShrinePanel) {
+            return (
+              <div data-testid="lyra-scrollable-research-body" className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] bg-slate-950/90 relative z-20 flex flex-col">
+                {trayRows}
+                {shrinePanel}
+              </div>
+            );
+          }
+
+          return (
+            <>
+              {trayRows}
+              {ancientInstinctPanel}
+              {shrinePanel}
+            </>
+          );
+        })()}
+
+        {/* Hydran / Midas Touch / Lyra Research Staging Panel */}
+        {useStagedResearch && (
           <div className="px-5 py-3 bg-slate-900/95 border-t border-cyan-500/40 flex flex-wrap items-center justify-between gap-4 shrink-0 relative z-10">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400 flex items-center justify-center text-cyan-300 font-bold text-base">
                 <FlaskConical className="w-5 h-5 text-cyan-400" />
               </div>
               <div>
-                <div className="text-xs font-bold text-cyan-300 uppercase tracking-wide flex items-center gap-2">
+                <div className="text-xs font-bold text-cyan-300 uppercase tracking-wide flex flex-wrap items-center gap-2">
                   <span>
-                    {commander.faction.id === 'legion_of_midas'
+                    {isLyraStagedResearch && maxResearch === 1
+                      ? l('Lyra Research & Shrine Staging', '天琴座研发与神殿暂存区')
+                      : commander.faction.id === 'legion_of_midas'
                       ? l('Midas Touch Double Research Staging', '点金手双重研发暂存区')
                       : l('Hydran Double Research Staging', '海德拉双重研发暂存区')}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-cyan-950 border border-cyan-700 text-[10px] text-cyan-400 font-mono font-bold">
                     {selectedForResearch.length} / {maxResearch} {l('Selected', '已选')}
                   </span>
+                  {isLyraStagedResearch && (
+                    <span
+                      className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${
+                        shrinePlacement
+                          ? 'bg-orange-950 border-orange-500 text-orange-300'
+                          : isShrinePartiallySelected
+                          ? 'bg-amber-950 border-amber-500 text-amber-300'
+                          : 'bg-slate-800 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {shrinePlacement
+                        ? l('Shrine Ready ✓', '神殿已选 ✓')
+                        : isShrinePartiallySelected
+                        ? l('Select Shrine Planet...', '待选神殿星球...')
+                        : l('Shrine Optional', '神殿可选')}
+                    </span>
+                  )}
                 </div>
                 <div className="text-[11px] text-slate-400">
-                  {selectedForResearch.length === 0 ? (
-                    l('Select up to 2 technologies to research concurrently for 1 Action Disc.', '最多可选择 2 项科技，仅消耗 1 枚行动圆片同时研发。')
+                  {selectedForResearch.length === 0 && !(shrinePlacement && selectedShrine) ? (
+                    isLyraStagedResearch && maxResearch === 1 ? (
+                      l('Select 1 technology and optionally 1 Shrine (in any order) for 1 Action Disc.', '可按任意顺序选择 1 项科技与 1 座可选神殿，共消耗 1 枚行动圆片。')
+                    ) : (
+                      l('Select up to 2 technologies to research concurrently for 1 Action Disc.', '最多可选择 2 项科技，仅消耗 1 枚行动圆片同时研发。')
+                    )
                   ) : (
-                    <div className="flex items-center gap-2 mt-1">
+                    <div className="flex flex-wrap items-center gap-2 mt-1">
                       {stagedResearches.items.map((item, idx) => (
                         <span
                           key={item.techId}
@@ -1308,6 +1401,19 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
                           </span>
                         </span>
                       ))}
+                      {shrinePlacement && selectedShrine && (() => {
+                        const stagedSec = controlledSectors.find((s) => s.id === shrinePlacement.sectorId);
+                        const stagedSecLabel = stagedSec?.sectorNumber || shrinePlacement.sectorId;
+                        return (
+                          <span className="bg-orange-950/70 border border-orange-600/70 px-2 py-0.5 rounded text-orange-200 text-[11px] flex items-center gap-1">
+                            <Sparkles className="w-3 h-3 text-orange-400" />
+                            {l(
+                              `Shrine (${selectedShrine.costAmount} ${selectedShrine.costResource} • Sector ${stagedSecLabel})`,
+                              `神殿 (${selectedShrine.costAmount} ${translateResourceType(selectedShrine.costResource, language)} • ${stagedSecLabel} 号星区)`
+                            )}
+                          </span>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
@@ -1339,14 +1445,19 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
                 disabled={
                   !isActionPhase ||
                   selectedForResearch.length === 0 ||
-                  stagedResearches.totalScience > commander.resources.science ||
+                  stagedResearches.totalScience + selectedShrineScienceCost > commander.resources.science ||
                   !hasActionDiscs ||
                   hasPassed ||
                   !isCommanderTurn ||
                   isShrinePartiallySelected
                 }
+                title={
+                  isShrinePartiallySelected
+                    ? l('Select target planet for Shrine or cancel Shrine placement', '请为神殿选择目标星球，或取消建造神殿')
+                    : undefined
+                }
                 onClick={() => {
-                  if (maxResearch > 1 && selectedForResearch.length < maxResearch && !showUnusedWarning) {
+                  if ((unusedResearchActivations > 0 || missingOptionalShrine) && !showUnusedWarning) {
                     setShowUnusedWarning(true);
                     return;
                   }
@@ -1396,7 +1507,7 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
       </div>
     </div>
 
-    {/* Unused Activations Confirmation Dialog */}
+    {/* Unused Activations / Shrine Confirmation Dialog */}
     {showUnusedWarning && (
       <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm pointer-events-auto animate-in fade-in duration-200 font-sans">
         <div className="bg-slate-900 border-2 border-amber-500/80 rounded-2xl p-5 max-w-md w-full shadow-2xl text-slate-100 space-y-4">
@@ -1406,16 +1517,22 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
             </div>
             <div>
               <h3 className="text-base font-bold text-amber-300 font-display">
-                {l('Unused Research Activation', '尚有未使用的研发次数')}
+                {missingOptionalShrine && unusedResearchActivations === 0
+                  ? l('Unused Shrine Placement', '尚有未建造的神殿机会')
+                  : l('Unused Research Activation', '尚有未使用的研发次数')}
               </h3>
               <p className="text-xs text-slate-400">
-                {l(`You have ${maxResearch - selectedForResearch.length} unused Research activation${maxResearch - selectedForResearch.length > 1 ? 's' : ''} remaining (${selectedForResearch.length} of ${maxResearch} used).`, `你还有 ${maxResearch - selectedForResearch.length} 次未使用的研发激活（已用 ${selectedForResearch.length}/${maxResearch}）。`)}
+                {missingOptionalShrine && unusedResearchActivations === 0
+                  ? l('You have an eligible Shrine available to place with this Research action (no Shrine selected yet).', '本次研发行动还可同时建造 1 座符合条件的神殿（你尚未选择神殿）。')
+                  : l(`You have ${maxResearch - selectedForResearch.length} unused Research activation${maxResearch - selectedForResearch.length > 1 ? 's' : ''} remaining (${selectedForResearch.length} of ${maxResearch} used).`, `你还有 ${maxResearch - selectedForResearch.length} 次未使用的研发激活（已用 ${selectedForResearch.length}/${maxResearch}）。`)}
               </p>
             </div>
           </div>
 
           <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-xs text-slate-300">
-            {l(`Are you sure you want to research only ${selectedForResearch.length} tech${selectedForResearch.length > 1 ? 's' : ''} and give up the extra activation?`, `确定只研发这 ${selectedForResearch.length} 项科技并放弃额外的研发激活吗？`)}
+            {missingOptionalShrine && unusedResearchActivations === 0
+              ? l('Are you sure you want to research the selected technology and skip placing a Shrine this turn?', '确定只研发已选科技并放弃本次附带建造神殿的机会吗？')
+              : l(`Are you sure you want to research only ${selectedForResearch.length} tech${selectedForResearch.length > 1 ? 's' : ''} and give up the extra activation?`, `确定只研发这 ${selectedForResearch.length} 项科技并放弃额外的研发激活吗？`)}
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-1">
@@ -1424,7 +1541,9 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
               onClick={() => setShowUnusedWarning(false)}
               className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition shadow cursor-pointer"
             >
-              {l('Keep Selecting (Add More)', '继续选择更多')}
+              {missingOptionalShrine && unusedResearchActivations === 0
+                ? l('Keep Selecting (Choose Shrine)', '继续选择（去选神殿）')
+                : l('Keep Selecting (Add More)', '继续选择更多')}
             </button>
             <button
               type="button"
@@ -1436,7 +1555,9 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
               }}
               className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition shadow-lg shadow-cyan-950/50 cursor-pointer"
             >
-              {l(`Confirm & Research ${selectedForResearch.length} Tech${selectedForResearch.length > 1 ? 's' : ''}`, `确认研发 ${selectedForResearch.length} 项科技`)}
+              {missingOptionalShrine && unusedResearchActivations === 0
+                ? l('Confirm & Research Without Shrine', '确认只研发科技（不建神殿）')
+                : l(`Confirm & Research ${selectedForResearch.length} Tech${selectedForResearch.length > 1 ? 's' : ''}`, `确认研发 ${selectedForResearch.length} 项科技`)}
             </button>
           </div>
         </div>

@@ -82,6 +82,7 @@ export function canPerformSafeAutoReload(
   if (
     state.pendingExplore ||
     state.pendingDiscovery ||
+    (state.pendingDiscoveryQueue && state.pendingDiscoveryQueue.length > 0) ||
     state.pendingExploreControl ||
     state.pendingCombatConquest ||
     state.pendingArtifactReward ||
