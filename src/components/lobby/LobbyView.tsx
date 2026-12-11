@@ -80,6 +80,7 @@ import {
   Globe,
   Bookmark,
   Swords,
+  AlertCircle,
 } from 'lucide-react';
 import {
   NeutralShipType,
@@ -251,6 +252,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   const [joinTableInput, setJoinTableInput] = useState<string>('');
   const [joinSeat, setJoinSeat] = useState<number | 'all' | 'spectator'>(() => (currentUser.role === 'guest' ? 'spectator' : 0));
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [launchError, setLaunchError] = useState<string | null>(null);
   const [isJoining, setIsJoining] = useState<boolean>(false);
   const [copiedLinkTableId, setCopiedLinkTableId] = useState<string | null>(null);
 
@@ -261,7 +263,47 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   const allExpansionIds = AVAILABLE_EXPANSIONS.map((e) => e.id);
   const allExpansionsSelected = allExpansionIds.length > 0 && allExpansionIds.every((id) => selectedExpansions.includes(id));
 
+  const resolveFactionRoster = (
+    currentFactions: string[],
+    nextCount: number,
+    expansionsList: string[],
+    isLocalMode: boolean,
+    seatsAreBots: boolean[]
+  ): string[] => {
+    const nextAvailable = getAvailableFactions(expansionsList);
+    const updated = [...currentFactions];
+    for (let i = 0; i < nextCount; i++) {
+      const needsBotConstraint = isLocalMode && seatsAreBots[i];
+      const curId = updated[i];
+      const hasColorConflictBefore = updated
+        .slice(0, i)
+        .some((otherId) => otherId === curId || (curId ? areFactionsConflictingColor(otherId, curId) : false));
+      const curValid =
+        Boolean(curId) &&
+        isFactionAvailable(curId!, expansionsList) &&
+        (!needsBotConstraint || isSupportedBotFaction(curId!)) &&
+        !hasColorConflictBefore;
+      if (!curValid) {
+        const replacement =
+          nextAvailable.find(
+            (cand) =>
+              (!needsBotConstraint || isSupportedBotFaction(cand.id)) &&
+              !updated
+                .slice(0, nextCount)
+                .some((otherId, otherIdx) => otherIdx < i && (otherId === cand.id || areFactionsConflictingColor(otherId, cand.id)))
+          ) ||
+          nextAvailable.find((cand) => (!needsBotConstraint || isSupportedBotFaction(cand.id)) && cand.id !== curId) ||
+          nextAvailable[0];
+        if (replacement) {
+          updated[i] = replacement.id;
+        }
+      }
+    }
+    return updated;
+  };
+
   const toggleAllExpansions = () => {
+    setLaunchError(null);
     const next = allExpansionsSelected ? [] : allExpansionIds;
     setSelectedExpansions(next);
     if (!next.includes('remnants_of_worlds_afar')) {
@@ -272,71 +314,32 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       }));
     }
 
-    const nextAvailable = getAvailableFactions(next);
-    setSelectedFactions((currentFactions) => {
-      const updated = [...currentFactions];
-      for (let i = 0; i < updated.length; i++) {
-        const needsBotConstraint = gameMode === 'local' && botSeats[i];
-        if (!isFactionAvailable(updated[i]!, next) || (needsBotConstraint && !isSupportedBotFaction(updated[i]!))) {
-          const replacement =
-            nextAvailable.find(
-              (cand) =>
-                (!needsBotConstraint || isSupportedBotFaction(cand.id)) &&
-                !updated
-                  .slice(0, playerCount)
-                  .some((otherId, otherIdx) => otherIdx !== i && areFactionsConflictingColor(otherId, cand.id))
-            ) ||
-            nextAvailable.find((cand) => (!needsBotConstraint || isSupportedBotFaction(cand.id)) && cand.id !== updated[i]) ||
-            nextAvailable[0];
-          if (replacement) {
-            updated[i] = replacement.id;
-          }
-        }
-      }
-      return updated;
-    });
+    setSelectedFactions((currentFactions) =>
+      resolveFactionRoster(currentFactions, playerCount, next, gameMode === 'local', botSeats)
+    );
   };
 
   const toggleExpansion = (id: string) => {
-    setSelectedExpansions((prev) => {
-      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-      if (!next.includes('remnants_of_worlds_afar')) {
-        setNeutralShipSelections((cur) => ({
-          ancient: cur.ancient === 'expert' ? 'default' : cur.ancient,
-          guardian: cur.guardian === 'expert' ? 'default' : cur.guardian,
-          gcds: cur.gcds === 'expert' ? 'default' : cur.gcds,
-        }));
-      }
+    setLaunchError(null);
+    const next = selectedExpansions.includes(id)
+      ? selectedExpansions.filter((x) => x !== id)
+      : [...selectedExpansions, id];
+    setSelectedExpansions(next);
+    if (!next.includes('remnants_of_worlds_afar')) {
+      setNeutralShipSelections((cur) => ({
+        ancient: cur.ancient === 'expert' ? 'default' : cur.ancient,
+        guardian: cur.guardian === 'expert' ? 'default' : cur.guardian,
+        gcds: cur.gcds === 'expert' ? 'default' : cur.gcds,
+      }));
+    }
 
-      const nextAvailable = getAvailableFactions(next);
-      setSelectedFactions((currentFactions) => {
-        const updated = [...currentFactions];
-        for (let i = 0; i < updated.length; i++) {
-          const needsBotConstraint = gameMode === 'local' && botSeats[i];
-          if (!isFactionAvailable(updated[i]!, next) || (needsBotConstraint && !isSupportedBotFaction(updated[i]!))) {
-            const replacement =
-              nextAvailable.find(
-                (cand) =>
-                  (!needsBotConstraint || isSupportedBotFaction(cand.id)) &&
-                  !updated
-                    .slice(0, playerCount)
-                    .some((otherId, otherIdx) => otherIdx !== i && areFactionsConflictingColor(otherId, cand.id))
-              ) ||
-              nextAvailable.find((cand) => (!needsBotConstraint || isSupportedBotFaction(cand.id)) && cand.id !== updated[i]) ||
-              nextAvailable[0];
-            if (replacement) {
-              updated[i] = replacement.id;
-            }
-          }
-        }
-        return updated;
-      });
-
-      return next;
-    });
+    setSelectedFactions((currentFactions) =>
+      resolveFactionRoster(currentFactions, playerCount, next, gameMode === 'local', botSeats)
+    );
   };
 
   const handleFactionChange = (playerIdx: number, factionId: string) => {
+    setLaunchError(null);
     if (!availableFactions.some((f) => f.id === factionId)) return;
     if (gameMode === 'local' && botSeats[playerIdx] && !isSupportedBotFaction(factionId)) return;
     setSelectedFactions((prev) => {
@@ -377,9 +380,14 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
   const handleLaunchGame = (e: React.FormEvent) => {
     e.preventDefault();
+    setLaunchError(null);
     const isLocal = gameMode === 'local';
     if (!isLocal && currentUser.role === 'guest') {
-      alert('To start or host an online multiplayer game, you must first log in or register an account so other commanders can join your table.');
+      const msg = l(
+        'To start or host an online multiplayer game, please log in or register an account first.',
+        '创建或主持在线多人对局前，请先登录或注册账号。'
+      );
+      setLaunchError(msg);
       setShowUserModal(true);
       return;
     }
@@ -387,12 +395,22 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
     if (!isDraftMode) {
       for (let i = 0; i < activeFactions.length; i++) {
         if (!isFactionAvailable(activeFactions[i]!, selectedExpansions)) {
-          alert('One or more selected factions require an unselected expansion module.');
+          setLaunchError(
+            l(
+              'One or more selected factions require an unselected expansion module.',
+              '所选种族中有需要启用对应扩展模块的势力。'
+            )
+          );
           return;
         }
         for (let j = i + 1; j < activeFactions.length; j++) {
           if (areFactionsConflictingColor(activeFactions[i]!, activeFactions[j]!)) {
-            alert('Each player must select a faction with a distinct color.');
+            setLaunchError(
+              l(
+                'Each player must select a faction with a distinct color.',
+                '每位玩家必须选择颜色互不冲突的种族。'
+              )
+            );
             return;
           }
         }
@@ -424,31 +442,45 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
     const effectiveSeat = isLocal ? 'all' : mySeat;
 
     if (effectiveSeat === 'all' && !canUserUseHotseat(currentUser.role, isLocal)) {
-      alert('Only administrators are allowed to use the hotseat function in online games.');
+      setLaunchError(
+        l(
+          'Only administrators are allowed to use the hotseat function in online games.',
+          '联机对局中仅管理员可使用热座功能。'
+        )
+      );
       return;
     }
-    registerTableMember(tableId, {
-      userId: currentUser.id,
-      username: currentUser.username,
-      role: currentUser.role,
-      email: currentUser.email,
-      emailNotifications: currentUser.emailNotifications,
-      seat: effectiveSeat,
-      joinedAt: Date.now(),
-      isCreator: true,
-    }, isLocal);
-    onStartNewGame(
-      playerCount,
-      isDraftMode ? [] : activeFactions,
-      tableId,
-      effectiveSeat,
-      selectedExpansions,
-      sanitizedNeutralShips,
-      isDraftMode,
-      isLocal,
-      isLocal ? botSeats.slice(0, playerCount) : undefined,
-      isLocal ? botDifficulties.slice(0, playerCount) : undefined
-    );
+    try {
+      registerTableMember(tableId, {
+        userId: currentUser.id,
+        username: currentUser.username,
+        role: currentUser.role,
+        email: currentUser.email,
+        emailNotifications: currentUser.emailNotifications,
+        seat: effectiveSeat,
+        joinedAt: Date.now(),
+        isCreator: true,
+      }, isLocal);
+      onStartNewGame(
+        playerCount,
+        isDraftMode ? [] : activeFactions,
+        tableId,
+        effectiveSeat,
+        selectedExpansions,
+        sanitizedNeutralShips,
+        isDraftMode,
+        isLocal,
+        isLocal ? botSeats.slice(0, playerCount) : undefined,
+        isLocal ? botDifficulties.slice(0, playerCount) : undefined
+      );
+    } catch (err) {
+      console.error('Failed to launch galactic conflict:', err);
+      setLaunchError(
+        err instanceof Error && err.message
+          ? err.message
+          : l('Failed to create game table. Please check your configuration.', '创建对局失败，请检查开局配置。')
+      );
+    }
   };
 
   const handleCreateNewTableImmediately = (mode: 'normal' | 'local' = 'normal') => {
@@ -1120,7 +1152,6 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                         : l('e.g. galaxy-101', '例如 galaxy-101')
                     }
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-mono text-cyan-300 focus:outline-none focus:border-cyan-400 transition"
-                    required
                   />
                 </div>
 
@@ -1136,7 +1167,13 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       <button
                         key={num}
                         type="button"
-                        onClick={() => setPlayerCount(num)}
+                        onClick={() => {
+                          setLaunchError(null);
+                          setPlayerCount(num);
+                          setSelectedFactions((currentFactions) =>
+                            resolveFactionRoster(currentFactions, num, selectedExpansions, gameMode === 'local', botSeats)
+                          );
+                        }}
                         className={`flex-1 py-1.5 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer ${
                           playerCount === num
                             ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/30'
@@ -1573,7 +1610,17 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               </div>
 
               {/* Submit Buttons */}
-              <div className="sticky bottom-0 bg-slate-900/95 backdrop-blur-md pt-3 pb-2 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-end gap-3 z-20">
+              <div className="sticky bottom-0 bg-slate-900/95 backdrop-blur-md pt-3 pb-2 border-t border-slate-800 flex flex-col gap-2 z-20">
+                {launchError && (
+                  <div
+                    data-testid="lobby-launch-error"
+                    className="w-full px-3.5 py-2 rounded-xl bg-rose-950/80 border border-rose-500/70 text-rose-200 text-xs font-semibold flex items-center gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span>{launchError}</span>
+                  </div>
+                )}
+                <div className="flex flex-col sm:flex-row items-center justify-end gap-3">
                 <button
                   type="button"
                   onClick={() => setActiveSection('hub')}
@@ -1593,6 +1640,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                       : l('Launch Galactic Conflict (Enter Waiting Room)', '开启银河冲突（进入等待室）')}
                   </span>
                 </button>
+                </div>
               </div>
             </form>
           </div>

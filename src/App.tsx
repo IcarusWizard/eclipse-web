@@ -28,7 +28,7 @@ import {
 } from './engine/rules/gameReducer';
 import { playTurnNotificationSound } from './engine/rules/soundUtils';
 import { SHIP_PARTS } from './engine/rules/partData';
-import { getPriorityActorId, computeBotAction } from './engine/ai/terranBot';
+import { getPriorityActorId, computeBotAction, buildSafeFallbackAction } from './engine/ai/terranBot';
 import { calculateBlueprintStats } from './engine/rules/shipValidation';
 import { getRingFromCoord, findLegalExploreRotation, findNextLegalExploreRotation, findPreviousLegalExploreRotation, areCoordsEqual } from './engine/rules/hexMath';
 import { buildCombatUnitsForSector, getSectorDefenderOwnerId, sortUnitsByInitiative, getCombatShipTypeGroups, getActiveCombatGroup, getPendingSpiralShiftPlayerId, getPendingTechnoMagicPlayerId, getPendingDivineInspirationPlayerId } from './engine/rules/combatEngine';
@@ -748,9 +748,29 @@ const AppContent: React.FC = () => {
       const cur = latestStateRef.current;
       if (!cur || !cur.isLocalGame || cur.phase === 'GAME_OVER') return;
       if (getPriorityActorId(cur) !== actorId) return;
-      const botAction = computeBotAction(cur, actorId);
+      const curActor = cur.players.find((p) => p.id === actorId);
+      if (!curActor || !curActor.isBot || curActor.isEliminated) return;
+
+      let botAction: ReturnType<typeof computeBotAction> = null;
+      try {
+        botAction = computeBotAction(cur, actorId);
+      } catch (err) {
+        console.warn('[Local AI Runner] computeBotAction error, falling back:', err);
+        botAction = buildSafeFallbackAction(cur, curActor);
+      }
+      if (!botAction) {
+        botAction = buildSafeFallbackAction(cur, curActor);
+      }
       if (!botAction) return;
-      const res = executeAction(cur, botAction);
+
+      let res = executeAction(cur, botAction);
+      if (!res.success) {
+        const fallback = buildSafeFallbackAction(cur, curActor);
+        if (fallback) {
+          console.warn('[Local AI Runner] Primary bot action rejected, retrying safe fallback:', res.error);
+          res = executeAction(cur, fallback);
+        }
+      }
       if (res.success) {
         setState(res.newState);
       }

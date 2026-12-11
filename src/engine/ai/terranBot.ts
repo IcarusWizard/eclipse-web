@@ -590,6 +590,19 @@ export function buildSafeFallbackAction(state: GameState, player: PlayerState): 
   if (state.pendingReputationDraw?.playerId === player.id) {
     return { type: 'CLAIM_REPUTATION_TILE', playerId: player.id, selectedTileIndex: -1 };
   }
+  if (state.pendingArtifactReward?.playerId === player.id) {
+    return {
+      type: 'ALLOCATE_ARTIFACT_REWARD',
+      playerId: player.id,
+      money: state.pendingArtifactReward.totalResources,
+      science: 0,
+      materials: 0,
+    };
+  }
+  const sharedFallback = pickSharedBlockingAction(state, player);
+  if (sharedFallback && validateAction(state, sharedFallback).valid) {
+    return sharedFallback;
+  }
   if (state.pendingCombatConquest?.winnerPlayerId === player.id) {
     if (state.pendingCombatConquest.bombardmentSummary?.isPendingConfirm) {
       return {
@@ -1003,6 +1016,7 @@ function findLegalEquipSlotForPart(
     }
     for (let i = 0; i < bp.maxSlots; i++) {
       const existing = bp.slots[i];
+      if (existing?.id === 'shift_port') continue;
       if (existing && (existing.id === 'ion_cannon' || existing.id === 'hull' || existing.id === 'electron_computer')) {
         candidateIndices.push(i);
       }
@@ -1039,11 +1053,11 @@ function handlePendingDiscovery(state: GameState, player: PlayerState): GameActi
     claimInfluence = val >= 10 && canSafelyAffordDiscs(state, player, 1);
   }
 
-  // Check ship limit for free ships
+  // Check blueprint availability and ship limit for free ships
   const grantShip = reward?.grantShipType || (disc.id === 'disc_ancient_cruiser' ? 'cruiser' : undefined);
   if (grantShip) {
     const deployed = countPlayerShips(state.sectors, player.id);
-    if (deployed[grantShip] >= SHIP_LIMITS[grantShip]) {
+    if (!player.blueprints[grantShip] || deployed[grantShip] >= SHIP_LIMITS[grantShip]) {
       return {
         type: 'DISCOVERY_CHOICE',
         playerId: player.id,
@@ -1101,7 +1115,8 @@ function handlePendingDiscovery(state: GameState, player: PlayerState): GameActi
     const part = SHIP_PARTS[disc.shipPartId];
     const partRank = ANCIENT_PART_RANKING[disc.shipPartId] ?? 50;
     if (part && partRank >= 70) {
-      const equipSlot = findLegalEquipSlotForPart(state, player, part);
+      const equipSlot =
+        player.faction.id === 'mega_war_inc' ? null : findLegalEquipSlotForPart(state, player, part);
       return {
         type: 'DISCOVERY_CHOICE',
         playerId: player.id,

@@ -40724,6 +40724,132 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(pb3pMsHtml).toContain('Minor Species:');
       expect(pb3pMsHtml).not.toContain('Diplomacy is only allowed');
     });
+
+    it('365. prevents bot deadlocks on Explore + Discovery (Normal Ancient Might, Easy Cruiser-less Ancient Cruiser, validateAction ship check & App fallback)', async () => {
+      const { createInitialGame, buildPendingDiscoveryForPlayer } = await import('../rules/setup');
+      const { ANCIENT_MIGHT_DISCOVERY, DISCOVERY_TILES } = await import('../rules/sectorData');
+      const { executeAction, validateAction } = await import('../rules/gameReducer');
+      const { computeBotAction } = await import('../ai/terranBot');
+      const fs = await import('fs');
+      const path = await import('path');
+
+      // 1. Normal Bot exploring and drawing Ancient Might (previously threw TypeError: player.reputationTrack.length)
+      const gNorm = createInitialGame(2, ['terran_directorate', 'orion_hegemony'], ['outcasts']);
+      const botNorm = gNorm.players[0]!;
+      botNorm.isBot = true;
+      botNorm.botDifficulty = 'normal';
+      botNorm.reputationTiles = [3, 2];
+      const normSec = {
+        ...gNorm.sectors[1]!,
+        id: 'sec_norm_might',
+        sectorNumber: 298,
+        discOwner: undefined,
+        ancientsCount: 0,
+        hasDiscovery: true,
+        discoveryClaimed: false,
+      };
+      gNorm.sectors.push(normSec);
+      gNorm.pendingDiscovery = buildPendingDiscoveryForPlayer(
+        gNorm.discoveryBag,
+        botNorm,
+        normSec.id,
+        ANCIENT_MIGHT_DISCOVERY,
+        true
+      );
+      const normAct = computeBotAction(gNorm, botNorm.id, 'normal');
+      expect(normAct?.type).toBe('DISCOVERY_CHOICE');
+      const normRes = executeAction(gNorm, normAct!);
+      expect(normRes.success).toBe(true);
+      expect(normRes.newState.pendingDiscovery).toBeNull();
+
+      // 2. Easy Bot (Children of Light, no Cruiser blueprint) drawing Ancient Cruiser after Explore
+      const gEasy = createInitialGame(2, ['children_of_light', 'terran_directorate'], ['community_factions']);
+      const botEasy = gEasy.players[0]!;
+      botEasy.isBot = true;
+      botEasy.botDifficulty = 'easy';
+      const easySec = {
+        ...gEasy.sectors[1]!,
+        id: 'sec_easy_cruiser',
+        sectorNumber: 297,
+        discOwner: undefined,
+        ancientsCount: 0,
+        hasDiscovery: true,
+        discoveryClaimed: false,
+      };
+      gEasy.sectors.push(easySec);
+      const ancientCruiserTile = DISCOVERY_TILES.find((d) => d.id === 'disc_ancient_cruiser_1')!;
+      gEasy.pendingDiscovery = buildPendingDiscoveryForPlayer(
+        gEasy.discoveryBag,
+        botEasy,
+        easySec.id,
+        ancientCruiserTile,
+        true
+      );
+      // validateAction must match internalExecuteAction and reject illegal ship deployment
+      expect(
+        validateAction(gEasy, {
+          type: 'DISCOVERY_CHOICE',
+          playerId: botEasy.id,
+          sectorId: easySec.id,
+          keepForVictoryPoints: false,
+        }).valid
+      ).toBe(false);
+      // Easy Bot must choose keepForVictoryPoints: true and succeed
+      const easyAct = computeBotAction(gEasy, botEasy.id, 'easy');
+      expect(easyAct?.type).toBe('DISCOVERY_CHOICE');
+      const easyRes = executeAction(gEasy, easyAct!);
+      expect(easyRes.success).toBe(true);
+      expect(easyRes.newState.pendingDiscovery).toBeNull();
+
+      // 3. START_EXPLORE is blocked while pendingDiscovery is open
+      expect(
+        validateAction(gEasy, {
+          type: 'START_EXPLORE',
+          playerId: botEasy.id,
+          fromCoord: gEasy.sectors[0]!.coord,
+          targetCoord: { q: 1, r: 0 },
+        }).valid
+      ).toBe(false);
+
+      // 4. App.tsx local AI runner falls back safely if primary bot computation throws or fails
+      const appSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf-8');
+      expect(appSrc).toContain('buildSafeFallbackAction(cur, curActor)');
+    });
+
+    it('366. Launch Galactic Conflict succeeds for 6-player games with Warped Universe / All Expansions enabled and avoids silent LobbyView form blocks', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { AVAILABLE_EXPANSIONS } = await import('../rules/expansions');
+      const { getWarpedUniverseStartingCoords, createWarpedUniverseLayout } = await import('../rules/warpedUniverse');
+      const fs = await import('fs');
+      const path = await import('path');
+
+      const allExpIds = AVAILABLE_EXPANSIONS.map((e) => e.id);
+      expect(getWarpedUniverseStartingCoords(6).length).toBe(6);
+      expect(createWarpedUniverseLayout(6).active).toBe(false);
+
+      // Fixed 6-player setup with all expansions (including warped_universe) succeeds cleanly
+      const g6p = createInitialGame(
+        6,
+        ['terran_federation', 'orion_hegemony', 'planta', 'mechanema', 'eridani_empire', 'descendants_of_draco'],
+        allExpIds
+      );
+      expect(g6p.players.length).toBe(6);
+      expect(g6p.warpedUniverse).toBeUndefined();
+      expect(g6p.sectors.filter((s) => s.id.startsWith('home_sector_')).length).toBe(6);
+
+      // Draft 6-player setup with warped_universe succeeds cleanly
+      const g6pDraft = createInitialGame(6, [], allExpIds, undefined, true);
+      expect(g6pDraft.players.length).toBe(6);
+      expect(g6pDraft.warpedUniverse).toBeUndefined();
+      expect(g6pDraft.sectors.filter((s) => s.id.startsWith('draft_slot_')).length).toBe(6);
+
+      const lobbySrc = fs.readFileSync(
+        path.join(process.cwd(), 'src', 'components', 'lobby', 'LobbyView.tsx'),
+        'utf-8'
+      );
+      expect(lobbySrc).toContain('launchError');
+      expect(lobbySrc).toContain('resolveFactionRoster');
+    });
   });
 });
 

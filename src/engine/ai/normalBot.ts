@@ -744,7 +744,7 @@ function scoreSingleDiscoveryReward(
   }
 
   if (reward.ancientMight) {
-    return { takeReward: !isEndgame && state.round <= 5 ? false : true, rewardScore: player.reputationTrack.length * 7 };
+    return { takeReward: !isEndgame && state.round <= 5 ? false : true, rewardScore: (player.reputationTiles?.length || 0) * 7 };
   }
 
   if (reward.choose3Resource) {

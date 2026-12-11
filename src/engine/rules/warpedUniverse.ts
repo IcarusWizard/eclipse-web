@@ -48,7 +48,7 @@ export interface LargeWarpSectorPlacement {
   hexes: WarpSectorHex[];
 }
 
-export type WarpedUniverseLayoutVariant = 'balanced_5p' | 'tighter_3p' | 'tighter_2p_4p';
+export type WarpedUniverseLayoutVariant = 'balanced_5p' | 'tighter_3p' | 'tighter_2p_4p' | 'standard_6p';
 
 export interface WarpedUniverseState {
   active: boolean;
@@ -243,7 +243,19 @@ export function getWarpedUniverseStartingCoords(playerCount: number): HexCoord[]
     ];
   }
 
-  // Fallback default
+  if (playerCount >= 6) {
+    // 6-player games occupy all 6 slices; no empty slices remain for Large Warp Sectors
+    return [
+      { q: 0, r: -2 },
+      { q: 2, r: -2 },
+      { q: 2, r: 0 },
+      { q: 0, r: 2 },
+      { q: -2, r: 2 },
+      { q: -2, r: 0 },
+    ];
+  }
+
+  // Fallback default (1-player)
   return [{ q: 0, r: -2 }];
 }
 
@@ -251,6 +263,14 @@ export function getWarpedUniverseStartingCoords(playerCount: number): HexCoord[]
  * Creates the complete Warped Universe layout state for the specified player count.
  */
 export function createWarpedUniverseLayout(playerCount: number): WarpedUniverseState {
+  if (playerCount >= 6) {
+    return {
+      active: false,
+      layoutVariant: 'standard_6p',
+      warpSectors: [],
+      conduits: [],
+    };
+  }
   if (playerCount === 5) {
     // Balanced 5-player: 1 Large Warp Sector at South (Slice 0)
     const warpSector0 = createLargeWarpSectorPlacement(0);

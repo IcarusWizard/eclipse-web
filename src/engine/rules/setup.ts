@@ -1743,11 +1743,12 @@ export function createInitialGame(
     });
   }
   const usedCoords = startingCoords.slice(0, players.length);
-  const unusedStartingCoords = expansions?.includes('warped_universe')
-    ? []
-    : canonicalStartingCoords.filter(
-        (c) => !usedCoords.some((u) => u.q === c.q && u.r === c.r)
-      );
+  const unusedStartingCoords =
+    expansions?.includes('warped_universe') && count < 6
+      ? []
+      : canonicalStartingCoords.filter(
+          (c) => !usedCoords.some((u) => u.q === c.q && u.r === c.r)
+        );
 
   const guardianSectorNumbers = [271, 272, 273, 274];
   unusedStartingCoords.forEach((coord, gIdx) => {
@@ -1885,7 +1886,7 @@ export function createInitialGame(
     reputationBag,
     discoveryBag,
     minorSpeciesSupply: expansions?.includes('minor_species') ? createInitialMinorSpeciesSupply() : undefined,
-    warpedUniverse: expansions?.includes('warped_universe') ? createWarpedUniverseLayout(count) : undefined,
+    warpedUniverse: expansions?.includes('warped_universe') && count < 6 ? createWarpedUniverseLayout(count) : undefined,
     galacticEvents: expansions?.includes('galactic_events') ? createGalacticEventsState() : undefined,
     activeCombat: null,
     pendingExplore: null,

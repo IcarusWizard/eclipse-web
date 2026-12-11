@@ -2929,6 +2929,7 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
   // Pending discovery or explore sector control: must resolve exploration before taking another action, passing, or proposing diplomacy
   if ((state.pendingDiscovery || state.pendingExploreControl) && state.phase === 'ACTION_PHASE') {
     if (
+      action.type === 'START_EXPLORE' ||
       action.type === 'EXPLORE' ||
       action.type === 'BUILD' ||
       action.type === 'UPGRADE' ||
@@ -4030,6 +4031,22 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
       const disc =
         (action.chosenDiscoveryId && pd.discoveryOptions?.find((d) => d.id === action.chosenDiscoveryId)) ||
         pd.discovery;
+      const grantShip = disc.immediateReward?.grantShipType || (disc.id === 'disc_ancient_cruiser' ? 'cruiser' : undefined);
+      if (!action.keepForVictoryPoints && grantShip) {
+        if (!player.blueprints[grantShip]) {
+          return {
+            valid: false,
+            error: `Your faction cannot deploy ${grantShip.toUpperCase()} ships. You must keep the tile for 2 VP instead.`,
+          };
+        }
+        const currentShips = countPlayerShips(state.sectors, player.id);
+        if (currentShips[grantShip] >= SHIP_LIMITS[grantShip]) {
+          return {
+            valid: false,
+            error: `Cannot take free ${grantShip.toUpperCase()}: all ${SHIP_LIMITS[grantShip]} are already deployed. You must keep the tile for 2 VP instead.`,
+          };
+        }
+      }
       if (action.equipShipType) {
         if (player.faction.id === 'mega_war_inc') {
           return {
