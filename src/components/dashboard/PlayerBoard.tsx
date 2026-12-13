@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { PlayerState } from '../../engine/types/player';
-import { calculatePlayerRoundSummary, calculateActionCostForecast, getIncomeForecast } from '../../engine/rules/economyEngine';
+import { calculatePlayerRoundSummary, UPKEEP_TABLE, POPULATION_TRACK_SPACES } from '../../engine/rules/economyEngine';
 import { SHIP_PARTS } from '../../engine/rules/partData';
 import { SectorTile } from '../../engine/types/galaxy';
 import { countPlayerShips, SHIP_LIMITS } from '../../engine/rules/shipValidation';
@@ -16,7 +16,6 @@ import {
   ArrowRightLeft,
   Settings,
   LayoutDashboard,
-  Zap,
   Trophy,
   ChevronDown,
   ChevronUp,
@@ -117,11 +116,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
   const [showTech, setShowTech] = useState<boolean>(false);
 
   const summary = calculatePlayerRoundSummary(player);
-  const forecast = calculateActionCostForecast(player);
   const deployed = countPlayerShips(sectors, player.id);
-  const moneyForecast = getIncomeForecast(player.population.money.cubesOnBoard);
-  const sciForecast = getIncomeForecast(player.population.science.cubesOnBoard);
-  const matForecast = getIncomeForecast(player.population.material.cubesOnBoard);
 
   const reputationVP = getPlayerReputationVP(player);
   const trackSlots = getPlayerReputationTrackSlots(player, allPlayers);
@@ -209,14 +204,6 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                 title={l('Passed first — Starting Player next round', '本轮首位跳过 — 下回合起始玩家')}
               >
                 {compact ? l('👑 1st', '👑 首家') : l('👑 1st', '👑 下轮起始')}
-              </span>
-            )}
-            {isSelfTraitor && (
-              <span
-                className="text-[9px] font-bold bg-rose-950/90 text-rose-300 border border-rose-600 px-1.5 py-0.2 rounded uppercase font-sans shrink-0 animate-pulse"
-                title={traitorSelfTooltip}
-              >
-                {traitorSelfBadgeText}
               </span>
             )}
           </div>
@@ -499,60 +486,206 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
       {/* Player Header */}
       {renderBoardHeader(false)}
 
-      {/* 3 Primary Resources Cards */}
-      <div className="grid grid-cols-3 gap-2 mb-2.5">
-        {/* Money (Credits) */}
-        <div className="bg-slate-950/80 border border-yellow-950/70 rounded-lg p-2 flex flex-col">
-          <div className="flex items-center justify-between text-[10.5px] text-yellow-400 font-semibold">
-            <span className="flex items-center gap-1">
-              <Coins className="w-3 h-3 text-yellow-400" /> {l('MONEY', '信用点')}
-            </span>
-            <span
-              className={`text-[9.5px] font-mono ${
-                summary.netMoneyDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
-              }`}
+      {/* Mini Influence Disc Track & Mini Income Track */}
+      {(() => {
+        const maxDiscs = Math.max(13, player.influenceTrack.totalDiscs || 13);
+        const discSlots = Array.from({ length: maxDiscs }, (_, i) => maxDiscs - 1 - i);
+        const discsOnTrack = player.influenceTrack.discsOnTrack;
+        const currentUpkeep = summary.upkeep;
+
+        const moneyThreshold = Math.max(0, Math.min(11, player.population.money.cubesOnBoard));
+        const sciThreshold = Math.max(0, Math.min(11, player.population.science.cubesOnBoard));
+        const matThreshold = Math.max(0, Math.min(11, player.population.material.cubesOnBoard));
+
+        return (
+          <div className="mb-2.5 space-y-1.5 bg-slate-950/60 border border-slate-800/80 rounded-lg p-1.5">
+            {/* Row 1: Mini Influence Disc Track (Upkeep 0..30 left-to-right, discs cover from right to left) */}
+            <div
+              data-testid="playerboard-mini-disc-track"
+              onClick={onOpenPhysicalBoard}
+              className={`grid gap-[2px] items-start ${onOpenPhysicalBoard ? 'cursor-pointer' : ''}`}
+              style={{ gridTemplateColumns: `repeat(${maxDiscs}, minmax(0, 1fr))` }}
+              title={l(
+                `Influence Disc Track (${discsOnTrack}/${player.influenceTrack.totalDiscs} left, Upkeep: -${currentUpkeep}). Click to open full board (P).`,
+                `影响力圆片轨道（剩余 ${discsOnTrack}/${player.influenceTrack.totalDiscs}，当前维护费: -${currentUpkeep}）。点击打开完整面板 (P)。`
+              )}
             >
-              {summary.netMoneyDelta >= 0 ? `+${summary.netMoneyDelta}` : summary.netMoneyDelta}
+              {discSlots.map((slotIndex) => {
+                const isCovered = slotIndex < discsOnTrack;
+                const upkeepAtSlot = UPKEEP_TABLE[slotIndex] ?? 0;
+                const isCurrentUpkeepSlot = slotIndex === discsOnTrack;
+                const stepFromDiscEdge = discsOnTrack - slotIndex; // 1, 2, 3 for next covered discs
+                const isNextStepHint = isCovered && stepFromDiscEdge >= 1 && stepFromDiscEdge <= 3;
+                const stepDelta = Math.max(0, upkeepAtSlot - currentUpkeep);
+
+                return (
+                  <div
+                    key={`mini_disc_${slotIndex}`}
+                    className="flex flex-col items-center min-w-0"
+                    title={l(
+                      `Upkeep ${upkeepAtSlot}${isCovered ? ` (+${stepDelta} after ${stepFromDiscEdge} act)` : isCurrentUpkeepSlot ? ' (Current Upkeep)' : ''}`,
+                      `维护费 ${upkeepAtSlot}${isCovered ? `（再行动 ${stepFromDiscEdge} 次后 +${stepDelta}）` : isCurrentUpkeepSlot ? '（当前维护费）' : ''}`
+                    )}
+                  >
+                    <div
+                      className={`w-[18px] h-[18px] rounded-full border flex items-center justify-center text-[8px] font-mono leading-none tabular-nums transition-all ${
+                        isCurrentUpkeepSlot
+                          ? 'border-amber-400 bg-amber-950/60 text-amber-300 font-black ring-1 ring-amber-400/60'
+                          : isCovered
+                          ? 'border-cyan-500/70 bg-cyan-900/65 text-cyan-100 font-bold shadow-inner'
+                          : 'border-slate-700/80 bg-slate-950/70 text-slate-500'
+                      }`}
+                    >
+                      {upkeepAtSlot}
+                    </div>
+                    <div className="h-2.5 flex items-center justify-center">
+                      {isNextStepHint && (
+                        <span
+                          className={`text-[7.5px] font-mono leading-none font-bold ${
+                            stepDelta > 0 ? 'text-amber-300' : 'text-slate-500'
+                          }`}
+                        >
+                          +{stepDelta}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Row 2: Shared Mini Income Track (2..28) with Money / Science / Materials position markers */}
+            <div
+              data-testid="playerboard-mini-income-track"
+              onClick={onOpenPhysicalBoard}
+              className={`grid grid-cols-12 gap-[2px] items-start ${onOpenPhysicalBoard ? 'cursor-pointer' : ''}`}
+              title={l(
+                `Population Income Track — Money: +${summary.income.money} | Science: +${summary.income.science} | Materials: +${summary.income.materials}`,
+                `人口产出轨道 — 信用点: +${summary.income.money} | 科研: +${summary.income.science} | 材料: +${summary.income.materials}`
+              )}
+            >
+              {POPULATION_TRACK_SPACES.map((space) => {
+                const isMoneyActive = moneyThreshold === space.cubesOnBoardThreshold;
+                const isSciActive = sciThreshold === space.cubesOnBoardThreshold;
+                const isMatActive = matThreshold === space.cubesOnBoardThreshold;
+                const activeCount = (isMoneyActive ? 1 : 0) + (isSciActive ? 1 : 0) + (isMatActive ? 1 : 0);
+                const allCovered =
+                  moneyThreshold > space.cubesOnBoardThreshold &&
+                  sciThreshold > space.cubesOnBoardThreshold &&
+                  matThreshold > space.cubesOnBoardThreshold;
+
+                let cellClass = 'border-slate-700/80 bg-slate-900/90 text-slate-400';
+                if (activeCount > 1) {
+                  cellClass = 'border-slate-300 bg-slate-800 text-white font-black ring-1 ring-slate-300/40';
+                } else if (isMoneyActive) {
+                  cellClass = 'border-yellow-400/90 bg-yellow-950/60 text-yellow-200 font-black';
+                } else if (isSciActive) {
+                  cellClass = 'border-pink-400/90 bg-pink-950/60 text-pink-200 font-black';
+                } else if (isMatActive) {
+                  cellClass = 'border-orange-400/90 bg-orange-950/60 text-orange-200 font-black';
+                } else if (!allCovered) {
+                  cellClass = 'border-slate-800/70 bg-slate-950/40 text-slate-600';
+                }
+
+                return (
+                  <div key={`mini_inc_${space.slotIndex}`} className="flex flex-col items-center min-w-0">
+                    <div
+                      className={`w-full h-[18px] rounded-[3px] border flex items-center justify-center text-[8px] font-mono leading-none tabular-nums transition-all ${cellClass}`}
+                    >
+                      {space.value}
+                    </div>
+                    <div className="h-2 flex items-center justify-center gap-[1.5px] mt-[1.5px]">
+                      {isMoneyActive && (
+                        <span
+                          data-testid="mini-income-marker-money"
+                          className="w-[5px] h-[5px] rounded-[1px] bg-yellow-400 shadow-[0_0_4px_rgba(250,204,21,0.75)]"
+                          title={l(`Money Income: +${summary.income.money}`, `信用点收入: +${summary.income.money}`)}
+                        />
+                      )}
+                      {isSciActive && (
+                        <span
+                          data-testid="mini-income-marker-science"
+                          className="w-[5px] h-[5px] rounded-[1px] bg-pink-400 shadow-[0_0_4px_rgba(244,114,182,0.75)]"
+                          title={l(`Science Income: +${summary.income.science}`, `科研收入: +${summary.income.science}`)}
+                        />
+                      )}
+                      {isMatActive && (
+                        <span
+                          data-testid="mini-income-marker-material"
+                          className="w-[5px] h-[5px] rounded-[1px] bg-orange-400 shadow-[0_0_4px_rgba(251,146,60,0.75)]"
+                          title={l(`Materials Income: +${summary.income.materials}`, `材料收入: +${summary.income.materials}`)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 3 Primary Resources Cards */}
+      <div className="grid grid-cols-3 gap-1.5 mb-2.5">
+        {/* Money (Credits) */}
+        <div
+          data-testid="playerboard-econ-money"
+          className="bg-slate-950/80 border border-yellow-950/70 rounded-lg px-1.5 py-1.5 flex flex-col min-w-0"
+        >
+          <div className="flex items-center text-[10px] text-yellow-400 font-semibold">
+            <span className="flex items-center gap-1 truncate">
+              <Coins className="w-3 h-3 text-yellow-400 shrink-0" /> {l('MONEY', '信用点')}
             </span>
           </div>
-          <span className="text-lg font-bold text-yellow-300 font-display mt-0.5">
-            {player.resources.money}
-          </span>
-          <span className="text-[9px] text-slate-500 truncate">
-            {l('Inc:', '收入:')} +{summary.income.money} <span className="text-yellow-400 font-mono font-bold">(+{moneyForecast.next1Cube.delta})</span>
-          </span>
+          <div className="flex items-baseline gap-0.5 mt-1 whitespace-nowrap font-mono leading-none tabular-nums">
+            <span className="text-sm font-bold text-yellow-300 font-display">
+              {player.resources.money}
+            </span>
+            <span className="text-[10px] font-semibold tracking-tight text-slate-400">
+              (<span className="text-emerald-400">+{summary.income.money}</span>
+              <span className="text-rose-400">-{summary.upkeep}</span>)
+            </span>
+          </div>
         </div>
 
         {/* Science */}
-        <div className="bg-slate-950/80 border border-pink-950/50 rounded-lg p-2 flex flex-col">
-          <div className="flex items-center justify-between text-[10.5px] text-pink-400 font-semibold">
-            <span className="flex items-center gap-1">
-              <FlaskConical className="w-3 h-3 text-pink-400" /> {l('SCIENCE', '科研')}
+        <div
+          data-testid="playerboard-econ-science"
+          className="bg-slate-950/80 border border-pink-950/50 rounded-lg px-1.5 py-1.5 flex flex-col min-w-0"
+        >
+          <div className="flex items-center text-[10px] text-pink-400 font-semibold">
+            <span className="flex items-center gap-1 truncate">
+              <FlaskConical className="w-3 h-3 text-pink-400 shrink-0" /> {l('SCIENCE', '科研')}
             </span>
-            <span className="text-[9.5px] font-mono text-emerald-400">+{summary.income.science}</span>
           </div>
-          <span className="text-lg font-bold text-pink-300 font-display mt-0.5">
-            {player.resources.science}
-          </span>
-          <span className="text-[9px] text-slate-500 truncate">
-            {player.techTrack.researched.length} {l('Techs', '科技')} <span className="text-pink-400 font-mono font-bold">(+{sciForecast.next1Cube.delta})</span>
-          </span>
+          <div className="flex items-baseline gap-0.5 mt-1 whitespace-nowrap font-mono leading-none tabular-nums">
+            <span className="text-sm font-bold text-pink-300 font-display">
+              {player.resources.science}
+            </span>
+            <span className="text-[10px] font-semibold tracking-tight text-slate-400">
+              (<span className="text-emerald-400">+{summary.income.science}</span>)
+            </span>
+          </div>
         </div>
 
         {/* Materials */}
-        <div className="bg-slate-950/80 border border-amber-900/40 rounded-lg p-2 flex flex-col">
-          <div className="flex items-center justify-between text-[10.5px] text-amber-500 font-semibold">
-            <span className="flex items-center gap-1">
-              <Hammer className="w-3 h-3 text-amber-500" /> {l('MATERIALS', '材料')}
+        <div
+          data-testid="playerboard-econ-materials"
+          className="bg-slate-950/80 border border-amber-900/40 rounded-lg px-1.5 py-1.5 flex flex-col min-w-0"
+        >
+          <div className="flex items-center text-[10px] text-amber-500 font-semibold">
+            <span className="flex items-center gap-1 truncate">
+              <Hammer className="w-3 h-3 text-amber-500 shrink-0" /> {l('MATERIALS', '材料')}
             </span>
-            <span className="text-[9.5px] font-mono text-emerald-400">+{summary.income.materials}</span>
           </div>
-          <span className="text-lg font-bold text-amber-400 font-display mt-0.5">
-            {player.resources.materials}
-          </span>
-          <span className="text-[9px] text-slate-500 truncate">
-            {l('Fleet', '舰队')} <span className="text-amber-400 font-mono font-bold">(+{matForecast.next1Cube.delta})</span>
-          </span>
+          <div className="flex items-baseline gap-0.5 mt-1 whitespace-nowrap font-mono leading-none tabular-nums">
+            <span className="text-sm font-bold text-amber-400 font-display">
+              {player.resources.materials}
+            </span>
+            <span className="text-[10px] font-semibold tracking-tight text-slate-400">
+              (<span className="text-emerald-400">+{summary.income.materials}</span>)
+            </span>
+          </div>
         </div>
       </div>
 
@@ -715,21 +848,6 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
         </div>
       )}
 
-      {/* Traitor Tile Banner (for the player holding the Traitor Tile, right above Ambassadors panel) */}
-      {isSelfTraitor && (
-        <div
-          className="flex items-center justify-between gap-2 px-2 py-1 mb-2 rounded-lg bg-rose-950/70 border border-rose-600/80 text-[10.5px] text-rose-200 shadow-sm"
-          title={traitorSelfTooltip}
-        >
-          <span className="font-bold text-rose-300 shrink-0">
-            {l('🗡️ Traitor Tile', '🗡️ 背叛者板块')}
-          </span>
-          <span className="font-mono text-[9.5px] text-rose-200 truncate">
-            {l(`${traitorVpPenalty} VP • Diplomacy forbidden`, `${traitorVpPenalty} VP • 禁止外交`)}
-          </span>
-        </div>
-      )}
-
       {/* Ambassadors & Diplomatic Relations (including Minor Species) */}
       {(isDiplomacyEnabled || hasMinorSpeciesExpansion) && (() => {
         const renderResourceCubeIcon = (cubeType?: 'money' | 'science' | 'material', testIdPrefix?: string) => {
@@ -746,16 +864,27 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
         };
         return (
         <div className="bg-slate-950/60 rounded-lg border border-slate-800/80 p-2 mb-2">
-          <div className="flex items-center justify-between text-[10px] font-semibold text-slate-400 mb-1.5">
-            <span className="flex items-center gap-1 text-indigo-400">
-              <Handshake className="w-3.5 h-3.5 text-indigo-400" /> {l('Ambassadors', '大使')}
-            </span>
-            <span className="font-mono text-[9px] text-slate-400">
+          <div data-testid="ambassadors-header-row" className="flex items-center justify-between gap-1.5 text-[10px] font-semibold text-slate-400 mb-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="flex items-center gap-1 text-indigo-400 shrink-0">
+                <Handshake className="w-3.5 h-3.5 text-indigo-400" /> {l('Ambassadors', '大使')}
+              </span>
+              {isSelfTraitor && (
+                <span
+                  data-testid="playerboard-ambassador-traitor-badge"
+                  className="text-[9px] font-bold bg-rose-950/90 text-rose-300 border border-rose-600/80 px-1.5 py-0.2 rounded font-mono shrink-0"
+                  title={traitorSelfTooltip}
+                >
+                  {traitorSelfBadgeText}
+                </span>
+              )}
+            </div>
+            <span className="font-mono text-[9px] text-slate-400 shrink-0">
               {player.ambassadorTiles?.length || 0} / {player.faction.ambassadorSlots ?? 3} {l('Slots', '槽位')}
             </span>
           </div>
 
-          <div className="space-y-1">
+          <div data-testid="playerboard-ambassadors-pills" className="flex flex-wrap gap-1">
             {/* 1. Claimed Minor Species Ambassador Tiles */}
             {hasMinorSpeciesExpansion &&
               (player.ambassadorTiles || [])
@@ -770,31 +899,28 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                   return (
                     <div
                       key={ms.id}
-                      className="flex items-center justify-between px-2 py-1 rounded bg-emerald-950/50 border border-emerald-700/60 text-[10.5px] transition-colors"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-950/55 border border-emerald-700/60 text-[10px] transition-colors max-w-full"
                       title={l(
-                        `Minor Species Ambassador: ${ms.name} • ${ms.abilityDescription} • +${ms.vp} VP`,
-                        `次要物种大使：${msName} • ${msAbility} • +${ms.vp} VP`
+                        `Minor Species Ambassador: ${ms.name} (${msVpDesc}) • ${ms.abilityDescription} • +${ms.vp} VP`,
+                        `次要物种大使：${msName}（${msVpDesc}）• ${msAbility} • +${ms.vp} VP`
                       )}
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs">🌿</span>
-                        <span className="font-bold text-emerald-200 truncate">{msName}</span>
-                        <span className="text-[9px] text-emerald-400/80 truncate">({msVpDesc})</span>
-                      </div>
-                      <span className="font-mono text-[9.5px] text-emerald-300 font-bold flex items-center gap-1 shrink-0">
+                      <span className="text-[10px]">🌿</span>
+                      <span className="font-bold text-emerald-200 truncate max-w-[95px]">{msName}</span>
+                      <span className="font-mono text-[9.5px] text-emerald-300 font-bold inline-flex items-center gap-0.5 shrink-0">
                         {msCubeIconEl}
-                        <span>{l(`Allied (+${ms.vp}★)`, `已结盟 (+${ms.vp}★)`)}</span>
+                        <span>+{ms.vp}★</span>
                       </span>
                     </div>
                   );
                 })}
 
-            {/* 2. Player-to-Player Diplomatic Relations */}
+            {/* 2. Player-to-Player Diplomatic Relations (Compact Option A Pills: Allies & Eligible first, Ineligible reason in tooltip) */}
             {isDiplomacyEnabled &&
               allPlayers
                 .filter((other) => other.id !== player.id)
                 .map((other) => {
-                  const isAllied = player.ambassadorTiles?.includes(other.id);
+                  const isAllied = Boolean(player.ambassadorTiles?.includes(other.id));
                   const check = canExchangeAmbassadors(
                     { phase: gamePhase, traitorPlayerId, players: allPlayers, sectors, warpedUniverse: warpedUniverse ?? undefined },
                     player.id,
@@ -802,38 +928,46 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                   );
                   const canControlDiplomacy = isActive && gamePhase === 'ACTION_PHASE' && Boolean(onInitiateDiplomacy);
                   const isEligible = check.canExchange && canControlDiplomacy;
+                  const isReadonlyEligible = !canControlDiplomacy && check.canExchange;
+                  const isOtherTraitor = other.id === traitorPlayerId;
+                  const rank = isAllied ? 0 : isEligible ? 1 : isReadonlyEligible ? 2 : isOtherTraitor ? 3 : 4;
+                  return { other, isAllied, check, isEligible, isReadonlyEligible, isOtherTraitor, rank };
+                })
+                .sort((a, b) => a.rank - b.rank)
+                .map(({ other, isAllied, check, isEligible, isReadonlyEligible, isOtherTraitor }) => {
                   const cubeIconEl = renderResourceCubeIcon(player.ambassadorCubes?.[other.id], `ambassador-cube-${other.id}`) || <span>★</span>;
                   const otherFactionName = translateFactionName(other.faction.id, other.faction.name, language);
+                  const isCustomName =
+                    Boolean(other.name?.trim()) &&
+                    other.name.trim().toLowerCase() !== other.faction.name.trim().toLowerCase() &&
+                    other.name.trim().toLowerCase() !== getPlayerDisplayName(other, { short: true }).toLowerCase();
+                  const pillLabel = isCustomName
+                    ? getPlayerDisplayName(other, { short: true })
+                    : language === 'zh'
+                    ? otherFactionName
+                    : getPlayerDisplayName(other, { short: true });
+                  const fullIdentity = isCustomName ? `${other.name} (${otherFactionName})` : otherFactionName;
 
                   if (isAllied) {
                     return (
                       <div
                         key={other.id}
-                        className="flex items-center justify-between px-2 py-1 rounded bg-slate-950/90 border border-slate-900 text-slate-500 text-[10.5px] transition-colors"
+                        data-testid={`diplomacy-allied-pill-${other.id}`}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-950/35 border border-emerald-700/60 text-emerald-100 text-[10px] transition-colors max-w-full cursor-help"
                         title={l(
-                          `Allied with ${other.name} (${other.faction.name}) • +1 VP`,
-                          `已与 ${other.name} (${otherFactionName}) 结盟 • +1 VP`
+                          `Allied with ${fullIdentity} (+1 VP). Only broken if you end Move in a sector with their ship or disc.`,
+                          `已与 ${fullIdentity} 结盟 (+1 VP)。仅当你在其飞船或控制圆片所在星区结束移动时才会打破同盟。`
                         )}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0 opacity-40 shadow-sm"
-                            style={{ backgroundColor: other.color }}
-                          />
-                          <span className="font-medium text-slate-400 truncate">{other.name}</span>
-                          <span className="text-[9px] text-slate-600 truncate">({otherFactionName})</span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span
-                            className="font-mono text-[9.5px] text-slate-500 flex items-center gap-1 shrink-0"
-                            title={l(
-                              'Active diplomatic alliance (+1 VP). Only broken if you end a Move action in a sector with their ship or Influence Disc.',
-                              '已建立外交同盟（+1 VP）。只有当你在其飞船或控制圆片所在星区结束移动时才会打破同盟。'
-                            )}
-                          >
-                            <Handshake className="w-3 h-3 text-slate-600" /> {l('Allied', '已结盟')} {cubeIconEl} (+1★)
-                          </span>
-                        </div>
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: other.color }}
+                        />
+                        <span className="font-semibold text-slate-200 truncate max-w-[90px]">{pillLabel}</span>
+                        <span className="font-mono text-[9.5px] text-emerald-300 font-bold inline-flex items-center gap-0.5 shrink-0">
+                          {cubeIconEl}
+                          <span>+1★</span>
+                        </span>
                       </div>
                     );
                   }
@@ -844,154 +978,125 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                         key={other.id}
                         type="button"
                         onClick={() => onInitiateDiplomacy?.(other.id)}
-                        className="w-full flex items-center justify-between px-2 py-1 rounded bg-indigo-950/60 hover:bg-indigo-900/80 border border-indigo-500/70 text-indigo-200 hover:text-white text-[10.5px] font-medium transition cursor-pointer shadow-sm shadow-indigo-950/50 group"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-950/75 hover:bg-indigo-900 border border-indigo-500/80 text-indigo-100 hover:text-white text-[10px] font-semibold transition cursor-pointer shadow-sm shadow-indigo-950/50 group max-w-full"
                         title={l(
-                          `Click to exchange Ambassadors with ${other.name} (${other.faction.name}) • +1 VP each`,
-                          `点击与 ${other.name} (${otherFactionName}) 交换大使 • 双方各 +1 VP`
+                          `Click to exchange Ambassadors with ${fullIdentity} • +1 VP each`,
+                          `点击与 ${fullIdentity} 交换大使 • 双方各 +1 VP`
                         )}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm"
-                            style={{ backgroundColor: other.color }}
-                          />
-                          <span className="font-bold text-slate-100 truncate">{other.name}</span>
-                          <span className="text-[9px] text-indigo-300/80 truncate">({otherFactionName})</span>
-                        </div>
-                        <span className="px-1.5 py-0.5 rounded bg-indigo-600 group-hover:bg-indigo-500 text-white font-bold text-[9px] uppercase tracking-wider flex items-center gap-1 shrink-0 transition-colors">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: other.color }}
+                        />
+                        <span className="font-bold text-slate-100 truncate max-w-[90px]">{pillLabel}</span>
+                        <span className="text-[9px] text-indigo-300 group-hover:text-white font-bold inline-flex items-center gap-0.5 shrink-0">
                           <Handshake className="w-2.5 h-2.5" /> {l('Exchange', '交换')}
                         </span>
                       </button>
                     );
                   }
 
-                  if (!canControlDiplomacy && check.canExchange) {
+                  if (isReadonlyEligible) {
                     return (
                       <div
                         key={other.id}
                         data-testid={`diplomacy-readonly-eligible-${other.id}`}
-                        className="flex items-center justify-between px-2 py-1 rounded bg-slate-950/60 border border-slate-800/80 text-slate-400 text-[10.5px] cursor-default"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-900/75 border border-slate-700/80 text-slate-300 text-[10px] cursor-default max-w-full"
                         title={l(
-                          `Diplomatic connection available with ${other.name} (switch to active player's turn to exchange)`,
-                          `与 ${other.name} 外交连通（需切换至当前行动玩家回合方可交换）`
+                          `Diplomatic connection available with ${fullIdentity} (switch to active player's turn to exchange)`,
+                          `与 ${fullIdentity} 外交连通（需切换至当前行动玩家回合方可交换）`
                         )}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0 opacity-75"
-                            style={{ backgroundColor: other.color }}
-                          />
-                          <span className="truncate text-slate-300">{other.name}</span>
-                          <span className="text-[9px] text-slate-500 truncate">({otherFactionName})</span>
-                        </div>
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0 opacity-80"
+                          style={{ backgroundColor: other.color }}
+                        />
+                        <span className="truncate max-w-[90px]">{pillLabel}</span>
                         <span className="text-[9px] text-slate-400 font-mono shrink-0">
-                          {l('Connected', '已连通')}
+                          · {l('Connected', '已连通')}
                         </span>
                       </div>
                     );
                   }
 
-                  const isOtherTraitor = other.id === traitorPlayerId;
                   const otherTraitorPenalty = getTraitorTilePenalty(other);
                   const localizedReason = check.reason ? translateDiplomacyReason(check.reason, language) : '';
                   return (
                     <div
                       key={other.id}
-                      className={`flex items-center justify-between px-2 py-1 rounded border text-[10.5px] cursor-not-allowed ${
+                      data-testid={
                         isOtherTraitor
-                          ? 'bg-rose-950/40 border-rose-800/70 text-rose-200 opacity-90'
-                          : 'bg-slate-950/40 border-slate-900/60 text-slate-600 opacity-60'
+                          ? `diplomacy-traitor-pill-${other.id}`
+                          : `diplomacy-ineligible-pill-${other.id}`
+                      }
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] max-w-full ${
+                        isOtherTraitor
+                          ? 'bg-rose-950/45 border-rose-800/70 text-rose-200 cursor-not-allowed'
+                          : 'bg-slate-950/50 border-slate-800/80 text-slate-500 opacity-70 cursor-help'
                       }`}
-                      title={localizedReason || l('Not eligible for diplomacy', '暂不可外交')}
+                      title={
+                        localizedReason
+                          ? `${fullIdentity}: ${localizedReason}`
+                          : l(`${fullIdentity}: Not eligible for diplomacy`, `${fullIdentity}：暂不可外交`)
+                      }
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${isOtherTraitor ? 'opacity-80' : 'opacity-30'}`}
-                          style={{ backgroundColor: other.color }}
-                        />
-                        <span className="truncate">{other.name}</span>
-                        <span className={`text-[9px] truncate ${isOtherTraitor ? 'text-rose-300/80' : 'text-slate-700'}`}>({otherFactionName})</span>
-                      </div>
-                      {isOtherTraitor ? (
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${isOtherTraitor ? 'opacity-85' : 'opacity-40'}`}
+                        style={{ backgroundColor: other.color }}
+                      />
+                      <span className="truncate max-w-[95px]">{pillLabel}</span>
+                      {isOtherTraitor && (
                         <span className="text-[9px] font-bold text-rose-300 shrink-0 font-mono">
                           {l(`🗡️ Traitor (${otherTraitorPenalty})`, `🗡️ 背叛者 (${otherTraitorPenalty})`)}
-                        </span>
-                      ) : (
-                        <span className="text-[9px] text-slate-600 truncate max-w-[130px] font-mono">
-                          {localizedReason
-                            ? (localizedReason.length > 22 ? `${localizedReason.slice(0, 20)}…` : localizedReason)
-                            : l('Ineligible', '不可交换')}
                         </span>
                       )}
                     </div>
                   );
                 })}
-
-            {/* 3. Minor Species Expansion Contacts Button / Status */}
-            {hasMinorSpeciesExpansion && (
-              <div
-                className={`flex items-center justify-between text-[10px] ${
-                  isDiplomacyEnabled || (player.ambassadorTiles || []).some((id) => id.startsWith('minor_species_'))
-                    ? 'pt-1.5 border-t border-slate-800/80 mt-1'
-                    : ''
-                }`}
-              >
-                <div className="flex items-center gap-1 text-slate-400">
-                  <span className="text-xs">🌿</span>
-                  <span>{l('Minor Species:', '次要物种:')}</span>
-                  <span className="text-emerald-300 font-bold font-mono">
-                    {minorSpeciesSupply?.length ?? 0} {l('in Galaxy', '在银河中')}
-                  </span>
-                </div>
-                {onOpenMinorSpecies && (
-                  <button
-                    type="button"
-                    onClick={onOpenMinorSpecies}
-                    className="px-2 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-600/60 text-emerald-300 hover:text-white text-[9.5px] font-bold transition flex items-center gap-1 cursor-pointer"
-                    title={l('Open Minor Species window to view abilities or form diplomatic relations', '打开次要物种窗口查看能力或建立外交关系')}
-                  >
-                    <span>{l('View & Ally', '查看与结盟')}</span>
-                    <span className="text-[10px]">➔</span>
-                  </button>
-                )}
-              </div>
-            )}
           </div>
+
+          {/* 3. Minor Species Expansion Contacts Button / Status */}
+          {hasMinorSpeciesExpansion && (
+            <div
+              className={`flex items-center justify-between text-[10px] ${
+                isDiplomacyEnabled || (player.ambassadorTiles || []).some((id) => id.startsWith('minor_species_'))
+                  ? 'pt-1.5 border-t border-slate-800/80 mt-1.5'
+                  : ''
+              }`}
+            >
+              <div className="flex items-center gap-1 text-slate-400">
+                <span className="text-xs">🌿</span>
+                <span>{l('Minor Species:', '次要物种:')}</span>
+                <span className="text-emerald-300 font-bold font-mono">
+                  {minorSpeciesSupply?.length ?? 0} {l('in Galaxy', '在银河中')}
+                </span>
+              </div>
+              {onOpenMinorSpecies && (
+                <button
+                  type="button"
+                  onClick={onOpenMinorSpecies}
+                  className="px-2 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-600/60 text-emerald-300 hover:text-white text-[9.5px] font-bold transition flex items-center gap-1 cursor-pointer"
+                  title={l('Open Minor Species window to view abilities or form diplomatic relations', '打开次要物种窗口查看能力或建立外交关系')}
+                >
+                  <span>{l('View & Ally', '查看与结盟')}</span>
+                  <span className="text-[10px]">➔</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
         );
       })()}
 
-      {/* Action Upkeep Forecast Strip */}
-      <div
-        onClick={onOpenPhysicalBoard}
-        className="bg-slate-950/60 hover:bg-slate-950 border border-slate-800 hover:border-cyan-500/50 rounded-lg p-1.5 transition-all cursor-pointer group mb-2"
-        title={l('Click to view full Physical Board & Upkeep Forecaster (P)', '点击查看完整实体面板与维护费预测 (P)')}
-      >
-        <div className="flex items-center justify-between text-[9.5px] font-semibold text-slate-400 mb-1">
-          <span className="flex items-center gap-1 text-amber-400 group-hover:text-amber-300">
-            <Zap className="w-2.5 h-2.5 text-amber-400" /> {l('Upkeep Forecast', '维护费预测')}
-          </span>
-          <span className="text-[8.5px] text-cyan-400 font-mono group-hover:underline">
-            {l('Board (P) →', '实体面板 (P) →')}
-          </span>
+      {!(isDiplomacyEnabled || hasMinorSpeciesExpansion) && isSelfTraitor && (
+        <div
+          data-testid="playerboard-ambassador-traitor-badge"
+          className="inline-flex items-center px-2 py-0.5 mb-2 rounded bg-rose-950/90 text-rose-300 border border-rose-600/80 text-[9.5px] font-bold font-mono"
+          title={traitorSelfTooltip}
+        >
+          {traitorSelfBadgeText}
         </div>
-        <div className="grid grid-cols-2 gap-1 text-[10.5px] font-mono">
-          <div className="bg-slate-900/90 rounded px-1.5 py-0.5 border border-slate-800 flex items-center justify-between">
-            <span className="text-slate-400 text-[9px]">{l('+1 Act:', '+1 行动:')}</span>
-            <span className="font-bold text-amber-300">
-              -{forecast.after1Action.upkeep}{' '}
-              <span className="text-[8.5px] text-rose-400">(+{forecast.after1Action.costIncrease})</span>
-            </span>
-          </div>
-          <div className="bg-slate-900/90 rounded px-1.5 py-0.5 border border-slate-800 flex items-center justify-between">
-            <span className="text-slate-400 text-[9px]">{l('+2 Act:', '+2 行动:')}</span>
-            <span className="font-bold text-rose-300">
-              -{forecast.after2Actions.upkeep}{' '}
-              <span className="text-[8.5px] text-rose-400">(+{forecast.after2Actions.costIncrease})</span>
-            </span>
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Collapsible Secondary Drawers: Fleet Supply & Researched Techs */}
       <div className="space-y-1.5">

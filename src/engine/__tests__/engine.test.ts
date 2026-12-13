@@ -27638,7 +27638,7 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(viewingTerranWithOrionTraitor).not.toContain('🗡️ Traitor Tile');
       expect(viewingTerranWithOrionTraitor).toContain('🗡️ Traitor (-2)');
 
-      // 2. Orion holds Traitor Tile, viewed from Orion's own top-left PlayerBoard -> displays Traitor Tile banner + badge
+      // 2. Orion holds Traitor Tile, viewed from Orion's own top-left PlayerBoard -> displays Traitor badge inside Ambassadors top row (no separate banner or header-row badge)
       const viewingOrionTraitorSelf = renderToString(
         React.createElement(PlayerBoard, {
           player: orion,
@@ -27651,17 +27651,17 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           onOpenTrade: () => {},
         })
       );
-      expect(viewingOrionTraitorSelf).toContain('🗡️ Traitor Tile');
+      expect(viewingOrionTraitorSelf).toContain('data-testid="playerboard-ambassador-traitor-badge"');
       expect(viewingOrionTraitorSelf).toContain('🗡️ Traitor (-2)');
-      expect(viewingOrionTraitorSelf).toContain('-2 VP • Diplomacy forbidden');
-      expect(viewingOrionTraitorSelf.indexOf('🗡️ Traitor Tile')).toBeLessThan(
-        viewingOrionTraitorSelf.indexOf('Ambassadors')
+      expect(viewingOrionTraitorSelf).not.toContain('🗡️ Traitor Tile');
+      expect(viewingOrionTraitorSelf.indexOf('Ambassadors')).toBeLessThan(
+        viewingOrionTraitorSelf.indexOf('data-testid="playerboard-ambassador-traitor-badge"')
       );
-      expect(viewingOrionTraitorSelf.indexOf('MONEY')).toBeLessThan(
-        viewingOrionTraitorSelf.indexOf('🗡️ Traitor Tile')
+      expect(viewingOrionTraitorSelf.indexOf('data-testid="playerboard-ambassador-traitor-badge"')).toBeLessThan(
+        viewingOrionTraitorSelf.indexOf('Slots')
       );
 
-      // 3. Rho Indi Syndicate holds Traitor Tile -> Ambassadors reminder & Rho Indi banner show (0) / 0 VP penalty
+      // 3. Rho Indi Syndicate holds Traitor Tile -> Ambassadors reminder & Rho Indi Ambassador-header badge show (0)
       const viewingTerranWithRhoTraitor = renderToString(
         React.createElement(PlayerBoard, {
           player: terran,
@@ -27674,7 +27674,7 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           onOpenTrade: () => {},
         })
       );
-      expect(viewingTerranWithRhoTraitor).not.toContain('🗡️ Traitor Tile');
+      expect(viewingTerranWithRhoTraitor).not.toContain('data-testid="playerboard-ambassador-traitor-badge"');
       expect(viewingTerranWithRhoTraitor).toContain('🗡️ Traitor (0)');
 
       const viewingRhoTraitorSelf = renderToString(
@@ -27689,9 +27689,8 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           onOpenTrade: () => {},
         })
       );
-      expect(viewingRhoTraitorSelf).toContain('🗡️ Traitor Tile');
+      expect(viewingRhoTraitorSelf).toContain('data-testid="playerboard-ambassador-traitor-badge"');
       expect(viewingRhoTraitorSelf).toContain('🗡️ Traitor (0)');
-      expect(viewingRhoTraitorSelf).toContain('0 VP • Diplomacy forbidden');
 
       // 4. Header player pill highlights traitor with dagger
       game.traitorPlayerId = orion.id;
@@ -42271,6 +42270,180 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(enDesc).not.toContain('1 VP');
       expect(zhDesc).not.toContain('1 VP');
       expect(zhDesc).toContain('轨道站');
+    });
+
+    it('382. renders optimized PlayerBoard with mini-disc & mini-income tracks, compact single-line resource formulas, traitor badge in Ambassadors header, and no Upkeep Forecast', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { PlayerBoard } = await import('../../components/dashboard/PlayerBoard');
+
+      const game = createInitialGame(4, ['terran_federation', 'orion_hegemony', 'planta', 'mechanema']);
+      const p1 = game.players[0]!;
+      // Set exact state matching sketch:
+      // discsOnTrack = 9 -> current upkeep = 2, next covered discs are 3 (+1), 5 (+3), 7 (+5)
+      p1.influenceTrack.discsOnTrack = 9;
+      // population: Money = 10 (6 cubes), Science = 8 (7 cubes), Materials = 6 (8 cubes)
+      p1.population.money.cubesOnBoard = 6;
+      p1.population.science.cubesOnBoard = 7;
+      p1.population.material.cubesOnBoard = 8;
+      p1.resources = { money: 13, science: 15, materials: 23 };
+
+      const html = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(PlayerBoard, {
+            player: p1,
+            isActive: true,
+            sectors: game.sectors,
+            allPlayers: game.players,
+            traitorPlayerId: p1.id,
+            onOpenBlueprints: () => {},
+            onOpenTechMarket: () => {},
+            onOpenTrade: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+
+      // 1. Mini-disc track & mini-income track exist above economic cards and show next-step deltas (+1, +3, +5) + markers
+      expect(html).toContain('data-testid="playerboard-mini-disc-track"');
+      expect(html).toContain('data-testid="playerboard-mini-income-track"');
+      expect(html).toContain('+1');
+      expect(html).toContain('+3');
+      expect(html).toContain('+5');
+      expect(html).toContain('data-testid="mini-income-marker-money"');
+      expect(html).toContain('data-testid="mini-income-marker-science"');
+      expect(html).toContain('data-testid="mini-income-marker-material"');
+      expect(html.indexOf('data-testid="playerboard-mini-disc-track"')).toBeLessThan(
+        html.indexOf('data-testid="playerboard-mini-income-track"')
+      );
+      expect(html.indexOf('data-testid="playerboard-mini-income-track"')).toBeLessThan(
+        html.indexOf('data-testid="playerboard-econ-money"')
+      );
+
+      // 2. Compact economic boxes: Money shows <current> (+<income>-<upkeep>), Science/Mat show <current> (+<income>), no bottom row
+      const moneyBox = html.slice(
+        html.indexOf('data-testid="playerboard-econ-money"'),
+        html.indexOf('data-testid="playerboard-econ-science"')
+      );
+      const sciBox = html.slice(
+        html.indexOf('data-testid="playerboard-econ-science"'),
+        html.indexOf('data-testid="playerboard-econ-materials"')
+      );
+      const matBox = html.slice(
+        html.indexOf('data-testid="playerboard-econ-materials"'),
+        html.indexOf('data-testid="playerboard-econ-materials"') + 1500
+      );
+      expect(moneyBox).toContain('>13<');
+      expect(moneyBox).toContain('+10</span><span class="text-rose-400">-2</span>)');
+      expect(sciBox).toContain('>15<');
+      expect(sciBox).toContain('+8</span>)');
+      expect(matBox).toContain('>23<');
+      expect(matBox).toContain('+6</span>)');
+      expect(html).not.toContain('Inc:');
+
+      // 3. Traitor badge in Ambassadors header only (not top header or separate Traitor Tile banner)
+      const headerRow1 = html.slice(
+        html.indexOf('data-testid="playerboard-header-row-1"'),
+        html.indexOf('data-testid="playerboard-header-row-2"')
+      );
+      expect(headerRow1).not.toContain('Traitor');
+      expect(html).not.toContain('🗡️ Traitor Tile');
+      expect(html).toContain('data-testid="playerboard-ambassador-traitor-badge"');
+
+      // 4. Upkeep Forecast completely removed
+      expect(html).not.toContain('Upkeep Forecast');
+      expect(html).not.toContain('+1 Act:');
+      expect(html).not.toContain('+2 Act:');
+    });
+
+    it('383. renders Ambassadors panel as compact Option A faction pills without duplicated names or inline truncated failure text', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { PlayerBoard } = await import('../../components/dashboard/PlayerBoard');
+
+      const game = createInitialGame(5, [
+        'terran_federation',
+        'orion_hegemony',
+        'mechanema',
+        'hydran_progress',
+        'planta',
+      ]);
+      game.phase = 'ACTION_PHASE';
+      const terran = game.players[0]!;
+      const orion = game.players[1]!;
+      const mechanema = game.players[2]!;
+      const hydran = game.players[3]!;
+      const planta = game.players[4]!;
+
+      // Planta is allied (+1★ with science cube); Orion is connected/eligible; Mechanema holds Traitor; Hydran is ineligible
+      terran.ambassadorTiles = [planta.id];
+      terran.ambassadorCubes = { [planta.id]: 'science' };
+      const terranHome = game.sectors.find((s) => s.discOwner === terran.id)!;
+      const orionHome = game.sectors.find((s) => s.discOwner === orion.id)!;
+      terranHome.coord = { q: 1, r: 0 };
+      orionHome.coord = { q: 2, r: 0 };
+      terranHome.wormholes = [true, true, true, true, true, true];
+      orionHome.wormholes = [true, true, true, true, true, true];
+
+      const html = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(PlayerBoard, {
+            player: terran,
+            isActive: true,
+            sectors: game.sectors,
+            allPlayers: game.players,
+            traitorPlayerId: mechanema.id,
+            gamePhase: game.phase,
+            onInitiateDiplomacy: () => {},
+            onOpenBlueprints: () => {},
+            onOpenTechMarket: () => {},
+            onOpenTrade: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+
+      const pillsArea = html.slice(html.indexOf('data-testid="playerboard-ambassadors-pills"'));
+      expect(pillsArea).toContain(`data-testid="diplomacy-allied-pill-${planta.id}"`);
+      expect(pillsArea).toContain('Exchange');
+      expect(pillsArea).toContain(`data-testid="diplomacy-traitor-pill-${mechanema.id}"`);
+      expect(pillsArea).toContain(`data-testid="diplomacy-ineligible-pill-${hydran.id}"`);
+
+      // Allied comes before Exchange, which comes before Traitor, which comes before Ineligible
+      expect(pillsArea.indexOf(`diplomacy-allied-pill-${planta.id}`)).toBeLessThan(pillsArea.indexOf('Exchange'));
+      expect(pillsArea.indexOf('Exchange')).toBeLessThan(pillsArea.indexOf(`diplomacy-traitor-pill-${mechanema.id}`));
+      expect(pillsArea.indexOf(`diplomacy-traitor-pill-${mechanema.id}`)).toBeLessThan(pillsArea.indexOf(`diplomacy-ineligible-pill-${hydran.id}`));
+
+      // No duplicated "Planta (Planta)" and no inline truncated reason text inside pill body (reason lives in title tooltip)
+      expect(pillsArea).not.toContain('(Planta)');
+      expect(pillsArea).not.toContain('…');
+      expect(pillsArea).toContain('title="Hydran Progress:');
+
+      // Chinese rendering translates faction names cleanly inside pills
+      const zhHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(PlayerBoard, {
+            player: terran,
+            isActive: true,
+            sectors: game.sectors,
+            allPlayers: game.players,
+            traitorPlayerId: mechanema.id,
+            gamePhase: game.phase,
+            onInitiateDiplomacy: () => {},
+            onOpenBlueprints: () => {},
+            onOpenTechMarket: () => {},
+            onOpenTrade: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      expect(zhHtml).toContain('机械种族');
+      expect(zhHtml).toContain('植物种族');
     });
   });
 });
