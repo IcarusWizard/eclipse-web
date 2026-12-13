@@ -33,7 +33,7 @@ import { calculateBlueprintStats } from './engine/rules/shipValidation';
 import { getRingFromCoord, findLegalExploreRotation, findNextLegalExploreRotation, findPreviousLegalExploreRotation, areCoordsEqual } from './engine/rules/hexMath';
 import { buildCombatUnitsForSector, getSectorDefenderOwnerId, sortUnitsByInitiative, getCombatShipTypeGroups, getActiveCombatGroup, getPendingSpiralShiftPlayerId, getPendingTechnoMagicPlayerId, getPendingDivineInspirationPlayerId } from './engine/rules/combatEngine';
 import type { NeutralShipSelectionConfig } from './engine/rules/neutralShips';
-import { X, Sparkles, Coins, Rocket, CheckCircle2, Check, AlertTriangle } from 'lucide-react';
+import { X, Sparkles, Coins, Rocket, CheckCircle2, Check, AlertTriangle, Zap } from 'lucide-react';
 
 // UI Components
 import { Header } from './components/layout/Header';
@@ -77,6 +77,7 @@ import { LobbyView } from './components/lobby/LobbyView';
 import { TableWaitingRoom } from './components/lobby/TableWaitingRoom';
 import { UserLoginModal } from './components/auth/UserLoginModal';
 import { GalacticGalleryModal } from './components/gallery/GalacticGalleryModal';
+import { FactionSheetModal } from './components/common/FactionSheetModal';
 import { CombatSimulatorModal } from './components/simulator/CombatSimulatorModal';
 import { GameReplayModal } from './components/replay/GameReplayModal';
 import { BugReportModal } from './components/feedback/BugReportModal';
@@ -185,6 +186,7 @@ const AppContent: React.FC = () => {
 
   // Modal visibility states
   const [isGalleryOpen, setIsGalleryOpen] = useState<boolean>(false);
+  const [isFactionSheetOpen, setIsFactionSheetOpen] = useState<boolean>(false);
   const [isCombatSimulatorOpen, setIsCombatSimulatorOpen] = useState<boolean>(false);
   const [isExploreMode, setIsExploreMode] = useState<boolean>(false);
   const [useMidasTouchExplore, setUseMidasTouchExplore] = useState<boolean>(false);
@@ -730,11 +732,91 @@ const AppContent: React.FC = () => {
     return false;
   };
 
-  const priorityActorId = inGame && state.isLocalGame ? getPriorityActorId(state) : null;
-  const botPriorityPlayer = priorityActorId
-    ? state.players.find((p) => p.id === priorityActorId && p.isBot && !p.isEliminated) || null
-    : null;
+  const currentPriorityActorId = inGame ? getPriorityActorId(state) : null;
+  const botPriorityPlayer =
+    inGame && state.isLocalGame && currentPriorityActorId
+      ? state.players.find((p) => p.id === currentPriorityActorId && p.isBot && !p.isEliminated) || null
+      : null;
   const isBotActing = Boolean(inGame && state.isLocalGame && botPriorityPlayer);
+
+  const isHostileInvasionBannerVisible = Boolean(
+    state.phase === 'ACTION_PHASE' &&
+      !isSpectator &&
+      !isBotActing &&
+      (currentSeat === 'all' ||
+        (typeof currentSeat === 'number' && state.activePlayerIndex === currentSeat)) &&
+      activePlayer.hasPassed &&
+      !activePlayer.forceAutoPassReactions &&
+      isPlayerInvaded(state, activePlayer.id)
+  );
+
+  const humanTurnReminder = React.useMemo(() => {
+    if (!inGame || isSpectator || isBotActing || state.phase === 'GAME_OVER' || state.phase === 'CLEANUP_PHASE') {
+      return null;
+    }
+    const actor = currentPriorityActorId
+      ? state.players.find((p) => p.id === currentPriorityActorId && !p.isBot && !p.isEliminated) || null
+      : null;
+    if (!actor) return null;
+    if (typeof currentSeat === 'number' && state.players[currentSeat]?.id !== actor.id) {
+      return null;
+    }
+
+    let hintEn = 'Choose Your Action';
+    let hintZh = '请选择你的行动';
+    if (state.pendingActionConfirmation) {
+      hintEn = 'Confirm or Revert Action';
+      hintZh = '请确认或撤销行动';
+    } else if (state.activeCombat || state.pendingCombatConquest || state.pendingReputationDraw) {
+      hintEn = 'Combat Decision';
+      hintZh = '战斗结算决策';
+    } else if (state.pendingDiscovery || state.pendingExplore || state.pendingExploreControl) {
+      hintEn = 'Exploration Decision';
+      hintZh = '探索结算决策';
+    } else if (state.pendingDiplomacyProposal || (state.pendingAmbassadorCubeReturns?.length ?? 0) > 0) {
+      hintEn = 'Diplomacy Decision';
+      hintZh = '外交互动决策';
+    } else if (state.phase === 'UPKEEP_PHASE') {
+      hintEn = 'Pre-Upkeep Colonization';
+      hintZh = '维护前殖民 / 确认就绪';
+    } else if (state.phase === 'DRAFT_PHASE') {
+      hintEn = 'Draft Your Faction';
+      hintZh = '请选择势力种族';
+    } else if (actor.hasPassed) {
+      hintEn = 'Reaction Turn';
+      hintZh = '反应回合';
+    }
+    return { player: actor, hintEn, hintZh };
+  }, [
+    inGame,
+    isSpectator,
+    isBotActing,
+    state.phase,
+    state.players,
+    currentPriorityActorId,
+    currentSeat,
+    state.pendingActionConfirmation,
+    state.activeCombat,
+    state.pendingCombatConquest,
+    state.pendingReputationDraw,
+    state.pendingDiscovery,
+    state.pendingExplore,
+    state.pendingExploreControl,
+    state.pendingDiplomacyProposal,
+    state.pendingAmbassadorCubeReturns,
+  ]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (inGame && humanTurnReminder) {
+      document.title =
+        language === 'zh'
+          ? '⚡ 轮到你了 — 星蚀：第二黎明'
+          : '⚡ YOUR TURN — Eclipse: Second Dawn';
+    } else {
+      document.title = 'Eclipse: Second Dawn';
+    }
+  }, [inGame, humanTurnReminder, language]);
 
   // Local Game AI Runner (Easy / Normal / Hard Heuristic Bot)
   useEffect(() => {
@@ -4688,6 +4770,12 @@ const AppContent: React.FC = () => {
                 : 0
             }
             onOpenCombatSimulator={() => setIsCombatSimulatorOpen(true)}
+            onOpenFactionSheet={
+              (viewedPlayer.faction.id as string) !== 'drafting'
+                ? () => setIsFactionSheetOpen(true)
+                : undefined
+            }
+            onOpenGallery={() => setIsGalleryOpen(true)}
             onConvertColonyShip={!isActionsLocked && canActForPlayer(viewedPlayer.id) ? handleConvertColonyShip : undefined}
             hideOpponentReputation={hideOpponentReputation}
             allPlayers={state.players}
@@ -5775,6 +5863,12 @@ const AppContent: React.FC = () => {
         onClose={() => setIsGalleryOpen(false)}
       />
 
+      <FactionSheetModal
+        isOpen={isFactionSheetOpen}
+        faction={viewedPlayer.faction}
+        onClose={() => setIsFactionSheetOpen(false)}
+      />
+
       {isCombatSimulatorOpen && (
         <CombatSimulatorModal
           isOpen={isCombatSimulatorOpen}
@@ -6034,6 +6128,30 @@ const AppContent: React.FC = () => {
             />
           );
         })()}
+
+      {/* Promoted Floating Your Turn Reminder Banner */}
+      {humanTurnReminder && !isHostileInvasionBannerVisible && (
+        <div
+          data-testid="your-turn-banner"
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-40 px-4 py-1.5 rounded-full bg-gradient-to-r from-emerald-950/95 via-slate-900/95 to-emerald-950/95 border-2 border-emerald-400/90 text-emerald-100 shadow-[0_0_24px_rgba(16,185,129,0.4)] text-xs font-bold flex items-center gap-2 pointer-events-none max-w-[calc(100vw-24px)]"
+        >
+          <span
+            className="w-2.5 h-2.5 rounded-full shrink-0 ring-2 ring-emerald-300/60 animate-ping"
+            style={{ backgroundColor: humanTurnReminder.player.color }}
+          />
+          <Zap className="w-3.5 h-3.5 text-emerald-300 fill-current shrink-0" />
+          <span className="font-black uppercase tracking-wider text-emerald-200 whitespace-nowrap">
+            {l('Your Turn', '轮到你了')}
+          </span>
+          <span className="text-slate-400">·</span>
+          <span className="font-bold text-white truncate max-w-[140px] sm:max-w-[200px]">
+            {getPlayerDisplayName(humanTurnReminder.player, { short: true })}
+          </span>
+          <span className="hidden sm:inline text-[11px] font-medium text-emerald-300/90 whitespace-nowrap">
+            — {l(humanTurnReminder.hintEn, humanTurnReminder.hintZh)}
+          </span>
+        </div>
+      )}
 
       {/* Local AI Turn Indicator Banner */}
       {isBotActing && botPriorityPlayer && (

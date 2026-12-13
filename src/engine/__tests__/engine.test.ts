@@ -40850,6 +40850,160 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(lobbySrc).toContain('launchError');
       expect(lobbySrc).toContain('resolveFactionRoster');
     });
+
+    it('367. renders Galactic Gallery and Faction Sheet quick-action icons in top-left PlayerBoard and renders FactionSheetModal in-game', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { PlayerBoard } = await import('../../components/dashboard/PlayerBoard');
+      const { FactionSheetModal } = await import('../../components/common/FactionSheetModal');
+      const fs = await import('fs');
+      const path = await import('path');
+
+      const game = createInitialGame(2, ['enlightened_of_lyra', 'orion_hegemony']);
+      const lyra = game.players[0]!;
+
+      const pbHtml = renderToString(
+        React.createElement(PlayerBoard, {
+          player: lyra,
+          isActive: true,
+          sectors: game.sectors,
+          allPlayers: game.players,
+          onOpenBlueprints: () => {},
+          onOpenTechMarket: () => {},
+          onOpenTrade: () => {},
+          onOpenFactionSheet: () => {},
+          onOpenGallery: () => {},
+        })
+      );
+      expect(pbHtml).toContain('data-testid="playerboard-faction-sheet-btn"');
+      expect(pbHtml).toContain('data-testid="playerboard-gallery-btn"');
+      expect(pbHtml).toContain('Enlightened of Lyra Faction Sheet (Special Abilities)');
+      expect(pbHtml).toContain('Galactic Gallery (Compendium &amp; Reference)');
+
+      // During drafting, faction sheet button is omitted while gallery remains accessible
+      const draftingPlayer = {
+        ...lyra,
+        faction: { ...lyra.faction, id: 'drafting' as any },
+      };
+      const pbDraftHtml = renderToString(
+        React.createElement(PlayerBoard, {
+          player: draftingPlayer,
+          isActive: true,
+          sectors: game.sectors,
+          allPlayers: game.players,
+          onOpenBlueprints: () => {},
+          onOpenTechMarket: () => {},
+          onOpenTrade: () => {},
+          onOpenFactionSheet: () => {},
+          onOpenGallery: () => {},
+        })
+      );
+      expect(pbDraftHtml).not.toContain('data-testid="playerboard-faction-sheet-btn"');
+      expect(pbDraftHtml).toContain('data-testid="playerboard-gallery-btn"');
+
+      // FactionSheetModal renders FactionSheetCard when open and nothing when closed
+      const modalOpenHtml = renderToString(
+        React.createElement(FactionSheetModal, {
+          isOpen: true,
+          faction: lyra.faction,
+          onClose: () => {},
+        })
+      );
+      expect(modalOpenHtml).toContain('data-testid="faction-sheet-modal"');
+      expect(modalOpenHtml).toContain('data-testid="faction-sheet-enlightened_of_lyra"');
+      expect(modalOpenHtml).toContain('Faction Sheet &amp; Special Abilities');
+
+      const modalClosedHtml = renderToString(
+        React.createElement(FactionSheetModal, {
+          isOpen: false,
+          faction: lyra.faction,
+          onClose: () => {},
+        })
+      );
+      expect(modalClosedHtml).toBe('');
+
+      const appSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf-8');
+      expect(appSrc).toContain('onOpenFactionSheet={');
+      expect(appSrc).toContain('onOpenGallery={() => setIsGalleryOpen(true)}');
+      expect(appSrc).toContain('<FactionSheetModal');
+    });
+
+    it('368. displays prominent Your Turn indicators across Header, ActionBar, floating top banner, and document title', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { Header } = await import('../../components/layout/Header');
+      const { ActionBar } = await import('../../components/layout/ActionBar');
+      const fs = await import('fs');
+      const path = await import('path');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      game.activePlayerIndex = 0;
+
+      // 1. Header shows YOUR TURN badge for seat 0 when active, hides for waiting seat 1 or spectator
+      const headerMyTurnHtml = renderToString(
+        React.createElement(Header, {
+          state: game,
+          currentSeat: 0,
+          selectedViewIndex: 0,
+          onSelectActiveViewPlayer: () => {},
+          onNewGame: () => {},
+        })
+      );
+      expect(headerMyTurnHtml).toContain('data-testid="header-your-turn-badge"');
+      expect(headerMyTurnHtml).toContain('YOUR TURN');
+
+      const headerWaitingHtml = renderToString(
+        React.createElement(Header, {
+          state: game,
+          currentSeat: 1,
+          selectedViewIndex: 1,
+          onSelectActiveViewPlayer: () => {},
+          onNewGame: () => {},
+        })
+      );
+      expect(headerWaitingHtml).not.toContain('data-testid="header-your-turn-badge"');
+
+      const headerSpecHtml = renderToString(
+        React.createElement(Header, {
+          state: game,
+          currentSeat: 'spectator',
+          selectedViewIndex: 0,
+          onSelectActiveViewPlayer: () => {},
+          onNewGame: () => {},
+        })
+      );
+      expect(headerSpecHtml).not.toContain('data-testid="header-your-turn-badge"');
+
+      // 2. ActionBar stays clean without extra turn badge or glowing border
+      const actionBarActiveHtml = renderToString(
+        React.createElement(ActionBar, {
+          activePlayer: game.players[0]!,
+          players: game.players,
+          isExploreMode: false,
+          onToggleExplore: () => {},
+          onOpenResearch: () => {},
+          onOpenUpgrade: () => {},
+          onOpenBuild: () => {},
+          onOpenMove: () => {},
+          onOpenInfluence: () => {},
+          onPass: () => {},
+          isTurnGated: false,
+          isSpectator: false,
+        })
+      );
+      expect(actionBarActiveHtml).not.toContain('data-testid="actionbar-your-turn-badge"');
+      expect(actionBarActiveHtml).not.toContain('border-emerald-400/80');
+      expect(actionBarActiveHtml).toContain('Active');
+
+      // 3. App.tsx includes Zap import, floating your-turn-banner, and document.title reminder
+      const appSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf-8');
+      expect(appSrc).toMatch(/import\s*\{[^}]*\bZap\b[^}]*\}\s*from\s*'lucide-react'/);
+      expect(appSrc).toContain('data-testid="your-turn-banner"');
+      expect(appSrc).toContain('humanTurnReminder');
+      expect(appSrc).toContain('YOUR TURN — Eclipse: Second Dawn');
+    });
   });
 });
 

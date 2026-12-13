@@ -22,6 +22,8 @@ import {
   ChevronUp,
   Handshake,
   Swords,
+  BookOpen,
+  ScrollText,
 } from 'lucide-react';
 import { canExchangeAmbassadors, getPlayerDisplayName, getTraitorTilePenalty } from '../../engine/rules/gameReducer';
 import { getPlayerReputationTrackSlots, getPlayerReputationVP } from '../../engine/rules/setup';
@@ -51,6 +53,8 @@ interface PlayerBoardProps {
   upcomingCombatCount?: number;
   onConvertColonyShip?: (resource: 'money' | 'science' | 'materials') => void;
   onOpenCombatSimulator?: () => void;
+  onOpenFactionSheet?: () => void;
+  onOpenGallery?: () => void;
   hideOpponentReputation?: boolean;
   allPlayers?: PlayerState[];
   traitorPlayerId?: string | null;
@@ -80,6 +84,8 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
   upcomingCombatCount = 0,
   onConvertColonyShip,
   onOpenCombatSimulator,
+  onOpenFactionSheet,
+  onOpenGallery,
   hideOpponentReputation = false,
   allPlayers = [],
   traitorPlayerId = null,
@@ -265,6 +271,31 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                 title={l('Combat Simulator', '战斗模拟器')}
               >
                 <Swords className={iconClass} />
+              </button>
+            )}
+            {onOpenFactionSheet && (player.faction.id as string) !== 'drafting' && (
+              <button
+                type="button"
+                data-testid="playerboard-faction-sheet-btn"
+                onClick={onOpenFactionSheet}
+                className={`${padClass} hover:bg-slate-800 rounded text-slate-400 hover:text-emerald-400 transition-colors cursor-pointer`}
+                title={l(
+                  `${player.faction.name} Faction Sheet (Special Abilities)`,
+                  `${translateFactionName(player.faction.id, player.faction.name, language)} 种族面板（查看特殊能力）`
+                )}
+              >
+                <ScrollText className={iconClass} />
+              </button>
+            )}
+            {onOpenGallery && (
+              <button
+                type="button"
+                data-testid="playerboard-gallery-btn"
+                onClick={onOpenGallery}
+                className={`${padClass} hover:bg-slate-800 rounded text-slate-400 hover:text-sky-400 transition-colors cursor-pointer`}
+                title={l('Galactic Gallery (Compendium & Reference)', '星际图鉴（科技/配件/星区/规则百科）')}
+              >
+                <BookOpen className={iconClass} />
               </button>
             )}
           </div>

@@ -174,6 +174,20 @@ export const Header: React.FC<HeaderProps> = ({
     setTimeout(() => setCopiedSeat(false), 2000);
   };
 
+  const effectiveSeat = getEffectiveDecisionSeat(state);
+  const effectiveTurnIdx = effectiveSeat >= 0 ? effectiveSeat : state.activePlayerIndex;
+  const activeDecisionPlayer = state.players[effectiveTurnIdx];
+  const isMyTurnInCurrentTable =
+    state.phase !== 'GAME_OVER' &&
+    state.phase !== 'CLEANUP_PHASE' &&
+    currentSeat !== 'spectator' &&
+    Boolean(activeDecisionPlayer) &&
+    !activeDecisionPlayer!.isEliminated &&
+    !activeDecisionPlayer!.isBot &&
+    (typeof currentSeat === 'number'
+      ? effectiveTurnIdx === currentSeat
+      : Boolean(state.isLocalGame || currentSeat === 'all'));
+
   return (
     <>
       <header className="h-16 bg-slate-950/95 border-b border-slate-800 px-4 md:px-6 flex items-center justify-between text-slate-100 z-30 select-none overflow-x-auto scrollbar-thin">
@@ -203,6 +217,26 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="text-[10px] sm:text-xs px-2 sm:px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider bg-slate-900 border border-slate-700 text-slate-300">
             {translateGamePhase(state.phase, language)}
           </div>
+
+          {/* Promoted Your Turn Badge */}
+          {isMyTurnInCurrentTable && activeDecisionPlayer && (
+            <div
+              data-testid="header-your-turn-badge"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/80 text-emerald-200 text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_0_16px_rgba(16,185,129,0.35)] animate-pulse shrink-0"
+              title={l(
+                `It is your turn (${getPlayerDisplayName(activeDecisionPlayer)})!`,
+                `当前轮到你行动（${getPlayerDisplayName(activeDecisionPlayer)}）！`
+              )}
+            >
+              <Zap className="w-3.5 h-3.5 text-emerald-300 fill-current shrink-0" />
+              <span>{l('YOUR TURN', '你的回合')}</span>
+              {currentSeat === 'all' && (
+                <span className="hidden md:inline font-bold text-emerald-100">
+                  · {getPlayerDisplayName(activeDecisionPlayer, { short: true })}
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Main Page / Lobby Return Button (Bug 71, Bug 106) */}
           {onReturnToLobby && (
@@ -264,8 +298,6 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Hotseat View: Players Tab Switcher */}
           <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-lg border border-slate-800">
             {(() => {
-              const effectiveSeat = getEffectiveDecisionSeat(state);
-              const effectiveTurnIdx = effectiveSeat >= 0 ? effectiveSeat : state.activePlayerIndex;
               return state.players.map((p, idx) => {
               const isTurn = effectiveTurnIdx === idx;
               const isViewed = selectedViewIndex === idx;
@@ -318,7 +350,9 @@ export const Header: React.FC<HeaderProps> = ({
                   key={p.id}
                   onClick={() => onSelectActiveViewPlayer(idx)}
                   className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded text-xs font-bold transition-all ${
-                    isViewed
+                    isTurn && state.phase !== 'GAME_OVER'
+                      ? 'bg-emerald-950/60 text-emerald-100 shadow ring-1 ring-emerald-400/80'
+                      : isViewed
                       ? 'bg-slate-800 text-white shadow ring-1 ring-slate-700'
                       : 'text-slate-400 hover:text-slate-200'
                   } ${isPassed ? 'opacity-45' : ''}`}
