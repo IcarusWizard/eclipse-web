@@ -100,6 +100,18 @@ export interface ShrineBoardState {
   rowBonusesClaimed: [boolean, boolean, boolean];
 }
 
+export interface PlayerScoreBreakdown {
+  sectors: number;
+  monoliths: number;
+  reputation: number;
+  techs: number;
+  ambassadors: number;
+  discoveries: number;
+  speciesBonus: number;
+  traitor?: number;
+  total: number;
+}
+
 export interface PlayerState {
   readonly id: string;
   readonly name: string;
@@ -155,6 +167,8 @@ export interface PlayerState {
     material: number;
   };
   isEliminated?: boolean;
+  /** Official rule: eliminated players immediately count and freeze their VP upon collapse (rep tiles are kept & revealed, not returned to bag). */
+  eliminatedScoreBreakdown?: PlayerScoreBreakdown;
   isBot?: boolean;
   botDifficulty?: BotDifficulty;
 }

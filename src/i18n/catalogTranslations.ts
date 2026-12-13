@@ -56,7 +56,7 @@ const TECH_ZH: Record<string, { name: string; description: string }> = {
   },
   orbital: {
     name: '轨道站',
-    description: '允许在建造阶段建造轨道站（提供信用点/科研殖民位及游戏结束 1 VP）。',
+    description: '允许在受控星区建造轨道站（提供 1 个信用点/科研殖民位以扩展人口容量）。',
   },
   advanced_robotics: {
     name: '高级机械学',

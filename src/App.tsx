@@ -195,6 +195,7 @@ const AppContent: React.FC = () => {
   const [isGalleryOpen, setIsGalleryOpen] = useState<boolean>(false);
   const [isFactionSheetOpen, setIsFactionSheetOpen] = useState<boolean>(false);
   const [isCombatSimulatorOpen, setIsCombatSimulatorOpen] = useState<boolean>(false);
+  const [combatSimInitialSector, setCombatSimInitialSector] = useState<string | null>(null);
   const [isExploreMode, setIsExploreMode] = useState<boolean>(false);
   const [useMidasTouchExplore, setUseMidasTouchExplore] = useState<boolean>(false);
   const [exploreRotation, setExploreRotation] = useState<number>(0);
@@ -4968,9 +4969,49 @@ const AppContent: React.FC = () => {
               currentRound={state.round}
               blackHoleDelayedShips={state.galacticEvents?.blackHoleDelayedShips}
               onReturnBlackHoleShip={!isActionsLocked ? (ship) => setSelectedBlackHoleShipForReturn(ship) : undefined}
+              onOpenCombatSimulatorForSector={(sectorSelectionKey) => {
+                setCombatSimInitialSector(sectorSelectionKey);
+                setIsCombatSimulatorOpen(true);
+              }}
             />
           </div>
         )}
+
+        {/* Bug 87 & Bug 169: Other player action highlight banner (placed cleanly below the top-right map toolbar) */}
+        {state.lastConfirmedAction &&
+          state.lastConfirmedAction.timestamp !== dismissedIntelTimestamp &&
+          (currentSeat !== 'all' &&
+            (typeof currentSeat === 'number'
+              ? state.players[currentSeat]?.id !== state.lastConfirmedAction.playerId
+              : true)) &&
+          Date.now() - state.lastConfirmedAction.timestamp < 12000 && (
+            <div
+              data-testid="galaxy-intel-update-banner"
+              className="absolute top-16 right-4 z-30 max-w-sm w-[calc(100vw-32px)] sm:w-full animate-fade-in pointer-events-auto"
+            >
+              <div className="bg-slate-900/95 border border-amber-500/60 rounded-xl p-3 shadow-2xl backdrop-blur-md flex items-start justify-between gap-2.5 text-slate-200">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span className="text-lg shrink-0">✨</span>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
+                      {l('Galaxy Intel Update', '银河情报更新')}
+                    </div>
+                    <div className="text-xs font-semibold leading-tight text-slate-100">
+                      {translateActionDescription(state.lastConfirmedAction.summary, language)}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDismissedIntelTimestamp(state.lastConfirmedAction!.timestamp)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0 cursor-pointer"
+                  title={l('Close Intel', '关闭情报')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
         {/* Action Bar (Bottom-Center) - Hidden during pre-game Exiles/Ra setup choices, exploration, building, moving, influence, or pending diplomacy */}
         {state.phase === 'ACTION_PHASE' &&
@@ -6146,8 +6187,12 @@ const AppContent: React.FC = () => {
       {isCombatSimulatorOpen && (
         <CombatSimulatorModal
           isOpen={isCombatSimulatorOpen}
-          onClose={() => setIsCombatSimulatorOpen(false)}
+          onClose={() => {
+            setIsCombatSimulatorOpen(false);
+            setCombatSimInitialSector(null);
+          }}
           gameState={state}
+          initialSectorSelection={combatSimInitialSector}
         />
       )}
 
@@ -6464,39 +6509,6 @@ const AppContent: React.FC = () => {
                   )}
                 </span>
               </div>
-            </div>
-          </div>
-        )}
-
-      {/* Bug 87 & Bug 169: Other player action highlight banner */}
-      {state.lastConfirmedAction &&
-        state.lastConfirmedAction.timestamp !== dismissedIntelTimestamp &&
-        (currentSeat !== 'all' &&
-          (typeof currentSeat === 'number'
-            ? state.players[currentSeat]?.id !== state.lastConfirmedAction.playerId
-            : true)) &&
-        Date.now() - state.lastConfirmedAction.timestamp < 12000 && (
-          <div className="fixed top-24 right-4 z-40 max-w-sm w-full animate-fade-in pointer-events-auto">
-            <div className="bg-slate-900/95 border border-amber-500/60 rounded-xl p-3 shadow-2xl backdrop-blur-md flex items-start justify-between gap-2.5 text-slate-200">
-              <div className="flex items-start gap-2.5 min-w-0">
-                <span className="text-lg shrink-0">✨</span>
-                <div className="min-w-0">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
-                    {l('Galaxy Intel Update', '银河情报更新')}
-                  </div>
-                  <div className="text-xs font-semibold leading-tight text-slate-100">
-                    {translateActionDescription(state.lastConfirmedAction.summary, language)}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDismissedIntelTimestamp(state.lastConfirmedAction!.timestamp)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0 cursor-pointer"
-                title={l('Close Intel', '关闭情报')}
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
           </div>
         )}

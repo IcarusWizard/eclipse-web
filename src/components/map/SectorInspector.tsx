@@ -52,6 +52,7 @@ import {
   Globe,
   RotateCcw,
   Info,
+  Swords,
 } from 'lucide-react';
 
 import {
@@ -96,6 +97,7 @@ interface SectorInspectorProps {
   currentRound?: number;
   blackHoleDelayedShips?: import('../../engine/rules/galacticEvents').BlackHoleDelayedShip[];
   onReturnBlackHoleShip?: (ship: import('../../engine/rules/galacticEvents').BlackHoleDelayedShip) => void;
+  onOpenCombatSimulatorForSector?: (sectorSelectionKey: string) => void;
 }
 
 export const SectorInspector: React.FC<SectorInspectorProps> = ({
@@ -119,6 +121,7 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
   currentRound,
   blackHoleDelayedShips = [],
   onReturnBlackHoleShip,
+  onOpenCombatSimulatorForSector,
 }) => {
   const { language, l } = useLanguage();
   const isStagedForAbandonment = stagedAbandonedSectorIds.includes(sector.id);
@@ -194,8 +197,7 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
     shipsByOwner.set(ship.ownerId, list);
   }
 
-  const isShipGroupContested = (ships: SectorShip[]) => {
-    const owners = Array.from(new Set(ships.map((s) => s.ownerId)));
+  const isOwnerListContested = (owners: string[]) => {
     if (owners.length <= 1) return false;
     if (owners.length === 2 && owners.includes('ancient')) {
       const otherOwner = owners.find((o) => o !== 'ancient');
@@ -205,15 +207,41 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
     return true;
   };
 
+  const getShipGroupOwners = (ships: SectorShip[], includeSectorNpcs: boolean) => {
+    const owners = Array.from(new Set(ships.map((s) => s.ownerId)));
+    if (includeSectorNpcs) {
+      if ((sector.ancientsCount || 0) > 0 && !owners.includes('ancient')) owners.push('ancient');
+      if (sector.hasGCDS && !owners.includes('gcds')) owners.push('gcds');
+    }
+    return owners;
+  };
+
+  const isShipGroupContested = (ships: SectorShip[], includeSectorNpcs = false) =>
+    isOwnerListContested(getShipGroupOwners(ships, includeSectorNpcs));
+
+  const contestedSubsectors: (1 | 2 | 3)[] = isNebula
+    ? ([1, 2, 3] as const).filter((sub) =>
+        isShipGroupContested(sector.ships.filter((s) => (s.subsector || 1) === sub), false)
+      )
+    : [];
+
+  const hasBattle = isNebula
+    ? contestedSubsectors.length > 0
+    : isShipGroupContested(sector.ships, true);
+
+  const primaryBattleSelectionKey = isNebula
+    ? contestedSubsectors.length > 0
+      ? `${sector.id}__sub_${contestedSubsectors[0]}`
+      : sector.id
+    : sector.id;
+
   const hasHostilePresenceOverControl =
     Boolean(sector.discOwner) &&
     sector.ships.some((s) => s.ownerId.startsWith('player_') && s.ownerId !== sector.discOwner);
 
-  const hasHostiles = sector.isNebula
-    ? ([1, 2, 3] as const).some((sub) =>
-        isShipGroupContested(sector.ships.filter((s) => (s.subsector || 1) === sub))
-      )
-    : isShipGroupContested(sector.ships) || hasHostilePresenceOverControl;
+  const hasHostiles = isNebula
+    ? contestedSubsectors.length > 0
+    : isShipGroupContested(sector.ships, true) || hasHostilePresenceOverControl;
 
   const hasFriendlyShips = sector.ships.some((s) => s.ownerId === activePlayer.id);
   const isBankruptcyActive = Boolean(
@@ -249,13 +277,26 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
           </div>
         </div>
 
-        <button
-          onClick={onClose}
-          className="p-1 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-slate-100 transition-colors"
-          title={l('Close Sector Inspector', '关闭星区详情')}
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {hasBattle && onOpenCombatSimulatorForSector && (
+            <button
+              type="button"
+              data-testid="sector-header-simulate-combat-btn"
+              onClick={() => onOpenCombatSimulatorForSector(primaryBattleSelectionKey)}
+              className="p-1.5 bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/50 hover:border-amber-400 rounded-lg text-amber-300 hover:text-amber-200 transition-colors cursor-pointer"
+              title={l('Load battle layout into Combat Simulator', '将当前战斗兵力载入战斗模拟器')}
+            >
+              <Swords className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            onClick={onClose}
+            className="p-1 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-slate-100 transition-colors"
+            title={l('Close Sector Inspector', '关闭星区详情')}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       <div className="p-4 space-y-4 overflow-y-auto text-xs">
@@ -622,9 +663,47 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
 
         {/* Hostile Contest Alert */}
         {hasHostiles && (
-          <div className="p-2.5 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-center gap-2 text-rose-300 font-bold animate-pulse">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>{l('Contested Sector! Combat will resolve during Combat Phase.', '交战星区！战斗将在战斗阶段结算。')}</span>
+          <div className="p-2.5 rounded-xl bg-rose-950/40 border border-rose-800/60 flex items-center justify-between gap-2 text-rose-300 font-bold">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 animate-pulse" />
+              <span>{l('Contested Sector! Combat will resolve during Combat Phase.', '交战星区！战斗将在战斗阶段结算。')}</span>
+            </div>
+            {hasBattle && onOpenCombatSimulatorForSector && (
+              <div className="flex items-center gap-1 shrink-0">
+                {isNebula && contestedSubsectors.length > 1 ? (
+                  contestedSubsectors.map((sub) => (
+                    <button
+                      key={sub}
+                      type="button"
+                      data-testid={`sector-simulate-combat-sub-${sub}`}
+                      onClick={() => onOpenCombatSimulatorForSector(`${sector.id}__sub_${sub}`)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 text-amber-200 text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                      title={l(
+                        `Load Subsector ${sub} battle into Combat Simulator`,
+                        `将子星区 ${sub} 的战斗载入战斗模拟器`
+                      )}
+                    >
+                      <Swords className="w-3 h-3" />
+                      <span>{l(`Sub ${sub}`, `子${sub}`)}</span>
+                    </button>
+                  ))
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="sector-simulate-combat-btn"
+                    onClick={() => onOpenCombatSimulatorForSector(primaryBattleSelectionKey)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 text-amber-200 text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                    title={l(
+                      'Load battle layout into Combat Simulator',
+                      '将当前战斗兵力载入战斗模拟器'
+                    )}
+                  >
+                    <Swords className="w-3.5 h-3.5" />
+                    <span>{l('Simulate', '模拟')}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 

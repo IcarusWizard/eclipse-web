@@ -158,9 +158,10 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
                       : null;
                   const isSecretReputation =
                     state.phase !== 'GAME_OVER' &&
+                    !player.isEliminated &&
                     Boolean(viewerPlayerId) &&
                     player.id !== viewerPlayerId;
-                  const repSummary = computeSecretReputationScoreSummary(player, b, viewerPlayer);
+                  const repSummary = computeSecretReputationScoreSummary(player, b, viewerPlayer, state.players);
                   const displayedDiscoveries = isSecretReputation ? repSummary.knownDiscoveriesVP : b.discoveries;
 
                   return (

@@ -65,7 +65,7 @@ import { SHIP_PARTS, ANCIENT_PART_IDS, ALL_ANCIENT_PART_IDS, isSpiralPhase2, get
 import { applyUpkeepPhase, abandonSectorForUpkeep, getIncomeForTrack, getUpkeepForDiscs, UPKEEP_TABLE, resolveCubeReturnTrack, getAllowedReturnTracksForPlanet, syncRemnantsOfRaArtifactWildSlots, getTradeRateForResource } from './economyEngine';
 import { buildCombatUnitsForSector, executeCombatStep, getSectorDefenderOwnerId, rollD6, rollPurpleDie, applyRiftSelfDamage, sortUnitsByInitiative, getCombatShipTypeGroups, getActiveCombatGroup, getPendingSpiralShiftPlayerId, getPendingTechnoMagicPlayerId, getPendingDivineInspirationPlayerId, resolveBlueprintWithShiftPort, getDefaultShiftPortMode } from './combatEngine';
 import { SectorTile, ShipType, PlanetSlot, SectorShip, DiscoveryTile, HexEdge } from '../types/galaxy';
-import { PlayerState } from '../types/player';
+import { PlayerState, PlayerScoreBreakdown } from '../types/player';
 import {
   getMaxReputationTilesForPlayer,
   getPlayerReputationVP,
@@ -297,10 +297,12 @@ export function getFactionDisplayColor(color?: string | null, factionName?: stri
 export function shouldHideReputationTiles(
   currentSeat: number | 'all' | 'spectator',
   viewedPlayerId: string,
-  players: Pick<PlayerState, 'id'>[],
+  players: Pick<PlayerState, 'id' | 'isEliminated'>[],
   phase: string
 ): boolean {
   if (phase === 'GAME_OVER') return false;
+  const viewedPlayer = players.find((p) => p.id === viewedPlayerId);
+  if (viewedPlayer?.isEliminated) return false;
   if (currentSeat === 'spectator') return true;
   if (typeof currentSeat === 'number') {
     return viewedPlayerId !== players[currentSeat]?.id;
@@ -329,7 +331,8 @@ export function computeSecretReputationScoreSummary(
     'id' | 'reputationTiles' | 'reputationBattleOutcomes' | 'hasAncientMight' | 'faction'
   >,
   breakdown?: { total?: number; reputation?: number; discoveries?: number } | null,
-  viewerPlayer?: Pick<PlayerState, 'id' | 'reputationTiles'> | null
+  viewerPlayer?: Pick<PlayerState, 'id' | 'reputationTiles'> | null,
+  revealedPlayers?: Pick<PlayerState, 'id' | 'reputationTiles' | 'isEliminated'>[]
 ): SecretReputationScoreSummary {
   const repTileCount = targetPlayer.reputationTiles?.length || 0;
   const hiddenAncientMight = targetPlayer.hasAncientMight
@@ -352,10 +355,23 @@ export function computeSecretReputationScoreSummary(
 
   // Official Eclipse: Second Dawn 33-tile bag (16x1, 9x2, 5x3, 3x4)
   const counts: Record<number, number> = { 1: 16, 2: 9, 3: 5, 4: 3 };
+  const accountedPlayerIds = new Set<string>();
   if (viewerPlayer && viewerPlayer.id !== targetPlayer.id && Array.isArray(viewerPlayer.reputationTiles)) {
+    accountedPlayerIds.add(viewerPlayer.id);
     for (const v of viewerPlayer.reputationTiles) {
       if (counts[v] && counts[v] > 0) {
         counts[v] -= 1;
+      }
+    }
+  }
+  if (Array.isArray(revealedPlayers)) {
+    for (const rp of revealedPlayers) {
+      if (!rp.isEliminated || rp.id === targetPlayer.id || accountedPlayerIds.has(rp.id)) continue;
+      accountedPlayerIds.add(rp.id);
+      for (const v of rp.reputationTiles || []) {
+        if (counts[v] && counts[v] > 0) {
+          counts[v] -= 1;
+        }
       }
     }
   }
@@ -10908,6 +10924,10 @@ export function eliminatePlayerFromGame(
   target.ambassadorTiles = [];
   target.ambassadorCubes = {};
 
+  // Official Eclipse: Second Dawn rule — eliminated players count their VP immediately
+  // (including Reputation Tiles, which stay out of the bag & are now scored/known).
+  target.eliminatedScoreBreakdown = computePlayerScoreBreakdown(state, target);
+
   state.log.unshift({
     id: `log_${Date.now()}_eliminated_${target.id}`,
     timestamp: Date.now(),
@@ -11350,16 +11370,161 @@ export function transitionToCleanup(state: GameState): void {
   advanceTurnOrAutoPass(state, true);
 }
 
-export interface PlayerScoreBreakdown {
-  sectors: number;
-  monoliths: number;
-  reputation: number;
-  techs: number;
-  ambassadors: number;
-  discoveries: number;
-  speciesBonus: number;
-  traitor?: number;
-  total: number;
+export type { PlayerScoreBreakdown };
+
+export function computePlayerScoreBreakdown(state: GameState, p: PlayerState): PlayerScoreBreakdown {
+  // 1. Controlled Sectors VP
+  // Sector printed VP + Rare Tech Warp Portal (+1 VP per controlled sector with a rare warp portal)
+  const controlledSectors = state.sectors.filter((s) => s.discOwner === p.id);
+  const rareWarpPortalVP = controlledSectors.filter((s) => s.hasRareWarpPortal).length * 1;
+  const sectorVP = controlledSectors.reduce((sum, s) => sum + s.victoryPoints, 0) + rareWarpPortalVP;
+
+  // 2. Monoliths VP (3 per monolith in controlled sectors per official Second Dawn rules)
+  const monolithCount = controlledSectors.filter((s) => s.structures?.monolith || s.hasMonolith).length;
+  const monolithVP = monolithCount * 3;
+
+  // 3. Reputation tiles (sum of tiles, including Kurita Prefecture +1 win / -1 loss modifiers)
+  const repVP = getPlayerReputationVP(p);
+
+  // 4. Technology VP: Track VP (1/2/3/5 VP for 4/5/6/7 techs per track) + printed tile VP
+  const mCount = Math.max(
+    p.techTrack.militaryCount || 0,
+    p.techTrack.researched.filter((t) => (t.placedTrack || t.category) === 'military').length
+  );
+  const gCount = Math.max(
+    p.techTrack.gridCount || 0,
+    p.techTrack.researched.filter((t) => (t.placedTrack || t.category) === 'grid').length
+  );
+  const nCount = Math.max(
+    p.techTrack.nanoCount || 0,
+    p.techTrack.researched.filter((t) => (t.placedTrack || t.category) === 'nano').length
+  );
+
+  const trackVP =
+    p.faction.id === 'the_spiral'
+      ? getTechTrackVPForPlayer('military', p.techTrack.researched.length, p.faction.id)
+      : getTechTrackVPForPlayer('military', mCount, p.faction.id) +
+        getTechTrackVPForPlayer('grid', gCount, p.faction.id) +
+        getTechTrackVPForPlayer('nano', nCount, p.faction.id);
+  const tileVP = p.techTrack.researched.reduce((sum, t) => sum + (t.victoryPoints || 0), 0);
+  const techVP = trackVP + tileVP;
+
+  // 5. Ambassadors
+  const playerAmbassadorCount = p.ambassadorTiles.filter((id) => !id.startsWith('minor_species_')).length;
+  const minorSpeciesVP = calculateMinorSpeciesScores(p);
+  const ambassadorVP = playerAmbassadorCount + minorSpeciesVP;
+
+  // 6. Kept Discovery Tiles (2 VP each)
+  const discoveryVP = (p.keptDiscoveryTiles?.length || 0) * 2;
+
+  // 7. Discovery Warp Portal VP:
+  // Discovery tile warp portal in controlled sector: +2 VP
+  let discoveryWarpPortalVP = 0;
+  for (const s of controlledSectors) {
+    if (s.hasDiscoveryWarpPortal) {
+      discoveryWarpPortalVP += 2;
+    } else if (s.hasWarpPortal && !s.hasRareWarpPortal && s.sectorNumber !== 281 && s.sectorNumber !== 381 && s.sectorNumber !== 382) {
+      discoveryWarpPortalVP += 2;
+    }
+  }
+
+  // 7b. Remnants of Worlds Afar Discoveries:
+  // Artifact Codex: +1 VP per controlled artifact
+  let artifactCodexVP = 0;
+  if (p.hasArtifactCodex) {
+    artifactCodexVP = controlledSectors.filter((s) => s.hasArtifact).length * 1;
+  }
+
+  // Ancient Might: +1 VP per 3 VP in reputation tiles
+  let ancientMightVP = 0;
+  if (p.hasAncientMight) {
+    ancientMightVP = Math.floor(repVP / 3);
+  }
+
+  // 8. Species Bonus VP
+  let speciesBonus = 0;
+  if (p.faction.id === 'planta') {
+    speciesBonus += controlledSectors.length * 1;
+  } else if (p.faction.id === 'descendants_of_draco') {
+    const totalAncientsOnBoard = state.sectors.reduce((sum, s) => {
+      const shipsCount = s.ships.filter((ship) => ship.ownerId === 'ancient').length;
+      return sum + Math.max(s.ancientsCount, shipsCount);
+    }, 0);
+    speciesBonus += totalAncientsOnBoard;
+  } else if (p.faction.id === 'wardens_of_magellan') {
+    // 1 VP per Discovery Tile used as a Ship Part
+    speciesBonus += p.discoveryTilesUsedAsShipPartsCount || 0;
+  } else if (p.faction.id === 'enlightened_of_lyra') {
+    // 1 VP per Shrine you control at the end of the game
+    let controlledShrines = 0;
+    for (const s of controlledSectors) {
+      for (const pl of s.planets || []) {
+        if (pl.shrineOwner === p.id) {
+          controlledShrines += 1;
+        }
+      }
+    }
+    speciesBonus += controlledShrines;
+  } else if (p.faction.id === 'the_exiles') {
+    // 1 VP per Orbital with your Population Cube at the end of the game
+    let orbitalsWithCube = 0;
+    for (const s of state.sectors) {
+      for (const pl of s.planets || []) {
+        if (pl.isOrbital && pl.colonizedBy === p.id) {
+          orbitalsWithCube += 1;
+        }
+      }
+    }
+    speciesBonus += orbitalsWithCube;
+  } else if (p.faction.id === 'atlantians') {
+    // Ancient Power: +1 VP for each discovery tile placed on a ship blueprint
+    speciesBonus += getPlayerDiscoveryShipPartsCount(p);
+  } else if (p.faction.id === 'remnants_of_ra') {
+    // Secrets of the Ancients: +1 VP for each controlled sector with an artifact key
+    speciesBonus += controlledSectors.filter((s) => s.hasArtifact).length;
+  } else if (p.faction.id === 'jotunn') {
+    // Bonus VPs: +1 VP per Dreadnought at end of game
+    const dreadnoughtsOnBoard = state.sectors.reduce(
+      (sum, s) => sum + s.ships.filter((sh) => sh.ownerId === p.id && sh.type === 'dreadnought').length,
+      0
+    );
+    speciesBonus += dreadnoughtsOnBoard;
+  } else if (p.faction.id === 'children_of_light') {
+    // Holy Crusade: +1 Bonus VP per Ancient ship under your control at end of game
+    const controlledAncientsOnBoard = state.sectors.reduce(
+      (sum, s) => sum + s.ships.filter((sh) => sh.ownerId === p.id && sh.type === 'ancient').length,
+      0
+    );
+    speciesBonus += controlledAncientsOnBoard;
+  } else if (p.faction.id === 'vorlons') {
+    // Bonus VPs: +2 VP if Vorlons or an Ally control the Galactic Center (#1)
+    const centerSector = state.sectors.find((s) => s.sectorNumber === 1);
+    const centerController = centerSector?.discOwner;
+    if (
+      centerController &&
+      (centerController === p.id || (p.ambassadorTiles || []).includes(centerController))
+    ) {
+      speciesBonus += 2;
+    }
+  }
+
+  // 9. Traitor Tile Penalty (-2 VP normally, -4 VP for Kurita Prefecture, 0 for Rho Indi)
+  const traitorVP = state.traitorPlayerId === p.id ? getTraitorTilePenalty(p) : 0;
+
+  const total =
+    sectorVP + monolithVP + repVP + techVP + ambassadorVP + discoveryVP + discoveryWarpPortalVP + artifactCodexVP + ancientMightVP + speciesBonus + traitorVP;
+
+  return {
+    sectors: sectorVP,
+    monoliths: monolithVP,
+    reputation: repVP,
+    techs: techVP,
+    ambassadors: ambassadorVP,
+    discoveries: discoveryVP + discoveryWarpPortalVP + artifactCodexVP + ancientMightVP,
+    speciesBonus,
+    traitor: traitorVP,
+    total,
+  };
 }
 
 export function computeCurrentScores(state: GameState): {
@@ -11371,162 +11536,15 @@ export function computeCurrentScores(state: GameState): {
   let maxScore = -999;
 
   for (const p of state.players) {
-    // 1. Controlled Sectors VP
-    // Sector printed VP + Rare Tech Warp Portal (+1 VP per controlled sector with a rare warp portal)
-    const controlledSectors = state.sectors.filter((s) => s.discOwner === p.id);
-    const rareWarpPortalVP = controlledSectors.filter((s) => s.hasRareWarpPortal).length * 1;
-    const sectorVP = controlledSectors.reduce((sum, s) => sum + s.victoryPoints, 0) + rareWarpPortalVP;
+    const breakdown =
+      p.isEliminated && p.eliminatedScoreBreakdown
+        ? { ...p.eliminatedScoreBreakdown }
+        : computePlayerScoreBreakdown(state, p);
 
-    // 2. Monoliths VP (3 per monolith in controlled sectors per official Second Dawn rules)
-    const monolithCount = controlledSectors.filter((s) => s.structures?.monolith || s.hasMonolith).length;
-    const monolithVP = monolithCount * 3;
+    scores[p.id] = breakdown;
 
-    // 3. Reputation tiles (sum of tiles, including Kurita Prefecture +1 win / -1 loss modifiers)
-    const repVP = getPlayerReputationVP(p);
-
-    // 4. Technology VP: Track VP (1/2/3/5 VP for 4/5/6/7 techs per track) + printed tile VP
-    const mCount = Math.max(
-      p.techTrack.militaryCount || 0,
-      p.techTrack.researched.filter((t) => (t.placedTrack || t.category) === 'military').length
-    );
-    const gCount = Math.max(
-      p.techTrack.gridCount || 0,
-      p.techTrack.researched.filter((t) => (t.placedTrack || t.category) === 'grid').length
-    );
-    const nCount = Math.max(
-      p.techTrack.nanoCount || 0,
-      p.techTrack.researched.filter((t) => (t.placedTrack || t.category) === 'nano').length
-    );
-
-    const trackVP =
-      p.faction.id === 'the_spiral'
-        ? getTechTrackVPForPlayer('military', p.techTrack.researched.length, p.faction.id)
-        : getTechTrackVPForPlayer('military', mCount, p.faction.id) +
-          getTechTrackVPForPlayer('grid', gCount, p.faction.id) +
-          getTechTrackVPForPlayer('nano', nCount, p.faction.id);
-    const tileVP = p.techTrack.researched.reduce((sum, t) => sum + (t.victoryPoints || 0), 0);
-    const techVP = trackVP + tileVP;
-
-    // 5. Ambassadors
-    const playerAmbassadorCount = p.ambassadorTiles.filter((id) => !id.startsWith('minor_species_')).length;
-    const minorSpeciesVP = calculateMinorSpeciesScores(p);
-    const ambassadorVP = playerAmbassadorCount + minorSpeciesVP;
-
-    // 6. Kept Discovery Tiles (2 VP each)
-    const discoveryVP = (p.keptDiscoveryTiles?.length || 0) * 2;
-
-    // 7. Discovery Warp Portal VP:
-    // Discovery tile warp portal in controlled sector: +2 VP
-    let discoveryWarpPortalVP = 0;
-    for (const s of controlledSectors) {
-      if (s.hasDiscoveryWarpPortal) {
-        discoveryWarpPortalVP += 2;
-      } else if (s.hasWarpPortal && !s.hasRareWarpPortal && s.sectorNumber !== 281 && s.sectorNumber !== 381 && s.sectorNumber !== 382) {
-        discoveryWarpPortalVP += 2;
-      }
-    }
-
-    // 7b. Remnants of Worlds Afar Discoveries:
-    // Artifact Codex: +1 VP per controlled artifact
-    let artifactCodexVP = 0;
-    if (p.hasArtifactCodex) {
-      artifactCodexVP = controlledSectors.filter((s) => s.hasArtifact).length * 1;
-    }
-
-    // Ancient Might: +1 VP per 3 VP in reputation tiles
-    let ancientMightVP = 0;
-    if (p.hasAncientMight) {
-      ancientMightVP = Math.floor(repVP / 3);
-    }
-
-    // 8. Species Bonus VP
-    let speciesBonus = 0;
-    if (p.faction.id === 'planta') {
-      speciesBonus += controlledSectors.length * 1;
-    } else if (p.faction.id === 'descendants_of_draco') {
-      const totalAncientsOnBoard = state.sectors.reduce((sum, s) => {
-        const shipsCount = s.ships.filter((ship) => ship.ownerId === 'ancient').length;
-        return sum + Math.max(s.ancientsCount, shipsCount);
-      }, 0);
-      speciesBonus += totalAncientsOnBoard;
-    } else if (p.faction.id === 'wardens_of_magellan') {
-      // 1 VP per Discovery Tile used as a Ship Part
-      speciesBonus += p.discoveryTilesUsedAsShipPartsCount || 0;
-    } else if (p.faction.id === 'enlightened_of_lyra') {
-      // 1 VP per Shrine you control at the end of the game
-      let controlledShrines = 0;
-      for (const s of controlledSectors) {
-        for (const pl of s.planets || []) {
-          if (pl.shrineOwner === p.id) {
-            controlledShrines += 1;
-          }
-        }
-      }
-      speciesBonus += controlledShrines;
-    } else if (p.faction.id === 'the_exiles') {
-      // 1 VP per Orbital with your Population Cube at the end of the game
-      let orbitalsWithCube = 0;
-      for (const s of state.sectors) {
-        for (const pl of s.planets || []) {
-          if (pl.isOrbital && pl.colonizedBy === p.id) {
-            orbitalsWithCube += 1;
-          }
-        }
-      }
-      speciesBonus += orbitalsWithCube;
-    } else if (p.faction.id === 'atlantians') {
-      // Ancient Power: +1 VP for each discovery tile placed on a ship blueprint
-      speciesBonus += getPlayerDiscoveryShipPartsCount(p);
-    } else if (p.faction.id === 'remnants_of_ra') {
-      // Secrets of the Ancients: +1 VP for each controlled sector with an artifact key
-      speciesBonus += controlledSectors.filter((s) => s.hasArtifact).length;
-    } else if (p.faction.id === 'jotunn') {
-      // Bonus VPs: +1 VP per Dreadnought at end of game
-      const dreadnoughtsOnBoard = state.sectors.reduce(
-        (sum, s) => sum + s.ships.filter((sh) => sh.ownerId === p.id && sh.type === 'dreadnought').length,
-        0
-      );
-      speciesBonus += dreadnoughtsOnBoard;
-    } else if (p.faction.id === 'children_of_light') {
-      // Holy Crusade: +1 Bonus VP per Ancient ship under your control at end of game
-      const controlledAncientsOnBoard = state.sectors.reduce(
-        (sum, s) => sum + s.ships.filter((sh) => sh.ownerId === p.id && sh.type === 'ancient').length,
-        0
-      );
-      speciesBonus += controlledAncientsOnBoard;
-    } else if (p.faction.id === 'vorlons') {
-      // Bonus VPs: +2 VP if Vorlons or an Ally control the Galactic Center (#1)
-      const centerSector = state.sectors.find((s) => s.sectorNumber === 1);
-      const centerController = centerSector?.discOwner;
-      if (
-        centerController &&
-        (centerController === p.id || (p.ambassadorTiles || []).includes(centerController))
-      ) {
-        speciesBonus += 2;
-      }
-    }
-
-    // 9. Traitor Tile Penalty (-2 VP normally, -4 VP for Kurita Prefecture, 0 for Rho Indi)
-    const traitorVP = state.traitorPlayerId === p.id ? getTraitorTilePenalty(p) : 0;
-
-    const total = p.isEliminated
-      ? 0
-      : sectorVP + monolithVP + repVP + techVP + ambassadorVP + discoveryVP + discoveryWarpPortalVP + artifactCodexVP + ancientMightVP + speciesBonus + traitorVP;
-
-    scores[p.id] = {
-      sectors: sectorVP,
-      monoliths: monolithVP,
-      reputation: repVP,
-      techs: techVP,
-      ambassadors: ambassadorVP,
-      discoveries: discoveryVP + discoveryWarpPortalVP + artifactCodexVP + ancientMightVP,
-      speciesBonus,
-      traitor: traitorVP,
-      total,
-    };
-
-    if (!p.isEliminated && total > maxScore) {
-      maxScore = total;
+    if (!p.isEliminated && breakdown.total > maxScore) {
+      maxScore = breakdown.total;
       leaderPlayerId = p.id;
     }
   }

@@ -41988,6 +41988,290 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(healedTwice.players[0]!.population.science.cubesOnBoard).toBe(8);
       expect(healedTwice.players[0]!.ambassadorTiles).toEqual(['minor_species_2']);
     });
+
+    it('378. immediately scores and reveals eliminated players VP including Reputation tiles without returning tiles to the bag (preventing negative -6 + 2? display)', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { LiveScoreboardModal } = await import('../../components/dashboard/LiveScoreboardModal');
+      const { Header } = await import('../../components/layout/Header');
+      const { shouldHideReputationTiles, eliminatePlayerFromGame, computeSecretReputationScoreSummary } = await import('../rules/gameReducer');
+
+      const game = createInitialGame(4, ['terran_federation', 'hydran_progress', 'orion_hegemony', 'planta']);
+      game.phase = 'ACTION_PHASE';
+      const p1 = game.players[0]!; // Terran viewer
+      const hydran = game.players[1]!;
+      hydran.reputationTiles = [4, 2]; // 6 VP earned prior to elimination
+      const repBagLenBefore = game.reputationBag.length;
+
+      eliminatePlayerFromGame(
+        game,
+        hydran,
+        `🚨 CIVILIZATION COLLAPSE: ${hydran.name} has no sectors remaining to abandon and is ELIMINATED from the galaxy!`,
+        'economy'
+      );
+
+      // Reputation tiles stay on eliminated player and are NOT returned to reputationBag
+      expect(hydran.isEliminated).toBe(true);
+      expect(hydran.reputationTiles).toEqual([4, 2]);
+      expect(game.reputationBag.length).toBe(repBagLenBefore);
+      expect(hydran.eliminatedScoreBreakdown?.reputation).toBe(6);
+      expect(hydran.eliminatedScoreBreakdown?.total).toBe(6);
+
+      // Eliminated player's reputation is immediately revealed to opponents & spectators
+      expect(shouldHideReputationTiles(0, hydran.id, game.players, 'ACTION_PHASE')).toBe(false);
+      expect(shouldHideReputationTiles('spectator', hydran.id, game.players, 'ACTION_PHASE')).toBe(false);
+      expect(shouldHideReputationTiles(0, game.players[2]!.id, game.players, 'ACTION_PHASE')).toBe(true);
+
+      // Also verify legacy save without precomputed eliminatedScoreBreakdown (e.g., Table 103) renders +6 / 6 VP, never -6
+      delete hydran.eliminatedScoreBreakdown;
+      const { scores, leaderPlayerId } = computeCurrentScores(game);
+      expect(scores[hydran.id]?.reputation).toBe(6);
+      expect(scores[hydran.id]?.total).toBe(6);
+      // Even if eliminated player has equal/higher points than some players, leader is never an eliminated player
+      expect(leaderPlayerId).not.toBe(hydran.id);
+
+      const noop = () => {};
+      const scoreboardHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(LiveScoreboardModal, {
+            state: game,
+            viewerPlayerId: p1.id,
+            onClose: noop,
+          })
+        )
+      );
+      const cleanScoreboard = scoreboardHtml.replace(/<!-- -->/g, '');
+      expect(cleanScoreboard).not.toContain('-6 +');
+      expect(cleanScoreboard).not.toContain(`data-testid="scoreboard-secret-total-${hydran.id}"`);
+      expect(cleanScoreboard).toContain('Hydran Progress');
+      expect(cleanScoreboard).toContain('>6 VP<');
+      expect(cleanScoreboard).toContain('>+6<');
+
+      const headerHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(Header, {
+            state: game,
+            onSelectActiveViewPlayer: noop,
+            selectedViewIndex: 0,
+            onNewGame: noop,
+            currentSeat: 0,
+          })
+        )
+      );
+      const cleanHeader = headerHtml.replace(/<!-- -->/g, '');
+      expect(cleanHeader).not.toContain('-6 +');
+      expect(cleanHeader).not.toContain('-6★');
+      expect(cleanHeader).toContain('6★');
+
+      // Living opponent with 1 rep tile cannot include the already-revealed eliminated [4, 2] tiles in bag range
+      const orion = game.players[2]!;
+      orion.reputationTiles = [1];
+      const orionSummary = computeSecretReputationScoreSummary(orion, scores[orion.id], p1, game.players);
+      expect(orionSummary.minRepVP).toBe(1);
+      expect(orionSummary.maxRepVP).toBe(4);
+    });
+
+    it('379. translates all Galaxy Intel Update (lastConfirmedAction.summary) variants into Chinese cleanly', async () => {
+      const { translateActionDescription } = await import('../../i18n/chronicleTranslator');
+
+      expect(
+        translateActionDescription('Terran Federation constructed interceptor, starbase in Sector 201, Sector 101', 'zh')
+      ).toBe('Terran Federation 在 星区 201、星区 101 建造了 拦截机、星际基地');
+
+      expect(
+        translateActionDescription('Orion Hegemony moved fleet to Sector 202', 'zh')
+      ).toBe('Orion Hegemony 将舰队移动至 星区 202');
+
+      expect(
+        translateActionDescription('Planta finished exploration of Sector 301', 'zh')
+      ).toBe('Planta 完成了 星区 301 的探索');
+
+      expect(
+        translateActionDescription('Planta finished exploration', 'zh')
+      ).toBe('Planta 完成了星区探索');
+
+      const researchedZh = translateActionDescription('Hydran Progress researched starbase, improved_hull', 'zh');
+      expect(researchedZh).toContain('Hydran Progress 研发了 ');
+      expect(researchedZh).not.toContain('improved_hull');
+
+      expect(
+        translateActionDescription('Mechanema upgraded ship blueprints', 'zh')
+      ).toBe('Mechanema 升级了飞船蓝图');
+
+      expect(
+        translateActionDescription('Eridani Empire refreshed colony ships & adjusted influence', 'zh')
+      ).toBe('Eridani Empire 刷新了殖民船并调整了影响力圆片');
+
+      expect(
+        translateActionDescription('Descendants of Draco confirmed Passed turn for this round', 'zh')
+      ).toBe('Descendants of Draco 确认：已在本轮跳过');
+
+      expect(
+        translateActionDescription('Descendants of Draco confirmed action', 'zh')
+      ).toBe('Descendants of Draco 确认了行动');
+
+      // English passthrough remains untouched
+      expect(
+        translateActionDescription('Orion Hegemony moved fleet to Sector 202', 'en')
+      ).toBe('Orion Hegemony moved fleet to Sector 202');
+
+      // Galaxy Intel banner sits inside the map workspace below the top-4 right-4 toolbar
+      const fs = await import('fs');
+      const path = await import('path');
+      const appSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'App.tsx'), 'utf-8');
+      expect(appSrc).toContain('data-testid="galaxy-intel-update-banner"');
+      expect(appSrc).toContain('className="absolute top-16 right-4 z-30');
+      expect(appSrc).not.toContain('fixed top-24 right-4 z-40');
+    });
+
+    it('380. renders Combat Simulator shortcut icons in SectorInspector only when a battle exists and pre-loads sector layout via initialSectorSelection', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { SectorInspector } = await import('../../components/map/SectorInspector');
+      const { CombatSimulatorModal } = await import('../../components/simulator/CombatSimulatorModal');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const terran = game.players[0]!;
+      const orion = game.players[1]!;
+
+      // Pick a neutral / outer sector for clear battle testing
+      const targetSec = game.sectors.find((s) => s.sectorNumber !== 1 && s.discOwner !== terran.id && s.discOwner !== orion.id)!;
+      targetSec.ships = [
+        { id: 'sh_t1', ownerId: terran.id, type: 'cruiser', damage: 0 },
+      ];
+      targetSec.ancientsCount = 0;
+
+      const noop = () => {};
+
+      // 1. Single faction (no battle) -> no simulator shortcut rendered
+      const uncontestedHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(SectorInspector, {
+            sector: targetSec,
+            players: game.players,
+            activePlayer: terran,
+            allSectors: game.sectors,
+            onClose: noop,
+            onOpenCombatSimulatorForSector: noop,
+          })
+        )
+      );
+      expect(uncontestedHtml).not.toContain('data-testid="sector-header-simulate-combat-btn"');
+      expect(uncontestedHtml).not.toContain('data-testid="sector-simulate-combat-btn"');
+
+      // 2. Two opposing fleets -> both header and banner simulator shortcuts appear
+      targetSec.ships.push(
+        { id: 'sh_o1', ownerId: orion.id, type: 'interceptor', damage: 0 },
+        { id: 'sh_o2', ownerId: orion.id, type: 'interceptor', damage: 0 }
+      );
+      targetSec.playerEntryOrder = [orion.id, terran.id];
+
+      const contestedHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(SectorInspector, {
+            sector: targetSec,
+            players: game.players,
+            activePlayer: terran,
+            allSectors: game.sectors,
+            onClose: noop,
+            onOpenCombatSimulatorForSector: noop,
+          })
+        )
+      );
+      expect(contestedHtml).toContain('data-testid="sector-header-simulate-combat-btn"');
+      expect(contestedHtml).toContain('data-testid="sector-simulate-combat-btn"');
+
+      // 3. Draco peacefully sharing sector with Ancients -> NOT a battle
+      const dracoGame = createInitialGame(2, ['descendants_of_draco', 'terran_federation']);
+      const draco = dracoGame.players[0]!;
+      const dracoSec = dracoGame.sectors.find((s) => s.sectorNumber !== 1 && s.discOwner !== draco.id && s.discOwner !== dracoGame.players[1]!.id)!;
+      dracoSec.ships = [
+        { id: 'sh_d1', ownerId: draco.id, type: 'cruiser', damage: 0 },
+        { id: 'sh_a1', ownerId: 'ancient', type: 'ancient', damage: 0 },
+      ];
+      dracoSec.ancientsCount = 1;
+      const dracoPeaceHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(SectorInspector, {
+            sector: dracoSec,
+            players: dracoGame.players,
+            activePlayer: draco,
+            allSectors: dracoGame.sectors,
+            onClose: noop,
+            onOpenCombatSimulatorForSector: noop,
+          })
+        )
+      );
+      expect(dracoPeaceHtml).not.toContain('data-testid="sector-header-simulate-combat-btn"');
+      expect(dracoPeaceHtml).not.toContain('data-testid="sector-simulate-combat-btn"');
+
+      // 4. Nebula with multiple contested subsectors -> per-subsector shortcut buttons
+      targetSec.isNebula = true;
+      targetSec.ships = [
+        { id: 'n_t1', ownerId: terran.id, type: 'cruiser', damage: 0, subsector: 1 },
+        { id: 'n_o1', ownerId: orion.id, type: 'interceptor', damage: 0, subsector: 1 },
+        { id: 'n_t2', ownerId: terran.id, type: 'dreadnought', damage: 0, subsector: 3 },
+        { id: 'n_a3', ownerId: 'ancient', type: 'ancient', damage: 0, subsector: 3 },
+      ];
+      const nebulaHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(SectorInspector, {
+            sector: targetSec,
+            players: game.players,
+            activePlayer: terran,
+            allSectors: game.sectors,
+            onClose: noop,
+            onOpenCombatSimulatorForSector: noop,
+          })
+        )
+      );
+      expect(nebulaHtml).toContain('data-testid="sector-header-simulate-combat-btn"');
+      expect(nebulaHtml).toContain('data-testid="sector-simulate-combat-sub-1"');
+      expect(nebulaHtml).toContain('data-testid="sector-simulate-combat-sub-3"');
+      expect(nebulaHtml).not.toContain('data-testid="sector-simulate-combat-sub-2"');
+
+      // 5. CombatSimulatorModal opened with initialSectorSelection pre-loads that sector/subsector layout
+      const simHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(CombatSimulatorModal, {
+            isOpen: true,
+            onClose: noop,
+            gameState: game,
+            initialSectorSelection: `${targetSec.id}__sub_3`,
+          })
+        )
+      );
+      expect(simHtml).toContain('Terran Federation');
+      expect(simHtml).toContain('Ancient');
+    });
+
+    it('381. does not claim extra 1 VP in Orbital tech descriptions (en & zh)', async () => {
+      const { translateTechDesc } = await import('../../i18n/catalogTranslations');
+      const { TECH_CATALOG } = await import('../rules/techData');
+      const orbital = TECH_CATALOG.find((t) => t.id === 'orbital')!;
+      expect(orbital).toBeDefined();
+      const enDesc = translateTechDesc('orbital', orbital.description, 'en');
+      const zhDesc = translateTechDesc('orbital', orbital.description, 'zh');
+      expect(enDesc).not.toContain('1 VP');
+      expect(zhDesc).not.toContain('1 VP');
+      expect(zhDesc).toContain('轨道站');
+    });
   });
 });
 

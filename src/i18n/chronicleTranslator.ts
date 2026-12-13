@@ -114,6 +114,32 @@ function trTechTrack(raw: string): string {
   return raw;
 }
 
+function trSectorLabels(raw: string): string {
+  return raw
+    .split(',')
+    .map((part) => {
+      const t = part.trim();
+      const m = t.match(/^Sector\s+(\d+)$/i);
+      if (m) return `星区 ${m[1]}`;
+      const mHome = t.match(/^home_sector_(player_\d+)$/i);
+      if (mHome) return `母星星区`;
+      return trEntity(t);
+    })
+    .join('、');
+}
+
+function trTechList(raw: string): string {
+  return raw
+    .split(',')
+    .map((part) => {
+      const t = part.trim();
+      const byId = ALL_TECH_CATALOG.find((tech) => tech.id === t);
+      if (byId) return translateTechName(byId.id, byId.name, 'zh');
+      return trEntity(t);
+    })
+    .join('、');
+}
+
 function trList(raw: string): string {
   return raw
     .split(',')
@@ -213,6 +239,36 @@ export function translateActionDescription(description: string, language: AppLan
 
   m = description.match(/^(\S+) Action$/);
   if (m) return `${m[1]} 行动`;
+
+  // Galaxy Intel Update (`state.lastConfirmedAction.summary`) patterns
+  m = description.match(/^(.+?) constructed (.+?) in (.+)$/);
+  if (m) return `${m[1]} 在 ${trSectorLabels(m[3])} 建造了 ${trList(m[2])}`;
+
+  m = description.match(/^(.+?) moved fleet to (.+)$/);
+  if (m) return `${m[1]} 将舰队移动至 ${trSectorLabels(m[2])}`;
+
+  m = description.match(/^(.+?) finished exploration of (.+)$/);
+  if (m) return `${m[1]} 完成了 ${trSectorLabels(m[2])} 的探索`;
+
+  m = description.match(/^(.+?) finished exploration$/);
+  if (m) return `${m[1]} 完成了星区探索`;
+
+  m = description.match(/^(.+?) researched (.+)$/);
+  if (m) return `${m[1]} 研发了 ${trTechList(m[2])}`;
+
+  m = description.match(/^(.+?) upgraded ship blueprints$/);
+  if (m) return `${m[1]} 升级了飞船蓝图`;
+
+  m = description.match(/^(.+?) refreshed colony ships & adjusted influence$/);
+  if (m) return `${m[1]} 刷新了殖民船并调整了影响力圆片`;
+
+  if (description.endsWith(' confirmed action')) {
+    const actor = description.slice(0, -' confirmed action'.length);
+    return `${actor} 确认了行动`;
+  }
+
+  m = description.match(/^(.+?) confirmed (.+)$/);
+  if (m) return `${m[1]} 确认：${translateActionDescription(m[2], language)}`;
 
   return description;
 }

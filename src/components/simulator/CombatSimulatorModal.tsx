@@ -75,6 +75,7 @@ interface CombatSimulatorModalProps {
   isOpen: boolean;
   onClose: () => void;
   gameState?: GameState | null;
+  initialSectorSelection?: string | null;
 }
 
 const getPartGroups = (communityBalance: boolean, language: AppLanguage = 'en') => [
@@ -175,19 +176,34 @@ export const CombatSimulatorModal: React.FC<CombatSimulatorModalProps> = ({
   isOpen,
   onClose,
   gameState,
+  initialSectorSelection,
 }) => {
   const { l, language } = useLanguage();
+  const initialLoadedBattle = useMemo(() => {
+    if (!gameState || !initialSectorSelection) return null;
+    const [sectorId, subStr] = initialSectorSelection.split('__sub_');
+    if (!sectorId) return null;
+    const subsector = subStr ? (Number(subStr) as 1 | 2 | 3) : undefined;
+    return loadBattleFromSector(gameState, sectorId, subsector);
+  }, [gameState, initialSectorSelection]);
+
   // Attacker configuration
   const [attacker, setAttacker] = useState<SimulatorSideConfig>(() =>
-    createDefaultSimulatorSide('terran_federation')
+    initialLoadedBattle?.attacker ?? createDefaultSimulatorSide('terran_federation')
   );
 
   // Defenders configuration (Wave sequence for multi-faction battles)
-  const [defenders, setDefenders] = useState<SimulatorSideConfig[]>([
-    createDefaultSimulatorSide('ancient', {
-      isNpc: true,
-    }),
-  ]);
+  const [defenders, setDefenders] = useState<SimulatorSideConfig[]>(() =>
+    initialLoadedBattle
+      ? initialLoadedBattle.defenders && initialLoadedBattle.defenders.length > 0
+        ? initialLoadedBattle.defenders
+        : [initialLoadedBattle.defender]
+      : [
+          createDefaultSimulatorSide('ancient', {
+            isNpc: true,
+          }),
+        ]
+  );
   const [targetDefenderIndexForBp, setTargetDefenderIndexForBp] = useState<number>(0);
 
   // Simulation settings & results
@@ -207,6 +223,13 @@ export const CombatSimulatorModal: React.FC<CombatSimulatorModalProps> = ({
       setIncludeCommunityBalance(gameState.expansions.includes('community_balance'));
     }
   }, [gameState?.expansions]);
+
+  // Auto-load battle layout when opened from a contested Sector Inspector shortcut
+  useEffect(() => {
+    if (isOpen && gameState && initialSectorSelection) {
+      handleLoadSector(initialSectorSelection);
+    }
+  }, [isOpen, initialSectorSelection]);
 
   // Auto-clear toast
   useEffect(() => {

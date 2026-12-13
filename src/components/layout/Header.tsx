@@ -324,10 +324,11 @@ export const Header: React.FC<HeaderProps> = ({
                   : null;
               const isSecretRep =
                 state.phase !== 'GAME_OVER' &&
+                !p.isEliminated &&
                 Boolean(viewerPlayerId) &&
                 p.id !== viewerPlayerId &&
                 p.reputationTiles.length > 0;
-              const repSummary = computeSecretReputationScoreSummary(p, b, viewerPlayer);
+              const repSummary = computeSecretReputationScoreSummary(p, b, viewerPlayer, state.players);
               const displayVP = isSecretRep ? `${repSummary.knownTotalVP} + ${repSummary.repTileCount}?★` : `${b?.total ?? 0}★`;
               const passIdx = state.passedPlayerIds?.indexOf(p.id) ?? -1;
               const nextTile = passIdx !== -1 ? passIdx + 1 : null;
