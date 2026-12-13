@@ -449,6 +449,28 @@ export function getPlayerHumanName(
   return currentUserName || 'Player';
 }
 
+/**
+ * Resolves the seated user's display name (username / member name) if a member occupies
+ * the seat, falling back to `player.name` (e.g. "Player 1" or faction name) when unseated.
+ */
+export function getSeatedPlayerName(
+  player?: { id?: string; name?: string } | null,
+  seatIndex?: number,
+  members?: Array<{ username?: string; name?: string; seat?: number | string }> | null
+): string {
+  if (typeof seatIndex === 'number' && members && members.length > 0) {
+    const member = members.find((m) => m && m.seat === seatIndex);
+    const mName = member?.username?.trim() || member?.name?.trim();
+    if (mName) return mName;
+  }
+  const pName = player?.name?.trim();
+  if (pName) return pName;
+  if (typeof seatIndex === 'number' && seatIndex >= 0) {
+    return `Player ${seatIndex + 1}`;
+  }
+  return player?.id || 'Player';
+}
+
 export function playerHasWormholeGenerator(player: PlayerState): boolean {
   return (
     player.techTrack.researched.some((t) => t.id === 'wormhole_generator') ||
@@ -1248,11 +1270,43 @@ export function hasAvailablePulsarForPlayer(state: GameState, playerId: string):
   );
 }
 
+function clearEliminatedTurnState(state: GameState, player: PlayerState): void {
+  player.isEliminated = true;
+  player.hasPassed = true;
+  player.autoPassReactions = false;
+  player.forceAutoPassReactions = false;
+  player.passInAdvance = false;
+  player.isFirstPasser = false;
+  if (player.influenceTrack) {
+    player.influenceTrack.discsOnTrack = 0;
+  }
+  if (player.colonyShips) {
+    player.colonyShips.ready = 0;
+  }
+  player.actionsTakenThisRound = 0;
+  player.graveyardCubes = { money: 0, science: 0, material: 0 };
+
+  if (Array.isArray(state.passedPlayerIds)) {
+    state.passedPlayerIds = state.passedPlayerIds.filter((id) => id !== player.id);
+  }
+  if (Array.isArray(state.turnOrder)) {
+    state.turnOrder = state.turnOrder.filter((id) => id !== player.id);
+  }
+  if (state.firstPlayerPassedThisRound === player.id) {
+    const livingFirstPasser = state.players.find((p) => !p.isEliminated && p.isFirstPasser);
+    state.firstPlayerPassedThisRound = livingFirstPasser?.id;
+  }
+}
+
 function recordPlayerPassInActionPhase(
   state: GameState,
   player: PlayerState,
   reason: 'manual' | 'pass_in_advance' | 'no_resources'
 ): void {
+  if (player.isEliminated) {
+    clearEliminatedTurnState(state, player);
+    return;
+  }
   state.pendingExploreActivations = 0;
   state.consecutivePasses = (state.consecutivePasses || 0) + 1;
 
@@ -1345,9 +1399,19 @@ export function advanceTurnOrAutoPass(state: GameState, checkCurrentPlayerFirst:
   }
 
   let loopCount = 0;
-  while (loopCount < activePlayers.length) {
+  while (loopCount < state.players.length) {
     const activeP = state.players[state.activePlayerIndex];
-    if (!activeP || activeP.isEliminated) break;
+    if (!activeP) break;
+    if (activeP.isEliminated) {
+      clearEliminatedTurnState(state, activeP);
+      if (haveAllActivePlayersPassed(state, activePlayers)) {
+        transitionActionPhaseToCombat(state);
+        return;
+      }
+      state.activePlayerIndex = getNextActivePlayerIndex(state);
+      loopCount++;
+      continue;
+    }
 
     const hasPassed = activeP.hasPassed || state.passedPlayerIds.includes(activeP.id);
     const hasDiscsLeft = (activeP.influenceTrack?.discsOnTrack ?? 0) > 0;
@@ -2700,6 +2764,9 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
   const player = state.players.find((p) => p.id === action.playerId);
   if (!player) {
     return { valid: false, error: 'Player not found.' };
+  }
+  if (player.isEliminated) {
+    return { valid: false, error: 'Eliminated players cannot take actions.' };
   }
 
   if (action.type === 'SET_COMBAT_PLAN') {
@@ -6081,9 +6148,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         player.ambassadorCubes[targetPlayer.id] = initCube;
         targetPlayer.ambassadorCubes[player.id] = tgtCube;
 
-        const cubeIcon = (c: string) => (c === 'money' ? '💰' : c === 'science' ? '🔬' : '🔨');
+        const cubeLabel = (c: string) => (c === 'money' ? 'Money' : c === 'science' ? 'Science' : 'Material');
         addLog(
-          `🤝 ${player.name} (${cubeIcon(initCube)}) and ${targetPlayer.name} (${cubeIcon(tgtCube)}) established Diplomatic Relations and exchanged Ambassadors (+1 VP each)!`,
+          `🤝 ${player.name} (${cubeLabel(initCube)}) and ${targetPlayer.name} (${cubeLabel(tgtCube)}) established Diplomatic Relations and exchanged Ambassadors (+1 VP each)!`,
           'action'
         );
       }
@@ -6106,9 +6173,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         targetId: action.targetPlayerId,
         initiatorCube: action.initiatorCube,
       };
-      const cubeIcon = (c: string) => (c === 'money' ? '💰' : c === 'science' ? '🔬' : '🔨');
+      const cubeLabel = (c: string) => (c === 'money' ? 'Money' : c === 'science' ? 'Science' : 'Material');
       addLog(
-        `🤝 ${player.name} proposed an Ambassador Exchange with ${targetPlayer ? targetPlayer.name : 'another empire'} (offering a ${cubeIcon(action.initiatorCube)} cube). Waiting for acceptance.`,
+        `🤝 ${player.name} proposed an Ambassador Exchange with ${targetPlayer ? targetPlayer.name : 'another empire'} (offering a ${cubeLabel(action.initiatorCube)} cube). Waiting for acceptance.`,
         'action'
       );
       return { success: true, newState };
@@ -6146,9 +6213,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         initiator.ambassadorCubes[responder.id] = initCube;
         responder.ambassadorCubes[initiator.id] = tgtCube;
 
-        const cubeIcon = (c: string) => (c === 'money' ? '💰' : c === 'science' ? '🔬' : '🔨');
+        const cubeLabel = (c: string) => (c === 'money' ? 'Money' : c === 'science' ? 'Science' : 'Material');
         addLog(
-          `🤝 ${responder.name} ACCEPTED the Diplomatic Proposal from ${initiator.name}! Exchanged ambassadors (${cubeIcon(tgtCube)} / ${cubeIcon(initCube)}) (+1 VP each).`,
+          `🤝 ${responder.name} ACCEPTED the Diplomatic Proposal from ${initiator.name}! Exchanged ambassadors (${cubeLabel(tgtCube)} / ${cubeLabel(initCube)}) (+1 VP each).`,
           'action'
         );
       } else if (initiator) {
@@ -6881,6 +6948,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         addLog(`${player.name} secured Sector ${sector.sectorNumber} and uncovered Ancient Discovery Cache "${newState.pendingDiscovery.discovery.name}"! Awaiting commander's decision...`, 'system');
       } else if (newState.phase === 'COMBAT_PHASE' && !newState.activeCombat) {
         checkAndTriggerCombat(newState);
+      } else {
+        checkAndApplyPlayerEliminations(newState);
+        checkLastSurvivorGameOver(newState);
       }
 
       return { success: true, newState };
@@ -7438,13 +7508,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
             deficit: Math.abs(curPlayer.resources.money),
           };
         } else {
-          curPlayer.isEliminated = true;
-          curPlayer.resources.money = 0;
-          for (const sec of newState.sectors) {
-            sec.ships = sec.ships.filter((s) => s.ownerId !== curPlayer.id);
-            if (sec.discOwner === curPlayer.id) sec.discOwner = undefined;
-          }
-          addLog(
+          eliminatePlayerFromGame(
+            newState,
+            curPlayer,
             `🚨 CIVILIZATION COLLAPSE: ${curPlayer.name} has no sectors remaining to abandon and is ELIMINATED!`,
             'economy'
           );
@@ -7563,6 +7629,13 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
 
       if (actingPlayer && applyHolyCommunionEndOfTurn(newState, actingPlayer, addLog)) {
         return { success: true, newState };
+      }
+
+      if (conf.actionType === 'INFLUENCE') {
+        checkAndApplyPlayerEliminations(newState);
+        if (checkLastSurvivorGameOver(newState)) {
+          return { success: true, newState };
+        }
       }
 
       // Advance turn or proceed to combat phase if all passed consecutively (with auto-pass reactions)
@@ -7750,6 +7823,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         (!newState.pendingPopulationReturnChoices || newState.pendingPopulationReturnChoices.length === 0)
       ) {
         checkAndTriggerCombat(newState);
+      } else {
+        checkAndApplyPlayerEliminations(newState);
+        checkLastSurvivorGameOver(newState);
       }
       return { success: true, newState };
     }
@@ -8231,8 +8307,9 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
       );
       draft.currentDraftIndex += 1;
 
+      const drafterHumanName = getSeatedPlayerName(prevPlayer, pIdx >= 0 ? pIdx : undefined, newState.members);
       addLog(
-        `🏛️ ${builtPlayer.name} drafted ${faction.name}! (Seated at Ring 2 Position ${pos + 1})`,
+        `🏛️ ${drafterHumanName} drafted ${faction.name}! (Seated at Ring 2 Position ${pos + 1})`,
         'action'
       );
       if (builtPlayer.reputationTiles.length > 0) {
@@ -8616,6 +8693,14 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
     if (isTurnEndingForHolyCommunion && applyHolyCommunionEndOfTurn(newState, player, addLog)) {
       syncExilesOrbitalShips(newState);
       return { success: true, newState };
+    }
+
+    if (action.type === 'INFLUENCE') {
+      checkAndApplyPlayerEliminations(newState);
+      if (checkLastSurvivorGameOver(newState)) {
+        syncExilesOrbitalShips(newState);
+        return { success: true, newState };
+      }
     }
 
     advanceTurnOrAutoPass(newState);
@@ -9233,6 +9318,10 @@ function applySelectedBombardmentDestruction(
     }
   }
   cleanupTechnoMagicUpgrades(state, sector.id);
+  if (!state.pendingCombatConquest) {
+    checkAndApplyPlayerEliminations(state);
+    checkLastSurvivorGameOver(state);
+  }
 }
 
 function finalizeBombardmentAndOverthrow(
@@ -10558,6 +10647,12 @@ export function checkAndTriggerCombat(state: GameState): void {
     }
   }
 
+  // Check if any player lost all board presence (0 controlled sectors & 0 ships) before Upkeep
+  checkAndApplyPlayerEliminations(state);
+  if (checkLastSurvivorGameOver(state)) {
+    return;
+  }
+
   // If no combat or hostile sector remaining, advance to UPKEEP_PHASE
   transitionToUpkeep(state);
 }
@@ -10671,6 +10766,154 @@ export function executeUpkeepCalculations(state: GameState): void {
   checkNextBankruptcyOrCleanup(state);
 }
 
+export function eliminatePlayerFromGame(
+  state: GameState,
+  target: PlayerState,
+  logMessage: string,
+  logType: 'economy' | 'combat' = 'economy'
+): void {
+  clearEliminatedTurnState(state, target);
+  target.resources.money = 0;
+
+  if (state.players[state.firstPlayerIndex]?.id === target.id) {
+    const firstLiving = state.players.findIndex((p) => !p.isEliminated);
+    if (firstLiving !== -1) {
+      state.firstPlayerIndex = firstLiving;
+    }
+  }
+  if (state.phase === 'ACTION_PHASE' && state.players[state.activePlayerIndex]?.id === target.id) {
+    const nextIdx = getNextActivePlayerIndex(state);
+    if (state.players[nextIdx] && !state.players[nextIdx]!.isEliminated) {
+      state.activePlayerIndex = nextIdx;
+    }
+  }
+
+  for (const sec of state.sectors) {
+    sec.ships = sec.ships.filter((s) => s.ownerId !== target.id);
+    if (sec.discOwner === target.id) {
+      sec.discOwner = undefined;
+      if (sec.isPulsar) {
+        sec.pulsarSlot = undefined;
+        if (state.galacticEvents?.pulsars?.[sec.id]) {
+          delete state.galacticEvents.pulsars[sec.id];
+        }
+      }
+    }
+    if (sec.shrineOwner === target.id) {
+      sec.shrineOwner = undefined;
+    }
+    for (const pl of sec.planets) {
+      if (pl.colonizedBy === target.id) {
+        pl.colonizedBy = undefined;
+        pl.colonizedResource = undefined;
+      }
+      if (pl.shrineOwner === target.id) {
+        pl.shrineOwner = undefined;
+      }
+    }
+  }
+
+  if (
+    state.pendingDiplomacyProposal &&
+    (state.pendingDiplomacyProposal.initiatorId === target.id ||
+      state.pendingDiplomacyProposal.targetId === target.id)
+  ) {
+    state.pendingDiplomacyProposal = null;
+  }
+  if (state.pendingBankruptcy?.playerId === target.id) {
+    state.pendingBankruptcy = null;
+  }
+  if (state.upkeepReadyPlayers) {
+    state.upkeepReadyPlayers[target.id] = true;
+  }
+  if (state.pendingPopulationReturnChoices) {
+    const remainingPop = state.pendingPopulationReturnChoices.filter((c) => c.playerId !== target.id);
+    state.pendingPopulationReturnChoices = remainingPop.length > 0 ? remainingPop : null;
+  }
+  if (state.pendingAmbassadorCubeReturns) {
+    const remainingAmb = state.pendingAmbassadorCubeReturns.filter((c) => c.playerId !== target.id);
+    state.pendingAmbassadorCubeReturns = remainingAmb.length > 0 ? remainingAmb : null;
+  }
+
+  state.log.unshift({
+    id: `log_${Date.now()}_eliminated_${target.id}`,
+    timestamp: Date.now(),
+    round: state.round,
+    phase: state.phase,
+    playerId: target.id,
+    message: logMessage,
+    type: logType,
+  });
+}
+
+export function checkAndApplyPlayerEliminations(state: GameState): PlayerState[] {
+  if (state.phase === 'DRAFT_PHASE' || state.phase === 'GAME_OVER' || state.activeCombat) {
+    return [];
+  }
+  const eliminatedNow: PlayerState[] = [];
+  for (const p of state.players) {
+    if (p.isEliminated) continue;
+    const hasControlledSector = state.sectors.some((s) => s.discOwner === p.id);
+    const hasShipsOnBoard = state.sectors.some((s) => s.ships.some((sh) => sh.ownerId === p.id));
+    const hasDelayedBlackHole = Boolean(
+      state.galacticEvents?.blackHoleDelayedShips?.some((b) => b.ownerId === p.id)
+    );
+    const hasPendingResolution =
+      state.pendingDiscovery?.playerId === p.id ||
+      state.pendingCombatConquest?.winnerPlayerId === p.id ||
+      state.pendingExploreControl?.playerId === p.id ||
+      state.pendingActionConfirmation?.playerId === p.id ||
+      state.pendingReputationDraw?.playerId === p.id ||
+      Boolean(state.pendingPopulationReturnChoices?.some((c) => c.playerId === p.id));
+
+    if (!hasControlledSector && !hasShipsOnBoard && !hasDelayedBlackHole && !hasPendingResolution) {
+      eliminatePlayerFromGame(
+        state,
+        p,
+        `🚨 CIVILIZATION COLLAPSE: ${p.name} has no controlled sectors or ships remaining and is ELIMINATED from the galaxy!`,
+        'combat'
+      );
+      eliminatedNow.push(p);
+    }
+  }
+  return eliminatedNow;
+}
+
+export function checkLastSurvivorGameOver(state: GameState): boolean {
+  if (state.players.length <= 1 || state.phase === 'DRAFT_PHASE' || state.phase === 'GAME_OVER') {
+    return false;
+  }
+  if (
+    state.activeCombat ||
+    state.pendingCombatConquest ||
+    state.pendingDiscovery ||
+    state.pendingReputationDraw ||
+    state.pendingBankruptcy ||
+    (state.pendingPopulationReturnChoices && state.pendingPopulationReturnChoices.length > 0)
+  ) {
+    return false;
+  }
+
+  const survivors = state.players.filter((p) => !p.isEliminated);
+  if (survivors.length <= 1) {
+    state.phase = 'GAME_OVER';
+    state.log.unshift({
+      id: `log_${Date.now()}_last_survivor`,
+      timestamp: Date.now(),
+      round: state.round,
+      phase: 'GAME_OVER',
+      playerId: survivors[0]?.id,
+      message: survivors[0]
+        ? `🏆 GALACTIC VICTORY: ${survivors[0].name} is the last remaining civilization in the galaxy!`
+        : '🏆 GALACTIC VICTORY: All civilizations collapsed!',
+      type: 'system',
+    });
+    calculateFinalScores(state);
+    return true;
+  }
+  return false;
+}
+
 export function checkNextBankruptcyOrCleanup(state: GameState): void {
   const bankruptPlayer = state.players.find(
     (p) => !p.isEliminated && p.resources.money < 0
@@ -10698,21 +10941,12 @@ export function checkNextBankruptcyOrCleanup(state: GameState): void {
       return;
     } else {
       // Deficit persists after abandoning all sectors -> eliminate player immediately!
-      bankruptPlayer.isEliminated = true;
-      bankruptPlayer.resources.money = 0;
-      for (const sec of state.sectors) {
-        sec.ships = sec.ships.filter((s) => s.ownerId !== bankruptPlayer.id);
-        if (sec.discOwner === bankruptPlayer.id) sec.discOwner = undefined;
-      }
-      state.log.unshift({
-        id: `log_${Date.now()}_eliminated_${bankruptPlayer.id}`,
-        timestamp: Date.now(),
-        round: state.round,
-        phase: 'UPKEEP_PHASE',
-        playerId: bankruptPlayer.id,
-        message: `🚨 CIVILIZATION COLLAPSE: ${bankruptPlayer.name} has no sectors remaining to abandon and is ELIMINATED from the galaxy!`,
-        type: 'economy',
-      });
+      eliminatePlayerFromGame(
+        state,
+        bankruptPlayer,
+        `🚨 CIVILIZATION COLLAPSE: ${bankruptPlayer.name} has no sectors remaining to abandon and is ELIMINATED from the galaxy!`,
+        'economy'
+      );
 
       checkNextBankruptcyOrCleanup(state);
       return;
@@ -10720,6 +10954,11 @@ export function checkNextBankruptcyOrCleanup(state: GameState): void {
   }
 
   state.pendingBankruptcy = null;
+
+  checkAndApplyPlayerEliminations(state);
+  if (checkLastSurvivorGameOver(state)) {
+    return;
+  }
 
   // Official Eclipse Upkeep Sequence: Science and Materials production are collected
   // AFTER all budget deficits and bankruptcy/sector abandonments are resolved!
@@ -10867,6 +11106,11 @@ export function transitionToCleanup(state: GameState): void {
     state.galacticEvents.blackHoleDelayedShips = remaining;
   }
 
+  checkAndApplyPlayerEliminations(state);
+  if (checkLastSurvivorGameOver(state)) {
+    return;
+  }
+
   if (state.round >= state.maxRounds) {
     state.phase = 'GAME_OVER';
     calculateFinalScores(state);
@@ -10896,6 +11140,10 @@ export function transitionToCleanup(state: GameState): void {
 
   // Reset players action discs and passing status
   for (const player of state.players) {
+    if (player.isEliminated) {
+      clearEliminatedTurnState(state, player);
+      continue;
+    }
     player.hasPassed = false;
     player.autoPassReactions = false;
     player.forceAutoPassReactions = false;
@@ -10980,11 +11228,20 @@ export function transitionToCleanup(state: GameState): void {
     for (const p of state.players) p.isFirstPasser = false;
   } else {
     // Base game: first passer becomes first player, rotation is clockwise around the galaxy
-    const firstPasserIndex = state.players.findIndex((p) => p.isFirstPasser);
+    const firstPasserIndex = state.players.findIndex((p) => p.isFirstPasser && !p.isEliminated);
     if (firstPasserIndex !== -1) {
       state.firstPlayerIndex = firstPasserIndex;
       state.activePlayerIndex = firstPasserIndex;
-      for (const p of state.players) p.isFirstPasser = false;
+    } else if (state.players[state.firstPlayerIndex]?.isEliminated) {
+      const nextFirstIdx = state.players.findIndex((p) => !p.isEliminated);
+      if (nextFirstIdx !== -1) {
+        state.firstPlayerIndex = nextFirstIdx;
+        state.activePlayerIndex = nextFirstIdx;
+      }
+    }
+    for (const p of state.players) p.isFirstPasser = false;
+    if (state.players[state.activePlayerIndex]?.isEliminated) {
+      state.activePlayerIndex = getNextActivePlayerIndex(state);
     }
     // Update base game turnOrder clockwise from firstPlayerIndex.
     // For Warped Universe, always use geometric homeworld angles so existing pre-fix games self-heal;
@@ -11032,7 +11289,7 @@ export function computeCurrentScores(state: GameState): {
   leaderPlayerId: string;
 } {
   const scores: Record<string, PlayerScoreBreakdown> = {};
-  let leaderPlayerId = state.players[0]?.id || '';
+  let leaderPlayerId = state.players.find((p) => !p.isEliminated)?.id || state.players[0]?.id || '';
   let maxScore = -999;
 
   for (const p of state.players) {
@@ -11174,7 +11431,9 @@ export function computeCurrentScores(state: GameState): {
     // 9. Traitor Tile Penalty (-2 VP normally, -4 VP for Kurita Prefecture, 0 for Rho Indi)
     const traitorVP = state.traitorPlayerId === p.id ? getTraitorTilePenalty(p) : 0;
 
-    const total = sectorVP + monolithVP + repVP + techVP + ambassadorVP + discoveryVP + discoveryWarpPortalVP + artifactCodexVP + ancientMightVP + speciesBonus + traitorVP;
+    const total = p.isEliminated
+      ? 0
+      : sectorVP + monolithVP + repVP + techVP + ambassadorVP + discoveryVP + discoveryWarpPortalVP + artifactCodexVP + ancientMightVP + speciesBonus + traitorVP;
 
     scores[p.id] = {
       sectors: sectorVP,
@@ -11188,7 +11447,7 @@ export function computeCurrentScores(state: GameState): {
       total,
     };
 
-    if (total > maxScore) {
+    if (!p.isEliminated && total > maxScore) {
       maxScore = total;
       leaderPlayerId = p.id;
     }

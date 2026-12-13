@@ -33,8 +33,11 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
   const { l, language } = useLanguage();
   const { scores, leaderPlayerId } = computeCurrentScores(state);
 
-  // Rank players by total VP descending
+  // Rank active players above eliminated players, then by total VP descending
   const rankedPlayers = [...state.players].sort((a, b) => {
+    if (Boolean(a.isEliminated) !== Boolean(b.isEliminated)) {
+      return a.isEliminated ? 1 : -1;
+    }
     const scoreA = scores[a.id]?.total ?? 0;
     const scoreB = scores[b.id]?.total ?? 0;
     if (scoreB !== scoreA) return scoreB - scoreA;
@@ -147,7 +150,7 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
                     speciesBonus: 0,
                     total: 0,
                   };
-                  const isLeader = rankIdx === 0;
+                  const isLeader = rankIdx === 0 && !player.isEliminated;
                   const originalIndex = state.players.findIndex((p) => p.id === player.id);
                   const viewerPlayer =
                     viewerPlayerId && viewerPlayerId !== '__spectator__'
@@ -165,7 +168,7 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
                       key={player.id}
                       onClick={() => onSelectPlayer && onSelectPlayer(originalIndex)}
                       className={`hover:bg-slate-800/50 transition-colors cursor-pointer ${
-                        isLeader ? 'bg-amber-950/20' : ''
+                        player.isEliminated ? 'opacity-50 bg-rose-950/10' : isLeader ? 'bg-amber-950/20' : ''
                       }`}
                     >
                       {/* Rank */}
@@ -188,7 +191,12 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
                           />
                           <div>
                             <div className="font-bold text-white flex items-center gap-1.5 flex-wrap">
-                              <span className="whitespace-nowrap">{player.name}</span>
+                              <span className={`whitespace-nowrap ${player.isEliminated ? 'line-through text-slate-400' : ''}`}>{player.name}</span>
+                              {player.isEliminated && (
+                                <span className="text-[10px] text-rose-300 font-semibold px-1.5 py-0.2 bg-rose-950/80 border border-rose-700 rounded shrink-0">
+                                  {l('Eliminated', '已淘汰')}
+                                </span>
+                              )}
                               {isLeader && (
                                 <span className="text-[10px] text-amber-400 font-semibold px-1.5 py-0.2 bg-amber-950/80 border border-amber-800 rounded shrink-0">
                                   {l('Leader', '领先')}

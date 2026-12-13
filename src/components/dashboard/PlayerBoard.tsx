@@ -189,7 +189,16 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                 </span>
               );
             })()}
-            {player.hasPassed && (
+            {player.isEliminated && (
+              <span
+                data-testid="playerboard-eliminated-badge"
+                className="text-[9px] font-bold bg-rose-950/90 text-rose-300 border border-rose-600 px-1.5 py-0.2 rounded uppercase font-sans shrink-0"
+                title={l('Civilization eliminated from the galaxy', '该文明已被淘汰出银河')}
+              >
+                {l('Eliminated', '已淘汰')}
+              </span>
+            )}
+            {player.hasPassed && !player.isEliminated && (
               <span className="text-[9px] bg-slate-800 text-amber-400 px-1 py-0.2 rounded uppercase font-sans shrink-0">
                 {compact ? l('Pass', '已过') : l('Passed', '已过')}
               </span>

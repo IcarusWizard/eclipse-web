@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { GameLogEntry } from '../../engine/types/state';
 import { PlayerState } from '../../engine/types/player';
-import { ScrollText, ChevronDown, ChevronUp, Maximize2, Minimize2, Swords, Coins, Sparkles, Activity } from 'lucide-react';
+import { ScrollText, ChevronDown, ChevronUp, Maximize2, Minimize2, Swords, Coins, FlaskConical, Hammer, Sparkles, Activity } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { translateChronicleMessage, maskHiddenReputationVpInChronicle } from '../../i18n/chronicleTranslator';
 import { formatEntryFullDateTime, formatEntryTimestamp, spansMultipleDays } from '../../i18n/timeFormat';
@@ -314,7 +314,63 @@ export const GameLogDrawer: React.FC<GameLogDrawerProps> = ({
                         const rawMsg = shouldHideRepVp
                           ? maskHiddenReputationVpInChronicle(rawWithFaction)
                           : rawWithFaction;
-                        return translateChronicleMessage(rawMsg, language);
+                        const translatedMsg = translateChronicleMessage(rawMsg, language);
+
+                        if (translatedMsg.startsWith('🤝')) {
+                          const renderCubeSvg = (token: string, keyIdx: number) => {
+                            const lower = token.toLowerCase();
+                            if (token === '💰' || lower === 'money' || token === '信用点') {
+                              return (
+                                <Coins
+                                  key={`amb_icon_${keyIdx}`}
+                                  className="w-3.5 h-3.5 text-yellow-400 inline align-[-2px] shrink-0"
+                                  aria-label={l('Money', '信用点')}
+                                />
+                              );
+                            }
+                            if (token === '🔬' || lower === 'science' || token === '科研') {
+                              return (
+                                <FlaskConical
+                                  key={`amb_icon_${keyIdx}`}
+                                  className="w-3.5 h-3.5 text-pink-400 inline align-[-2px] shrink-0"
+                                  aria-label={l('Science', '科研')}
+                                />
+                              );
+                            }
+                            if (token === '🔨' || lower === 'material' || token === '材料') {
+                              return (
+                                <Hammer
+                                  key={`amb_icon_${keyIdx}`}
+                                  className="w-3.5 h-3.5 text-amber-500 inline align-[-2px] shrink-0"
+                                  aria-label={l('Material', '材料')}
+                                />
+                              );
+                            }
+                            return token;
+                          };
+
+                          const tokenRe =
+                            /(?<=\()(?:💰|🔬|🔨|Money|Science|Material|信用点|科研|材料)(?=\s*\/|\))|(?<=offering a |提供 )(?:💰|🔬|🔨|Money|Science|Material|信用点|科研|材料)(?= cube| 人口方块)|(?<=\/\s)(?:💰|🔬|🔨|Money|Science|Material|信用点|科研|材料)(?=\))/g;
+                          const parts: React.ReactNode[] = [];
+                          let lastIndex = 0;
+                          let match: RegExpExecArray | null;
+                          let matchIdx = 0;
+                          while ((match = tokenRe.exec(translatedMsg)) !== null) {
+                            if (match.index > lastIndex) {
+                              parts.push(translatedMsg.slice(lastIndex, match.index));
+                            }
+                            parts.push(renderCubeSvg(match[0], matchIdx++));
+                            lastIndex = match.index + match[0].length;
+                          }
+                          if (parts.length > 0) {
+                            if (lastIndex < translatedMsg.length) {
+                              parts.push(translatedMsg.slice(lastIndex));
+                            }
+                            return <>{parts}</>;
+                          }
+                        }
+
+                        return translatedMsg;
                       })()}
                     </div>
                   </div>

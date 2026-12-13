@@ -595,17 +595,25 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^⚔️ (.+?) ended movement in allied space of (.+?), breaking the alliance and claiming the Traitor Tile \((-?\d+) VP\)!$/);
   if (m) return `⚔️ ${m[1]} 在盟友 ${m[2]} 的星区结束了移动，背弃同盟并获得了「叛徒板块」(${m[3]} VP)！`;
 
+  const trAmbCube = (token: string): string => {
+    const t = token.trim().toLowerCase();
+    if (t === '💰' || t === 'money' || t === '信用点') return '信用点';
+    if (t === '🔬' || t === 'science' || t === '科研') return '科研';
+    if (t === '🔨' || t === 'material' || t === '材料') return '材料';
+    return token;
+  };
+
   m = message.match(/^🤝 (.+?) \((.+?)\) and (.+?) \((.+?)\) established Diplomatic Relations and exchanged Ambassadors \(\+1 VP each\)!$/);
-  if (m) return `🤝 ${m[1]} (${m[2]}) 与 ${m[3]} (${m[4]}) 缔结外交关系并互换大使（各自 +1 VP）！`;
+  if (m) return `🤝 ${m[1]} (${trAmbCube(m[2])}) 与 ${m[3]} (${trAmbCube(m[4])}) 缔结外交关系并互换大使（各自 +1 VP）！`;
 
   m = message.match(/^🤝 (.+?) proposed an Ambassador Exchange with (.+?) \(offering a (.+?) cube\)\. Waiting for acceptance\.$/);
-  if (m) return `🤝 ${m[1]} 向 ${m[2] === 'another empire' ? '另一帝国' : m[2]} 提出了互换大使外交请求（提供 ${m[3]} 人口方块），等待对方回应。`;
+  if (m) return `🤝 ${m[1]} 向 ${m[2] === 'another empire' ? '另一帝国' : m[2]} 提出了互换大使外交请求（提供 ${trAmbCube(m[3])} 人口方块），等待对方回应。`;
 
   m = message.match(/^🤝 Diplomatic proposal between (.+?) and (.+?) cancelled: (.+)$/);
   if (m) return `🤝 ${m[1]} 与 ${m[2]} 之间的外交提议已取消：${m[3]}`;
 
   m = message.match(/^🤝 (.+?) ACCEPTED the Diplomatic Proposal from (.+?)! Exchanged ambassadors \((.+?) \/ (.+?)\) \(\+1 VP each\)\.$/);
-  if (m) return `🤝 ${m[1]} 接受了 ${m[2]} 的外交提议！双方互换大使 (${m[3]} / ${m[4]})（各自 +1 VP）。`;
+  if (m) return `🤝 ${m[1]} 接受了 ${m[2]} 的外交提议！双方互换大使 (${trAmbCube(m[3])} / ${trAmbCube(m[4])})（各自 +1 VP）。`;
 
   m = message.match(/^🤝 (.+?) DECLINED the Diplomatic Proposal from (.+?)\.$/);
   if (m) return `🤝 ${m[1]} 拒绝了 ${m[2]} 的外交提议。`;
@@ -703,8 +711,18 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^⚠️ TACTICAL BANKRUPTCY: (.+?) has a budget deficit of (\d+) Credits! Must abandon controlled sectors to balance the budget\.$/);
   if (m) return `⚠️ 战术破产危机：${m[1]} 面临 ${m[2]} 信用预算赤字！必须放弃部分受控星区以平衡收支。`;
 
-  m = message.match(/^🚨 CIVILIZATION COLLAPSE: (.+?) has no sectors remaining to abandon and is ELIMINATED from the galaxy!$/);
+  m = message.match(/^🚨 CIVILIZATION COLLAPSE: (.+?) has no sectors remaining to abandon and is ELIMINATED(?: from the galaxy)?!$/);
   if (m) return `🚨 文明崩溃：${m[1]} 已无星区可放弃，被淘汰出银河！`;
+
+  m = message.match(/^🚨 CIVILIZATION COLLAPSE: (.+?) has no controlled sectors or ships remaining and is ELIMINATED from the galaxy!$/);
+  if (m) return `🚨 文明崩溃：${m[1]} 已失去所有受控星区与舰船，被淘汰出银河！`;
+
+  m = message.match(/^🏆 GALACTIC VICTORY: (.+?) is the last remaining civilization in the galaxy!$/);
+  if (m) return `🏆 银河胜利：${m[1]} 成为星海中最后幸存的文明！`;
+
+  if (message === '🏆 GALACTIC VICTORY: All civilizations collapsed!') {
+    return '🏆 银河胜利：所有文明均已崩溃！';
+  }
 
   m = message.match(/^(.+?) abandoned Sector (\d+) during bankruptcy, saving (\d+) upkeep!$/);
   if (m) return `${m[1]} 在破产清算中放弃了星区 ${m[2]}，节省了 ${m[3]} 信用维护费！`;

@@ -18,6 +18,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ state, onExitToLob
   const winner = state.players.find((p) => p.id === state.winnerId);
   const scores = state.finalScores || {};
   const rankedPlayers = [...state.players].sort((a, b) => {
+    if (Boolean(a.isEliminated) !== Boolean(b.isEliminated)) {
+      return a.isEliminated ? 1 : -1;
+    }
     const scoreA = scores[a.id]?.total ?? 0;
     const scoreB = scores[b.id]?.total ?? 0;
     if (scoreB !== scoreA) return scoreB - scoreA;
@@ -25,6 +28,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ state, onExitToLob
     if (b.id === state.winnerId && a.id !== state.winnerId) return 1;
     return 0;
   });
+  const endedByLastSurvivor =
+    state.players.length > 1 && state.players.filter((p) => !p.isEliminated).length <= 1;
 
   // Minimized floating banner allowing players to inspect the map and boards below the h-16 Header (Bug 124)
   if (isMinimized) {
@@ -74,10 +79,15 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ state, onExitToLob
           {l('GALACTIC SUPREMACY ACHIEVED!', '银河霸业达成！')}
         </h2>
         <p className="text-sm text-slate-400 mt-1 mb-6">
-          {l(
-            '8 Rounds of deep space exploration and empire building have concluded.',
-            '历时 8 轮的深空探索与帝国扩张已落下帷幕。'
-          )}
+          {endedByLastSurvivor
+            ? l(
+                'All rival civilizations were eliminated. The last surviving empire claims galactic supremacy!',
+                '所有敌对文明均已被淘汰，最后幸存的帝国夺得了银河霸权！'
+              )
+            : l(
+                `${state.maxRounds} Rounds of deep space exploration and empire building have concluded.`,
+                `历时 ${state.maxRounds} 轮的深空探索与帝国扩张已落下帷幕。`
+              )}
         </p>
 
         {winner && (
@@ -122,12 +132,26 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ state, onExitToLob
                 const isWinner = p.id === state.winnerId;
 
                 return (
-                  <tr key={p.id} className={isWinner ? 'bg-amber-950/20 font-bold' : ''}>
+                  <tr
+                    key={p.id}
+                    className={
+                      p.isEliminated
+                        ? 'bg-rose-950/10 opacity-50'
+                        : isWinner
+                        ? 'bg-amber-950/20 font-bold'
+                        : ''
+                    }
+                  >
                     <td className="p-3 flex items-center gap-2">
                       <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: p.color }} />
                       <div>
                         <div className="text-slate-200 flex items-center gap-1.5">
-                          <span>{p.name}</span>
+                          <span className={p.isEliminated ? 'line-through text-slate-400' : ''}>{p.name}</span>
+                          {p.isEliminated && (
+                            <span className="text-[10px] text-rose-300 font-bold px-1.5 py-0.2 bg-rose-950/80 border border-rose-700 rounded">
+                              {l('Eliminated', '已淘汰')}
+                            </span>
+                          )}
                           {s?.traitor ? (
                             <span className="text-[10px] text-rose-300 font-bold px-1.5 py-0.2 bg-rose-950/80 border border-rose-800 rounded">
                               {l(`Traitor (${s.traitor} VP)`, `叛徒 (${s.traitor} VP)`)}

@@ -41396,6 +41396,492 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(modalHtml).not.toContain('>#0<');
       expect(modalHtml).not.toContain('>#12<');
     });
+
+    it('372. shows seated member player names instead of generic Player numbers during DRAFT_PHASE', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { FactionDraftModal } = await import('../../components/setup/FactionDraftModal');
+      const { HexGalaxyMap } = await import('../../components/map/HexGalaxyMap');
+      const { Header } = await import('../../components/layout/Header');
+
+      const draftGame = createInitialGame(2, [], [], undefined, true);
+      draftGame.isLocalGame = false;
+      draftGame.members = [
+        { userId: 'u_alice', username: 'Alice', name: 'Alice', role: 'user', seat: 0, joinedAt: 100 },
+        { userId: 'u_bob', username: 'Bob', name: 'Bob', role: 'user', seat: 1, joinedAt: 101 },
+      ];
+
+      const currentDrafterId = draftGame.factionDraft!.draftOrder[0]!;
+      const expectedFirstName = currentDrafterId === 'player_1' ? 'Alice' : 'Bob';
+      const expectedSecondName = currentDrafterId === 'player_1' ? 'Bob' : 'Alice';
+      const observerSeat = currentDrafterId === 'player_1' ? 1 : 0;
+
+      // 1. FactionDraftModal shows Alice and Bob in turn badge, waiting badge, and seating cards
+      const draftHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(FactionDraftModal, {
+            state: draftGame,
+            currentSeat: observerSeat,
+            onDraftFaction: () => {},
+          })
+        )
+      );
+      expect(draftHtml).toContain(`Waiting for ${expectedFirstName} to select...`);
+      expect(draftHtml).toContain(`Waiting for ${expectedFirstName} to choose...`);
+      expect(draftHtml).toContain(`<strong class="text-white">${expectedFirstName}</strong>`);
+      expect(draftHtml).toContain(expectedFirstName);
+      expect(draftHtml).toContain(expectedSecondName);
+      expect(draftHtml).not.toContain('Waiting for Player');
+
+      // 2. HexGalaxyMap draft slot label shows Alice / Bob instead of Player 1 / Player 2
+      const mapHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(HexGalaxyMap, {
+            state: draftGame,
+            selectedSectorId: null,
+            onSelectSector: () => {},
+          })
+        )
+      );
+      expect(mapHtml).toContain('>Alice<');
+      expect(mapHtml).toContain('>Bob<');
+      expect(mapHtml).not.toContain('>Player 1<');
+      expect(mapHtml).not.toContain('>Player 2<');
+
+      // 3. Header shows Alice / Bob during draft phase
+      const headerHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(Header, {
+            state: draftGame,
+            currentSeat: 0,
+            selectedViewIndex: 0,
+            onSelectActiveViewPlayer: () => {},
+            onNewGame: () => {},
+          })
+        )
+      );
+      expect(headerHtml).toContain('>Alice<');
+      expect(headerHtml).toContain('>Bob<');
+
+      // 4. Executing DRAFT_FACTION logs Alice drafted <Faction>! and keeps Alice visible on the draft seating card
+      const pickRes = executeAction(draftGame, {
+        type: 'DRAFT_FACTION',
+        playerId: currentDrafterId,
+        factionId: 'terran_federation',
+      });
+      expect(pickRes.success).toBe(true);
+      expect(pickRes.newState.log[0]?.message).toContain(`${expectedFirstName} drafted Terran Federation!`);
+
+      const afterPickHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(FactionDraftModal, {
+            state: pickRes.newState,
+            currentSeat: 'all',
+            onDraftFaction: () => {},
+          })
+        )
+      );
+      expect(afterPickHtml).toContain(expectedFirstName);
+      expect(afterPickHtml).toContain('Terran Federation');
+    });
+
+    it('373. renders Header top banner player tabs in state.turnOrder order rather than player array order', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { Header } = await import('../../components/layout/Header');
+
+      const draftGame = createInitialGame(3, [], [], undefined, true);
+      draftGame.isLocalGame = false;
+      draftGame.members = [
+        { userId: 'u_alice', username: 'Alice', name: 'Alice', role: 'user', seat: 0, joinedAt: 100 },
+        { userId: 'u_bob', username: 'Bob', name: 'Bob', role: 'user', seat: 1, joinedAt: 101 },
+        { userId: 'u_charlie', username: 'Charlie', name: 'Charlie', role: 'user', seat: 2, joinedAt: 102 },
+      ];
+      // Explicitly make turnOrder distinct from [player_1, player_2, player_3]
+      draftGame.turnOrder = ['player_3', 'player_1', 'player_2'];
+
+      const draftHeaderHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(Header, {
+            state: draftGame,
+            currentSeat: 0,
+            selectedViewIndex: 0,
+            onSelectActiveViewPlayer: () => {},
+            onNewGame: () => {},
+          })
+        )
+      );
+
+      const idxCharlie = draftHeaderHtml.indexOf('>Charlie<');
+      const idxAlice = draftHeaderHtml.indexOf('>Alice<');
+      const idxBob = draftHeaderHtml.indexOf('>Bob<');
+      expect(idxCharlie).toBeGreaterThan(-1);
+      expect(idxAlice).toBeGreaterThan(idxCharlie);
+      expect(idxBob).toBeGreaterThan(idxAlice);
+
+      // Also check ACTION_PHASE with shuffled turnOrder across factions
+      const actionGame = createInitialGame(3, ['terran_federation', 'orion_hegemony', 'planta']);
+      actionGame.phase = 'ACTION_PHASE';
+      actionGame.turnOrder = ['player_2', 'player_3', 'player_1']; // Orion -> Planta -> Terran
+      const actionHeaderHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(Header, {
+            state: actionGame,
+            currentSeat: 'all',
+            selectedViewIndex: 0,
+            onSelectActiveViewPlayer: () => {},
+            onNewGame: () => {},
+          })
+        )
+      );
+
+      const idxOrion = actionHeaderHtml.indexOf('data-testid="header-presence-player_2"');
+      const idxPlanta = actionHeaderHtml.indexOf('data-testid="header-presence-player_3"');
+      const idxTerran = actionHeaderHtml.indexOf('data-testid="header-presence-player_1"');
+      expect(idxOrion).toBeGreaterThan(-1);
+      expect(idxPlanta).toBeGreaterThan(idxOrion);
+      expect(idxTerran).toBeGreaterThan(idxPlanta);
+    });
+
+    it('374. renders standard Lucide resource icons instead of old emojis in Chronicle ambassador exchange logs', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { GameLogDrawer } = await import('../../components/layout/GameLogDrawer');
+
+      const game = createInitialGame(4, ['terran_federation', 'orion_hegemony', 'planta', 'mechanema']);
+      game.phase = 'ACTION_PHASE';
+      game.activePlayerIndex = 0;
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+
+      // Connect home sectors with adjacent coords and facing wormholes so diplomacy is legal
+      const s1 = game.sectors.find((s) => s.discOwner === p1.id)!;
+      const s2 = game.sectors.find((s) => s.discOwner === p2.id)!;
+      s1.coord = { q: 1, r: 0 };
+      s2.coord = { q: 2, r: 0 };
+      s1.wormholes = [true, true, true, true, true, true];
+      s2.wormholes = [true, true, true, true, true, true];
+
+      const propRes = executeAction(game, {
+        type: 'PROPOSE_DIPLOMACY',
+        playerId: p1.id,
+        targetPlayerId: p2.id,
+        initiatorCube: 'science',
+      });
+      expect(propRes.success).toBe(true);
+      expect(propRes.newState.log[0]?.message).not.toContain('🔬');
+
+      const respRes = executeAction(propRes.newState, {
+        type: 'RESPOND_DIPLOMACY',
+        playerId: p2.id,
+        accept: true,
+        targetCube: 'material',
+      });
+      expect(respRes.success).toBe(true);
+      expect(respRes.newState.log[0]?.message).not.toContain('🔨');
+      expect(respRes.newState.log[0]?.message).not.toContain('🔬');
+
+      const logsToRender = [
+        respRes.newState.log[0]!,
+        propRes.newState.log[0]!,
+        {
+          id: 'legacy_amb_log',
+          timestamp: Date.now(),
+          round: 1,
+          phase: 'ACTION_PHASE',
+          playerId: p1.id,
+          message: '🤝 Terran Federation (💰) and Orion Hegemony (🔬) established Diplomatic Relations and exchanged Ambassadors (+1 VP each)!',
+          type: 'action' as const,
+        },
+      ];
+
+      const drawerEnHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(GameLogDrawer, {
+            logs: logsToRender,
+            players: respRes.newState.players,
+            initialOpen: true,
+          })
+        )
+      );
+      expect(drawerEnHtml).toContain('lucide-coins');
+      expect(drawerEnHtml).toContain('lucide-flask-conical');
+      expect(drawerEnHtml).toContain('lucide-hammer');
+      expect(drawerEnHtml).not.toContain('💰');
+      expect(drawerEnHtml).not.toContain('🔬');
+      expect(drawerEnHtml).not.toContain('🔨');
+
+      const drawerZhHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(GameLogDrawer, {
+            logs: logsToRender,
+            players: respRes.newState.players,
+            initialOpen: true,
+          })
+        )
+      );
+      expect(drawerZhHtml).toContain('lucide-coins');
+      expect(drawerZhHtml).toContain('lucide-flask-conical');
+      expect(drawerZhHtml).toContain('lucide-hammer');
+      expect(drawerZhHtml).not.toContain('💰');
+      expect(drawerZhHtml).not.toContain('🔬');
+      expect(drawerZhHtml).not.toContain('🔨');
+    });
+
+    it('375. eliminates players with zero sectors and ships, protects Black Hole delayed ships, ends game at <= 1 survivor, zeroes eliminated scores, and renders UI badges', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { translateChronicleMessage } = await import('../../i18n/chronicleTranslator');
+      const { Header } = await import('../../components/layout/Header');
+      const { PlayerBoard } = await import('../../components/dashboard/PlayerBoard');
+      const { LiveScoreboardModal } = await import('../../components/dashboard/LiveScoreboardModal');
+      const { GameOverModal } = await import('../../components/gameover/GameOverModal');
+      const { checkAndApplyPlayerEliminations, checkLastSurvivorGameOver } = await import('../rules/gameReducer');
+
+      // Case A: Black Hole delayed ship protects a player with 0 sectors & 0 board ships
+      const bhGame = createInitialGame(3, ['terran_federation', 'orion_hegemony', 'planta']);
+      bhGame.phase = 'ACTION_PHASE';
+      const p3 = bhGame.players[2]!;
+      for (const sec of bhGame.sectors) {
+        if (sec.discOwner === p3.id) sec.discOwner = undefined;
+        sec.ships = sec.ships.filter((s) => s.ownerId !== p3.id);
+      }
+      bhGame.galacticEvents = {
+        blackHoleDelayedShips: [
+          {
+            id: 'bh_test_ship_1',
+            ownerId: p3.id,
+            shipType: 'interceptor',
+            returnRound: 2,
+          },
+        ],
+      };
+      const protectedElims = checkAndApplyPlayerEliminations(bhGame);
+      expect(protectedElims).toHaveLength(0);
+      expect(bhGame.players.find((p) => p.id === p3.id)?.isEliminated).toBeFalsy();
+
+      // Remove delayed ship -> player 3 is eliminated, but game continues (2 survivors remain)
+      bhGame.galacticEvents.blackHoleDelayedShips = [];
+      const elimsNow = checkAndApplyPlayerEliminations(bhGame);
+      const ended = checkLastSurvivorGameOver(bhGame);
+      expect(elimsNow).toHaveLength(1);
+      expect(ended).toBe(false);
+      const p3After = bhGame.players.find((p) => p.id === p3.id)!;
+      expect(p3After.isEliminated).toBe(true);
+      expect(p3After.hasPassed).toBe(true);
+      expect(bhGame.phase).toBe('ACTION_PHASE');
+      expect(bhGame.log[0]?.message).toContain('🚨 CIVILIZATION COLLAPSE');
+      const zhCollapse = translateChronicleMessage(bhGame.log[0]!.message, 'zh');
+      expect(zhCollapse).toContain('文明崩溃');
+      expect(zhCollapse).toContain('被淘汰出银河');
+
+      // Case B: Voluntary INFLUENCE abandoning last sector with 0 ships triggers elimination & GAME_OVER (with 2 survivors -> 1 survivor)
+      const infGame = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      infGame.phase = 'ACTION_PHASE';
+      infGame.activePlayerIndex = 0;
+      const ip1 = infGame.players[0]!;
+      const ip2 = infGame.players[1]!;
+      ip2.resources.money = 25; // Wealthy but wiped to 1 sector & 0 ships
+      for (const sec of infGame.sectors) {
+        sec.ships = sec.ships.filter((s) => s.ownerId !== ip2.id);
+      }
+      const p2Sectors = infGame.sectors.filter((s) => s.discOwner === ip2.id);
+      expect(p2Sectors.length).toBeGreaterThanOrEqual(1);
+      const lastP2Sec = p2Sectors[0]!;
+      for (const s of p2Sectors.slice(1)) {
+        s.discOwner = undefined;
+      }
+      infGame.activePlayerIndex = 1;
+      const abandonRes = executeAction(infGame, {
+        type: 'INFLUENCE',
+        playerId: ip2.id,
+        abandonSectors: [lastP2Sec.id],
+      });
+      expect(abandonRes.success).toBe(true);
+      const afterAbandonState = abandonRes.newState.pendingActionConfirmation
+        ? executeAction(abandonRes.newState, { type: 'CONFIRM_TURN_ACTION', playerId: ip2.id }).newState
+        : abandonRes.newState;
+      const p2Elim = afterAbandonState.players.find((p) => p.id === ip2.id)!;
+      expect(p2Elim.isEliminated).toBe(true);
+      expect(p2Elim.resources.money).toBe(0);
+      expect(afterAbandonState.phase).toBe('GAME_OVER');
+      expect(afterAbandonState.log.some((l) => l.message.includes('🏆 GALACTIC VICTORY'))).toBe(true);
+      const victoryMsg = afterAbandonState.log.find((l) => l.message.includes('🏆 GALACTIC VICTORY'))!.message;
+      expect(translateChronicleMessage(victoryMsg, 'zh')).toContain('银河胜利');
+
+      // Case C: Scoreboard zeroing & UI rendering
+      const scoreSummary = computeCurrentScores(afterAbandonState);
+      expect(scoreSummary.scores[ip2.id]?.total).toBe(0);
+      expect(scoreSummary.leaderPlayerId).toBe(ip1.id);
+
+      const noop = () => {};
+      const uiHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(
+            'div',
+            null,
+            React.createElement(Header, {
+              state: afterAbandonState,
+              onSelectActiveViewPlayer: noop,
+              selectedViewIndex: 1,
+              onNewGame: noop,
+            }),
+            React.createElement(PlayerBoard, {
+              player: p2Elim,
+              isActive: false,
+              sectors: afterAbandonState.sectors,
+              onOpenBlueprints: noop,
+              onOpenTechMarket: noop,
+              onOpenTrade: noop,
+            }),
+            React.createElement(LiveScoreboardModal, {
+              state: afterAbandonState,
+              onClose: noop,
+            }),
+            React.createElement(GameOverModal, {
+              state: afterAbandonState,
+              onNewGame: noop,
+            })
+          )
+        )
+      );
+
+      expect(uiHtml).toContain(`data-testid="header-eliminated-${ip2.id}"`);
+      expect(uiHtml).toContain('data-testid="playerboard-eliminated-badge"');
+      expect(uiHtml).toContain('Eliminated');
+      expect(uiHtml).toContain('All rival civilizations were eliminated');
+
+      // Verify Chinese UI badge as well
+      const uiZhHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(PlayerBoard, {
+            player: p2Elim,
+            isActive: false,
+            sectors: abandonRes.newState.sectors,
+            onOpenBlueprints: noop,
+            onOpenTechMarket: noop,
+            onOpenTrade: noop,
+          })
+        )
+      );
+      expect(uiZhHtml).toContain('已淘汰');
+    });
+
+    it('376. keeps eliminated players permanently passed across rounds without taking +2 first-passer credits and self-heals existing saved games', async () => {
+      const { sanitizeLoadedGameState } = await import('../rules/persistence');
+
+      // Part A: Multi-round Cleanup + PASS in a 3-player game where p2 was eliminated
+      const game = createInitialGame(3, ['terran_federation', 'orion_hegemony', 'planta']);
+      game.phase = 'ACTION_PHASE';
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+      const p3 = game.players[2]!;
+
+      // Eliminate p2 (and suppose p2 was firstPlayerIndex and had erroneously been flagged isFirstPasser)
+      p2.isEliminated = true;
+      p2.isFirstPasser = true;
+      game.firstPlayerIndex = 1;
+      game.activePlayerIndex = 1;
+      p1.hasPassed = true;
+      p3.hasPassed = true;
+      game.passedPlayerIds = [p1.id, p3.id];
+
+      // Cleanup for next round must NOT reset p2.hasPassed or make p2 first player / give discs
+      transitionToCleanup(game);
+      expect(p2.hasPassed).toBe(true);
+      expect(p2.isFirstPasser).toBe(false);
+      expect(p2.influenceTrack.discsOnTrack).toBe(0);
+      expect(p2.colonyShips.ready).toBe(0);
+      expect(game.players[game.activePlayerIndex]!.isEliminated).toBeFalsy();
+      expect(game.players[game.firstPlayerIndex]!.isEliminated).toBeFalsy();
+
+      // Eliminated player cannot execute PASS or steal credits
+      const invalidPass = validateAction(game, { type: 'PASS', playerId: p2.id });
+      expect(invalidPass.valid).toBe(false);
+
+      // First living player to pass still receives +2 credits even though p2 is eliminated
+      const p2MoneyBefore = p2.resources.money;
+      const activeLiving = game.players[game.activePlayerIndex]!;
+      const moneyBeforePass = activeLiving.resources.money;
+      const passRes = executeAction(game, { type: 'PASS', playerId: activeLiving.id });
+      expect(passRes.success).toBe(true);
+      const passedLiving = passRes.newState.players.find((p) => p.id === activeLiving.id)!;
+      expect(passedLiving.isFirstPasser).toBe(true);
+      expect(passedLiving.resources.money).toBe(moneyBeforePass + 2);
+      expect(passRes.newState.players.find((p) => p.id === p2.id)!.resources.money).toBe(p2MoneyBefore);
+
+      // Part B: Existing saved game self-heals on load via sanitizeLoadedGameState
+      const legacySave = createInitialGame(3, ['terran_federation', 'orion_hegemony', 'planta']);
+      legacySave.phase = 'ACTION_PHASE';
+      const lp1 = legacySave.players[0]!;
+      const lp2 = legacySave.players[1]!;
+      // Legacy bankruptcy-eliminated player whose Cleanup reset hasPassed=false & discsOnTrack=13
+      lp2.isEliminated = true;
+      lp2.hasPassed = false;
+      lp2.influenceTrack.discsOnTrack = 13;
+      lp2.colonyShips.ready = lp2.colonyShips.total;
+      lp2.isFirstPasser = true;
+      lp2.resources.money = 2;
+      legacySave.firstPlayerPassedThisRound = lp2.id;
+      legacySave.passedPlayerIds = [lp2.id];
+      legacySave.turnOrder = [lp2.id, lp1.id, legacySave.players[2]!.id];
+      legacySave.firstPlayerIndex = 1;
+      legacySave.activePlayerIndex = 1;
+
+      // Also simulate lp3 (Planta) already wiped to 0 sectors and 0 ships in an old save before wipeout detection existed
+      const lp3 = legacySave.players[2]!;
+      for (const sec of legacySave.sectors) {
+        if (sec.discOwner === lp3.id) sec.discOwner = undefined;
+        sec.ships = sec.ships.filter((s) => s.ownerId !== lp3.id);
+      }
+
+      const healed = sanitizeLoadedGameState(legacySave);
+      const h2 = healed.players[1]!;
+      const h3 = healed.players[2]!;
+      expect(h2.hasPassed).toBe(true);
+      expect(h2.influenceTrack.discsOnTrack).toBe(0);
+      expect(h2.colonyShips.ready).toBe(0);
+      expect(h2.isFirstPasser).toBe(false);
+      expect(h2.resources.money).toBe(0);
+      expect(h3.isEliminated).toBe(true);
+      expect(h3.hasPassed).toBe(true);
+      expect(healed.passedPlayerIds).toEqual([]);
+      expect(healed.turnOrder).toEqual([lp1.id]);
+      expect(healed.firstPlayerPassedThisRound).toBeUndefined();
+      expect(healed.activePlayerIndex).toBe(0);
+      expect(healed.firstPlayerIndex).toBe(0);
+
+      // Living survivor lp1 can now pass first and earn the +2 first-passer credit bonus cleanly
+      const p1MoneyBefore = healed.players[0]!.resources.money;
+      const healedPass = executeAction(healed, { type: 'PASS', playerId: lp1.id });
+      expect(healedPass.success).toBe(true);
+      expect(healedPass.newState.players[0]!.resources.money).toBe(p1MoneyBefore + 2);
+      expect(healedPass.newState.players[0]!.isFirstPasser).toBe(true);
+    });
   });
 });
 

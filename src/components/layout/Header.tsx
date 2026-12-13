@@ -298,7 +298,17 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Hotseat View: Players Tab Switcher */}
           <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-lg border border-slate-800">
             {(() => {
-              return state.players.map((p, idx) => {
+              const orderedPlayers =
+                state.turnOrder && state.turnOrder.length > 0
+                  ? [
+                      ...state.turnOrder
+                        .map((id) => state.players.find((pl) => pl.id === id))
+                        .filter((pl): pl is NonNullable<typeof pl> => Boolean(pl)),
+                      ...state.players.filter((pl) => !state.turnOrder!.includes(pl.id)),
+                    ]
+                  : state.players;
+              return orderedPlayers.map((p) => {
+              const idx = state.players.findIndex((pl) => pl.id === p.id);
               const isTurn = effectiveTurnIdx === idx;
               const isViewed = selectedViewIndex === idx;
               const b = scores[p.id];
@@ -344,7 +354,9 @@ export const Header: React.FC<HeaderProps> = ({
               const isNextStartPlayer = Boolean(
                 p.isFirstPasser || (state as any).firstPlayerPassedThisRound === p.id || passIdx === 0
               );
+              const isEliminatedPlayer = Boolean(p.isEliminated);
               const isTraitor = state.traitorPlayerId === p.id;
+              const elimTag = isEliminatedPlayer ? l(' [ELIMINATED]', ' [已淘汰]') : '';
               const traitorTag = isTraitor ? l(' [TRAITOR]', ' [背叛者]') : '';
               const passedTag = isPassed
                 ? isNextStartPlayer
@@ -353,12 +365,12 @@ export const Header: React.FC<HeaderProps> = ({
                 : '';
               const titleText = isSecretRep
                 ? l(
-                    `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag} (${repSummary.knownTotalVP} + ${repSummary.repTileCount}? VP • Range: ${repSummary.minTotalVP}–${repSummary.maxTotalVP} VP from ${repSummary.repTileCount} secret reputation ${repSummary.repTileCount === 1 ? 'tile' : 'tiles'})${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`,
-                    `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag}（${repSummary.knownTotalVP} + ${repSummary.repTileCount}? VP • 区间：${repSummary.minTotalVP}–${repSummary.maxTotalVP} VP，含 ${repSummary.repTileCount} 枚暗置声望板块）${nextTile ? ` [下轮顺位 #${nextTile}]` : ''}`
+                    `${displayName}${occupantTag}${elimTag}${traitorTag}${passedTag}${presenceTag} (${repSummary.knownTotalVP} + ${repSummary.repTileCount}? VP • Range: ${repSummary.minTotalVP}–${repSummary.maxTotalVP} VP from ${repSummary.repTileCount} secret reputation ${repSummary.repTileCount === 1 ? 'tile' : 'tiles'})${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`,
+                    `${displayName}${occupantTag}${elimTag}${traitorTag}${passedTag}${presenceTag}（${repSummary.knownTotalVP} + ${repSummary.repTileCount}? VP • 区间：${repSummary.minTotalVP}–${repSummary.maxTotalVP} VP，含 ${repSummary.repTileCount} 枚暗置声望板块）${nextTile ? ` [下轮顺位 #${nextTile}]` : ''}`
                   )
                 : l(
-                    `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag} (${b?.total ?? 0} VP)${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`,
-                    `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag}（${b?.total ?? 0} VP）${nextTile ? ` [下轮顺位 #${nextTile}]` : ''}`
+                    `${displayName}${occupantTag}${elimTag}${traitorTag}${passedTag}${presenceTag} (${b?.total ?? 0} VP)${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`,
+                    `${displayName}${occupantTag}${elimTag}${traitorTag}${passedTag}${presenceTag}（${b?.total ?? 0} VP）${nextTile ? ` [下轮顺位 #${nextTile}]` : ''}`
                   );
 
               return (
@@ -366,12 +378,14 @@ export const Header: React.FC<HeaderProps> = ({
                   key={p.id}
                   onClick={() => onSelectActiveViewPlayer(idx)}
                   className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded text-xs font-bold transition-all ${
-                    isTurn && state.phase !== 'GAME_OVER'
+                    isEliminatedPlayer
+                      ? 'bg-rose-950/20 text-slate-500 border border-rose-900/40 opacity-50'
+                      : isTurn && state.phase !== 'GAME_OVER'
                       ? 'bg-emerald-950/60 text-emerald-100 shadow ring-1 ring-emerald-400/80'
                       : isViewed
                       ? 'bg-slate-800 text-white shadow ring-1 ring-slate-700'
                       : 'text-slate-400 hover:text-slate-200'
-                  } ${isPassed ? 'opacity-45' : ''}`}
+                  } ${!isEliminatedPlayer && isPassed ? 'opacity-45' : ''}`}
                   title={titleText}
                 >
                   <PlayerPresenceIcon
@@ -381,9 +395,20 @@ export const Header: React.FC<HeaderProps> = ({
                     title={isSeatOnline ? l('Online', '在线') : l('Offline (Eclipse)', '离线（蚀）')}
                     testId={`header-presence-${p.id}`}
                   />
-                  <span className={`hidden sm:inline ${isPassed ? 'text-slate-500 line-through decoration-slate-500/70' : ''}`}>
-                    {getPlayerDisplayName(p, { short: true })}
+                  <span className={`hidden sm:inline ${isEliminatedPlayer ? 'text-slate-500 line-through decoration-rose-500/70' : isPassed ? 'text-slate-500 line-through decoration-slate-500/70' : ''}`}>
+                    {(p.faction?.id as string) === 'drafting' && (seatOccupant?.username || seatOccupant?.name)
+                      ? (seatOccupant.username || seatOccupant.name)
+                      : getPlayerDisplayName(p, { short: true })}
                   </span>
+                  {isEliminatedPlayer && (
+                    <span
+                      data-testid={`header-eliminated-${p.id}`}
+                      className="text-[9px] px-1 py-0.2 rounded bg-rose-950/90 border border-rose-700/70 text-rose-300 font-bold leading-none shrink-0"
+                      title={l('Eliminated from the galaxy', '已被淘汰出局')}
+                    >
+                      {l('OUT', '出局')}
+                    </span>
+                  )}
                   {p.isBot && (() => {
                     const diff = p.botDifficulty || 'normal';
                     const diffLabel = diff === 'hard' ? l('Hard', '困难') : diff === 'easy' ? l('Easy', '简单') : l('Normal', '普通');

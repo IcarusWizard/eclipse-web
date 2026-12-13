@@ -16,7 +16,7 @@ import {
   getExplorableHexes,
   getEdgeBetween,
 } from '../../engine/rules/hexMath';
-import { playerHasWormholeGenerator, getPlayerShortName } from '../../engine/rules/gameReducer';
+import { playerHasWormholeGenerator, getPlayerShortName, getSeatedPlayerName } from '../../engine/rules/gameReducer';
 import { getWarpConduitForSectorEdge, getWarpConduitSpline } from '../../engine/rules/warpedUniverse';
 import { getNebulaSubsectorForOuterEdge, getSubsectorCenterPixel } from '../../engine/rules/galacticEvents';
 import {
@@ -2386,6 +2386,12 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                 {/* Draft Phase Seat & Sequence Indicator */}
                 {state.phase === 'DRAFT_PHASE' && state.factionDraft && sector.discOwner && state.factionDraft.assignedPositions?.[sector.discOwner] !== undefined && (() => {
                   const pId = sector.discOwner!;
+                  const seatIdx = state.players.findIndex((pl) => pl.id === pId);
+                  const drafterLabel = getSeatedPlayerName(
+                    owner || { id: pId },
+                    seatIdx >= 0 ? seatIdx : undefined,
+                    state.members
+                  );
                   const seatPos = state.factionDraft!.assignedPositions[pId]! + 1;
                   const turnOrderNum = state.turnOrder.indexOf(pId) + 1;
                   const draftOrderNum = state.factionDraft!.draftOrder.indexOf(pId) + 1;
@@ -2427,7 +2433,7 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                           fontSize="8.5"
                           fontWeight="700"
                         >
-                          {(owner?.name || pId).slice(0, 14)}
+                          {drafterLabel.slice(0, 14)}
                         </text>
                         <text
                           x="0"

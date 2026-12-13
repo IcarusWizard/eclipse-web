@@ -755,6 +755,127 @@ export function sanitizeLoadedGameState(state: GameState): GameState {
       };
     }
   }
+
+  // Detect any newly wiped players (0 controlled sectors, 0 board ships, 0 Black Hole delayed ships, no pending resolution)
+  // in legacy saves before board-wipeout elimination was added.
+  if (
+    Array.isArray(state.sectors) &&
+    state.sectors.length > 0 &&
+    state.phase !== 'DRAFT_PHASE' &&
+    state.phase !== 'GAME_OVER' &&
+    !state.activeCombat
+  ) {
+    for (const p of state.players) {
+      if (!p || p.isEliminated) continue;
+      const hasControlledSector = state.sectors.some((s) => s.discOwner === p.id);
+      const hasShipsOnBoard = state.sectors.some(
+        (s) => Array.isArray(s.ships) && s.ships.some((sh) => sh.ownerId === p.id)
+      );
+      const hasDelayedBlackHole = Boolean(
+        state.galacticEvents?.blackHoleDelayedShips?.some((b) => b.ownerId === p.id)
+      );
+      const hasPendingResolution =
+        state.pendingDiscovery?.playerId === p.id ||
+        state.pendingCombatConquest?.winnerPlayerId === p.id ||
+        state.pendingExploreControl?.playerId === p.id ||
+        state.pendingActionConfirmation?.playerId === p.id ||
+        state.pendingReputationDraw?.playerId === p.id ||
+        Boolean(state.pendingPopulationReturnChoices?.some((c) => c.playerId === p.id));
+
+      if (!hasControlledSector && !hasShipsOnBoard && !hasDelayedBlackHole && !hasPendingResolution) {
+        p.isEliminated = true;
+        if (!Array.isArray(state.log)) state.log = [];
+        state.log.unshift({
+          id: `log_${Date.now()}_eliminated_load_${p.id}`,
+          timestamp: Date.now(),
+          round: state.round,
+          phase: state.phase,
+          playerId: p.id,
+          message: `🚨 CIVILIZATION COLLAPSE: ${p.name} has no controlled sectors or ships remaining and is ELIMINATED from the galaxy!`,
+          type: 'combat',
+        });
+      }
+    }
+  }
+
+  // Self-heal eliminated players across legacy & ongoing saves so they never have to pass,
+  // cannot refresh discs/colony ships, and can never claim the +2 first-passer credit bonus.
+  const eliminatedIds = new Set(state.players.filter((p) => p?.isEliminated).map((p) => p.id));
+  if (eliminatedIds.size > 0) {
+    for (const p of state.players) {
+      if (!p?.isEliminated) continue;
+      p.hasPassed = true;
+      p.autoPassReactions = false;
+      p.forceAutoPassReactions = false;
+      p.passInAdvance = false;
+      p.isFirstPasser = false;
+      if (p.resources) {
+        p.resources.money = 0;
+      }
+      if (p.influenceTrack) {
+        p.influenceTrack.discsOnTrack = 0;
+      }
+      if (p.colonyShips) {
+        p.colonyShips.ready = 0;
+      }
+      p.actionsTakenThisRound = 0;
+      if (state.upkeepReadyPlayers) {
+        state.upkeepReadyPlayers[p.id] = true;
+      }
+    }
+
+    if (Array.isArray(state.passedPlayerIds)) {
+      state.passedPlayerIds = state.passedPlayerIds.filter((id) => !eliminatedIds.has(id));
+    }
+    if (Array.isArray(state.turnOrder)) {
+      state.turnOrder = state.turnOrder.filter((id) => !eliminatedIds.has(id));
+    }
+    if (state.firstPlayerPassedThisRound && eliminatedIds.has(state.firstPlayerPassedThisRound)) {
+      const livingFirst = state.players.find((p) => !p.isEliminated && p.isFirstPasser);
+      state.firstPlayerPassedThisRound = livingFirst?.id;
+    }
+
+    const firstLivingIdx = state.players.findIndex((p) => !p.isEliminated);
+    if (firstLivingIdx !== -1) {
+      if (typeof state.firstPlayerIndex !== 'number' || state.players[state.firstPlayerIndex]?.isEliminated) {
+        const orderFirstIdx =
+          Array.isArray(state.turnOrder) && state.turnOrder.length > 0
+            ? state.players.findIndex((p) => p.id === state.turnOrder![0] && !p.isEliminated)
+            : -1;
+        state.firstPlayerIndex = orderFirstIdx !== -1 ? orderFirstIdx : firstLivingIdx;
+      }
+
+      if (state.phase === 'ACTION_PHASE' && state.players[state.activePlayerIndex]?.isEliminated) {
+        let nextLivingIdx = -1;
+        // Prefer advancing to the next living player who has not passed yet, following turnOrder if present
+        const candidateIds: string[] = [];
+        if (Array.isArray(state.turnOrder) && state.turnOrder.length > 0) {
+          for (const id of state.turnOrder) {
+            if (!eliminatedIds.has(id) && !candidateIds.includes(id)) candidateIds.push(id);
+          }
+        }
+        const totalPlayers = state.players.length;
+        const startOffset = Math.max(0, state.activePlayerIndex);
+        for (let step = 1; step <= totalPlayers; step++) {
+          const idx = (startOffset + step) % totalPlayers;
+          const pl = state.players[idx];
+          if (pl && !pl.isEliminated && !candidateIds.includes(pl.id)) {
+            candidateIds.push(pl.id);
+          }
+        }
+        const unpassedId = candidateIds.find((id) => {
+          const pl = state.players.find((x) => x.id === id);
+          return pl && !pl.hasPassed && !(state.passedPlayerIds || []).includes(id);
+        });
+        const targetId = unpassedId || candidateIds[0];
+        if (targetId) {
+          nextLivingIdx = state.players.findIndex((p) => p.id === targetId && !p.isEliminated);
+        }
+        state.activePlayerIndex = nextLivingIdx !== -1 ? nextLivingIdx : firstLivingIdx;
+      }
+    }
+  }
+
   return state;
 }
 
@@ -2555,6 +2676,7 @@ export function getTableSeatsInfo(table: SavedTableSummary, currentUserId?: stri
       const isUnassigned =
         !parsedPlayer.faction ||
         parsedPlayer.faction.id === 'unassigned' ||
+        parsedPlayer.faction.id === 'drafting' ||
         !parsedPlayer.faction.name ||
         parsedPlayer.faction.name.toLowerCase().includes('unassigned');
       if (parsedPlayer.factionDrafted === false || isUnassigned) {

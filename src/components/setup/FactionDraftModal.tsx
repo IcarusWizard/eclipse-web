@@ -21,6 +21,7 @@ import {
 } from '../../i18n/catalogTranslations';
 import { FactionSheetCard } from '../common/FactionSheetCard';
 import { getFactionSheetData } from '../../engine/rules/factionSheets';
+import { getSeatedPlayerName } from '../../engine/rules/gameReducer';
 
 interface FactionDraftModalProps {
   state: GameState;
@@ -41,6 +42,18 @@ export const FactionDraftModal: React.FC<FactionDraftModalProps> = ({
 
   const currentDrafterId = draft.draftOrder[draft.currentDraftIndex];
   const currentDrafter = state.players.find((p) => p.id === currentDrafterId) || state.players[0];
+
+  const getDrafterDisplayName = (playerId: string): string => {
+    const seatIdx = state.players.findIndex((pl) => pl.id === playerId);
+    const playerObj = seatIdx >= 0 ? state.players[seatIdx] : undefined;
+    return getSeatedPlayerName(
+      playerObj || { id: playerId },
+      seatIdx >= 0 ? seatIdx : undefined,
+      state.members
+    );
+  };
+
+  const currentDrafterName = getDrafterDisplayName(currentDrafter.id);
 
   const isSpectator = currentSeat === 'spectator';
   const isCurrentDrafter =
@@ -94,8 +107,8 @@ export const FactionDraftModal: React.FC<FactionDraftModalProps> = ({
               />
               <span className="text-xs font-bold text-slate-200 truncate">
                 {isCurrentDrafter
-                  ? l(`Your Turn (${currentDrafter.name})`, `当前轮到你 (${currentDrafter.name})`)
-                  : l(`Waiting for ${currentDrafter.name}`, `等待 ${currentDrafter.name}`)}
+                  ? l(`Your Turn (${currentDrafterName})`, `当前轮到你 (${currentDrafterName})`)
+                  : l(`Waiting for ${currentDrafterName}`, `等待 ${currentDrafterName}`)}
               </span>
             </div>
           </div>
@@ -157,8 +170,8 @@ export const FactionDraftModal: React.FC<FactionDraftModalProps> = ({
             {!isCurrentDrafter && (
               <span className="px-2.5 py-1 rounded-xl bg-amber-950/70 border border-amber-600/70 text-amber-300 text-xs font-bold animate-pulse">
                 {currentSeat === 'spectator'
-                  ? l(`Spectator Mode (Observing Pick by ${currentDrafter.name})`, `观战模式（正观看 ${currentDrafter.name} 挑选）`)
-                  : l(`Waiting for ${currentDrafter.name} to select...`, `等待 ${currentDrafter.name} 选择势力...`)}
+                  ? l(`Spectator Mode (Observing Pick by ${currentDrafterName})`, `观战模式（正观看 ${currentDrafterName} 挑选）`)
+                  : l(`Waiting for ${currentDrafterName} to select...`, `等待 ${currentDrafterName} 选择势力...`)}
               </span>
             )}
             <div className="px-3 py-1 rounded-xl bg-indigo-950/60 border border-indigo-600/60 flex items-center gap-2">
@@ -167,7 +180,7 @@ export const FactionDraftModal: React.FC<FactionDraftModalProps> = ({
                 style={{ backgroundColor: currentDrafter.color }}
               />
               <span className="text-xs font-bold text-indigo-200">
-                {l('Turn:', '当前：')} <strong className="text-white">{currentDrafter.name}</strong>
+                {l('Turn:', '当前：')} <strong className="text-white">{currentDrafterName}</strong>
               </span>
             </div>
           </div>
@@ -200,7 +213,7 @@ export const FactionDraftModal: React.FC<FactionDraftModalProps> = ({
             {/* Preview Footer: Cancel (Return to Draft) / Confirm Selection */}
             <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4 border-t border-slate-800 bg-slate-950">
               <div className="text-xs text-slate-400">
-                {l('Previewing for', '当前轮抽玩家')} <strong className="text-white">{currentDrafter.name}</strong>:{' '}
+                {l('Previewing for', '当前轮抽玩家')} <strong className="text-white">{currentDrafterName}</strong>:{' '}
                 <span className="text-indigo-300 font-bold ml-1">
                   {translateFactionName(previewFaction.id, previewFaction.name, language)}
                 </span>
@@ -240,7 +253,7 @@ export const FactionDraftModal: React.FC<FactionDraftModalProps> = ({
                       <span>{l('Faction Already Drafted / Unavailable', '该势力已被选或不可选')}</span>
                     )
                   ) : (
-                    <span>{l(`Waiting for ${currentDrafter.name} to choose...`, `等待 ${currentDrafter.name} 做出选择...`)}</span>
+                    <span>{l(`Waiting for ${currentDrafterName} to choose...`, `等待 ${currentDrafterName} 做出选择...`)}</span>
                   )}
                 </button>
               </div>
@@ -269,6 +282,7 @@ export const FactionDraftModal: React.FC<FactionDraftModalProps> = ({
                 color: '#fff',
                 faction: { id: 'drafting', name: 'Drafting' },
               };
+              const drafterSeatName = getDrafterDisplayName(pId);
               const pos = draft.assignedPositions?.[pId] ?? 0;
               const turnOrderNum = state.turnOrder.indexOf(pId) + 1;
               const isCurrent = draft.currentDraftIndex === draftIdx;
@@ -292,9 +306,14 @@ export const FactionDraftModal: React.FC<FactionDraftModalProps> = ({
                         className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/30"
                         style={{ backgroundColor: p.color }}
                       />
-                      <span className="font-bold truncate text-[11px] text-slate-200">
-                        {p.name}
+                      <span className="font-bold truncate text-[11px] text-slate-200" title={drafterSeatName}>
+                        {drafterSeatName}
                       </span>
+                      {'isBot' in p && p.isBot && (
+                        <span className="shrink-0 text-[9px] px-1 py-0.2 rounded bg-slate-800 border border-slate-600 text-slate-300 font-mono">
+                          {l('Bot', '机器人')}
+                        </span>
+                      )}
                     </div>
                     {isCurrent && (
                       <span className="shrink-0 whitespace-nowrap animate-pulse text-[9px] px-1 py-0.5 bg-indigo-500 text-slate-950 font-black rounded">
@@ -512,7 +531,10 @@ export const FactionDraftModal: React.FC<FactionDraftModalProps> = ({
                       <span className="text-[11px] text-slate-500 font-medium italic flex items-center gap-1.5 w-full justify-center py-1">
                         <Lock className="w-3 h-3" />
                         {draftedByPlayer
-                          ? l(`Drafted by ${draftedByPlayer.name}`, `已被 ${draftedByPlayer.name} 选中`)
+                          ? l(
+                              `Drafted by ${getDrafterDisplayName(draftedByPlayer.id)}`,
+                              `已被 ${getDrafterDisplayName(draftedByPlayer.id)} 选中`
+                            )
                           : conflictingPlayer
                           ? l(
                               `Color Taken (${conflictingPlayer.faction.name})`,
@@ -535,10 +557,10 @@ export const FactionDraftModal: React.FC<FactionDraftModalProps> = ({
           <div className="text-xs text-slate-400">
             {isCurrentDrafter
               ? l(
-                  `Picking for ${currentDrafter.name} — Click Select on a faction to preview its full species sheet.`,
-                  `轮到 ${currentDrafter.name} 挑选势力 —— 点击「选择」预览完整势力面板并确认。`
+                  `Picking for ${currentDrafterName} — Click Select on a faction to preview its full species sheet.`,
+                  `轮到 ${currentDrafterName} 挑选势力 —— 点击「选择」预览完整势力面板并确认。`
                 )
-              : l(`Waiting for ${currentDrafter.name} to choose...`, `等待 ${currentDrafter.name} 做出选择...`)}
+              : l(`Waiting for ${currentDrafterName} to choose...`, `等待 ${currentDrafterName} 做出选择...`)}
           </div>
           <span className="text-[11px] font-mono text-indigo-300 font-semibold">
             {l(`${draft.availableFactionIds.length} Factions Available`, `剩余 ${draft.availableFactionIds.length} 个可选势力`)}
