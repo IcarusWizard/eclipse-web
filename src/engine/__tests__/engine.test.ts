@@ -41349,6 +41349,53 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(updatedPlayer.population.material.cubesOnBoard).toBe(10);
       expect(updatedPlayer.population.science.cubesOnBoard).toBe(8);
     });
+
+    it('371. displays upkeep cost on every Influence Disc track spot even when covered by discs', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { PhysicalPlayerBoardModal } = await import('../../components/dashboard/PhysicalPlayerBoardModal');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      p1.influenceTrack.discsOnTrack = 10; // Slots 9..0 are covered (costs -2, -3, -5, -7, -10, -13, -17, -21, -25, -30)
+
+      const modalHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(PhysicalPlayerBoardModal, {
+            player: p1,
+            players: game.players,
+            activePlayerId: p1.id,
+            sectors: game.sectors,
+            onSelectPlayer: () => {},
+            onOpenBlueprintEditor: () => {},
+            onOpenTechMarket: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+
+      // Top row shows <available>/<total> discs
+      expect(modalHtml).toContain('data-testid="influence-track-disc-count"');
+      expect(modalHtml).toContain('>10/13<');
+
+      // Every covered and uncovered slot renders its cost label below the circle without #index or +1/+2 Act tags
+      expect(modalHtml).toContain('data-testid="influence-slot-cost-0"');
+      expect(modalHtml).toContain('data-testid="influence-slot-cost-9"');
+      expect(modalHtml).toContain('data-testid="influence-slot-cost-10"');
+      expect(modalHtml).toContain('data-testid="influence-slot-cost-12"');
+      expect(modalHtml).toContain('>-30<');
+      expect(modalHtml).toContain('>-25<');
+      expect(modalHtml).toContain('>-17<');
+      expect(modalHtml).toContain('>-2<');
+      expect(modalHtml).toContain('>-1<');
+      expect(modalHtml).not.toContain('+1 Act');
+      expect(modalHtml).not.toContain('+2 Act');
+      expect(modalHtml).not.toContain('>#0<');
+      expect(modalHtml).not.toContain('>#12<');
+    });
   });
 });
 

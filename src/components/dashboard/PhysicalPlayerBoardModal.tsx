@@ -326,8 +326,25 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                   </div>
                 </div>
 
-                {/* Colony Ships Status */}
-                <div className="flex items-center gap-2 bg-slate-900/90 border border-slate-800 rounded-lg px-3 py-1.5">
+                {/* Discs & Colony Ships Status */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    data-testid="influence-track-disc-count"
+                    className="flex items-center gap-1.5 bg-slate-900/90 border border-slate-800 rounded-lg px-3 py-1.5"
+                    title={l(
+                      `${player.influenceTrack.discsOnTrack} available Influence Discs on track out of ${player.influenceTrack.totalDiscs} total`,
+                      `轨道上可用影响力圆片 ${player.influenceTrack.discsOnTrack} 枚，总计 ${player.influenceTrack.totalDiscs} 枚`
+                    )}
+                  >
+                    <CircleDot className="w-4 h-4 text-cyan-400" />
+                    <span className="text-xs text-slate-300 font-semibold">{l('Discs:', '圆片:')}</span>
+                    <span className="text-xs font-mono font-bold text-cyan-300">
+                      {`${player.influenceTrack.discsOnTrack}/${player.influenceTrack.totalDiscs}`}
+                    </span>
+                  </div>
+
+                  {/* Colony Ships Status */}
+                  <div className="flex items-center gap-2 bg-slate-900/90 border border-slate-800 rounded-lg px-3 py-1.5">
                   <Rocket className="w-4 h-4 text-indigo-400" />
                   <span className="text-xs text-slate-300 font-semibold">{l('Colony Ships:', '殖民船:')}</span>
                   <div className="flex items-center gap-1">
@@ -393,6 +410,7 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                       )}
                     </span>
                   )}
+                  </div>
                 </div>
               </div>
 
@@ -528,8 +546,6 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                       const isCovered = slotIndex < player.influenceTrack.discsOnTrack;
                       const upkeepAtSlot = UPKEEP_TABLE[slotIndex] ?? 0;
                       const isCurrentUpkeepSlot = slotIndex === player.influenceTrack.discsOnTrack;
-                      const isNextActionSlot = slotIndex === player.influenceTrack.discsOnTrack - 1;
-                      const isNext2ActionsSlot = slotIndex === player.influenceTrack.discsOnTrack - 2;
                       const isMidasRedZone = player.faction.id === 'legion_of_midas' && slotIndex < 7;
 
                       return (
@@ -537,8 +553,8 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                           key={`track_slot_${slotIndex}`}
                           className="flex flex-col items-center gap-1 shrink-0"
                           title={l(
-                            `Slot ${slotIndex} | Upkeep Cost: ${upkeepAtSlot} Credits ${isCovered ? '(Covered by Disc)' : '(Uncovered)'}`,
-                            `槽位 ${slotIndex} | 维护费：${upkeepAtSlot} 信用点 ${isCovered ? '(已覆盖)' : '(已露出)'}`
+                            `Upkeep Cost: ${upkeepAtSlot} Credits ${isCovered ? '(Covered by Disc)' : '(Uncovered)'}`,
+                            `维护费：${upkeepAtSlot} 信用点 ${isCovered ? '(已覆盖)' : '(已露出)'}`
                           )}
                         >
                           {/* Top indicator tag */}
@@ -548,16 +564,6 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                                 {l('ACTIVE', '当前')}
                               </span>
                             )}
-                            {isNextActionSlot && (
-                              <span className="text-[8.5px] font-bold text-amber-400 font-mono">
-                                {l('+1 Act', '+1 行动')}
-                              </span>
-                            )}
-                            {isNext2ActionsSlot && (
-                              <span className="text-[8.5px] font-bold text-rose-400 font-mono">
-                                {l('+2 Act', '+2 行动')}
-                              </span>
-                            )}
                           </div>
 
                           {/* Physical circular disc slot depression */}
@@ -565,10 +571,6 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                             className={`w-11 h-11 rounded-full border-2 flex items-center justify-center transition-all relative ${
                               isCurrentUpkeepSlot
                                 ? 'border-amber-400 bg-amber-950/40 shadow-lg shadow-amber-500/30 ring-2 ring-amber-400/50'
-                                : isNextActionSlot
-                                ? 'border-dashed border-amber-400/80 bg-amber-950/20'
-                                : isNext2ActionsSlot
-                                ? 'border-dashed border-rose-400/80 bg-rose-950/20'
                                 : isMidasRedZone
                                 ? 'border-rose-500/80 bg-rose-950/25 shadow-sm shadow-rose-950/40'
                                 : isCovered
@@ -598,15 +600,28 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                                     : 'text-slate-500'
                                 }`}
                               >
-                                -{upkeepAtSlot}
+                                {`-${upkeepAtSlot}`}
                               </span>
                             )}
                           </div>
 
-                          {/* Slot index label */}
-                          <div className="text-[9px] font-mono text-slate-500">
-                            #{slotIndex}
-                          </div>
+                          {/* Printed upkeep cost (always visible below each slot even when covered) */}
+                          <span
+                            data-testid={`influence-slot-cost-${slotIndex}`}
+                            className={`text-[10.5px] font-mono font-bold leading-tight ${
+                              isCurrentUpkeepSlot
+                                ? 'text-amber-300'
+                                : isCovered
+                                ? upkeepAtSlot > 0
+                                  ? 'text-slate-300'
+                                  : 'text-slate-500'
+                                : upkeepAtSlot > 0
+                                ? 'text-rose-400/90'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {`-${upkeepAtSlot}`}
+                          </span>
                         </div>
                       );
                     })}
