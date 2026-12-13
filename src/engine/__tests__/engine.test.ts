@@ -41882,6 +41882,112 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(healedPass.newState.players[0]!.resources.money).toBe(p1MoneyBefore + 2);
       expect(healedPass.newState.players[0]!.isFirstPasser).toBe(true);
     });
+
+    it('377. prompts surviving ally to choose population track when ally collapses at upkeep/runtime, while auto-returning to original track in legacy saves', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { ReturnAmbassadorCubeModal } = await import('../../components/diplomacy/BetrayalResolutionModals');
+      const { sanitizeLoadedGameState } = await import('../rules/persistence');
+      const { translateChronicleMessage } = await import('../../i18n/chronicleTranslator');
+      const { checkNextBankruptcyOrCleanup } = await import('../rules/gameReducer');
+
+      // Part A: Normal end-of-round Upkeep bankruptcy elimination pauses before Cleanup so ally picks ANY open track
+      const game = createInitialGame(4, ['terran_federation', 'orion_hegemony', 'planta', 'mechanema']);
+      game.phase = 'UPKEEP_PHASE';
+      game.round = 1;
+      game.upkeepReadyPlayers = undefined;
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+
+      p1.population.science.cubesOnBoard = 8;
+      p1.population.material.cubesOnBoard = 8;
+      p1.ambassadorTiles = [p2.id, 'minor_species_1'];
+      p2.ambassadorTiles = [p1.id];
+      p1.ambassadorCubes = { [p2.id]: 'science', minor_species_1: 'material' };
+      p2.ambassadorCubes = { [p1.id]: 'money' };
+
+      // Put p2 bankrupt with 0 controlled sectors so checkNextBankruptcyOrCleanup eliminates p2
+      p2.resources.money = -5;
+      for (const sec of game.sectors) {
+        if (sec.discOwner === p2.id) sec.discOwner = undefined;
+        sec.ships = sec.ships.filter((s) => s.ownerId !== p2.id);
+      }
+
+      checkNextBankruptcyOrCleanup(game);
+      expect(p2.isEliminated).toBe(true);
+      expect(p1.ambassadorTiles).toEqual(['minor_species_1']);
+      expect(p1.ambassadorCubes[p2.id]).toBeUndefined();
+      expect(p2.ambassadorTiles).toEqual([]);
+      expect(p2.ambassadorCubes).toEqual({});
+      expect(game.traitorPlayerId).toBeUndefined();
+      expect(canExchangeAmbassadors(game, p1.id, p2.id).canExchange).toBe(false);
+
+      // Paused right before Cleanup/Science&Materials production until p1 chooses where to place the cube
+      expect(game.round).toBe(1);
+      expect(game.phase).toBe('UPKEEP_PHASE');
+      expect(game.pendingAmbassadorCubeReturns?.length).toBe(1);
+      const pendingEntry = game.pendingAmbassadorCubeReturns![0]!;
+      expect(pendingEntry.playerId).toBe(p1.id);
+      expect(pendingEntry.formerAllyId).toBe(p2.id);
+      expect(pendingEntry.reason).toBe('elimination');
+
+      // Modal shows elimination wording instead of betrayal wording
+      const modalEnHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(ReturnAmbassadorCubeModal, {
+            player: p1,
+            pending: pendingEntry,
+            onConfirm: () => {},
+          })
+        )
+      );
+      expect(modalEnHtml).toContain('was eliminated from the galaxy');
+
+      const dissolvedLog = game.log.find((l) => l.message.includes('must return their Ambassador cube without Traitor penalty'));
+      expect(dissolvedLog).toBeDefined();
+      expect(translateChronicleMessage(dissolvedLog!.message, 'zh')).toContain('需选择一条人口轨道放回使节方块');
+
+      // Surviving ally p1 chooses 'material' (instead of original 'science'), then round finishes cleanly into Round 2
+      const retRes = executeAction(game, {
+        type: 'RETURN_AMBASSADOR_CUBE',
+        playerId: p1.id,
+        formerAllyId: p2.id,
+        resource: 'material',
+      });
+      expect(retRes.success).toBe(true);
+      expect(retRes.newState.pendingAmbassadorCubeReturns).toBeNull();
+      expect(retRes.newState.players[0]!.population.material.cubesOnBoard).toBe(9);
+      expect(retRes.newState.players[0]!.population.science.cubesOnBoard).toBe(8);
+      expect(retRes.newState.round).toBe(2);
+      expect(retRes.newState.phase).toBe('ACTION_PHASE');
+
+      // Part B: Fast fix on legacy saved games auto-returns cube to its original track idempotently
+      const legacy = createInitialGame(4, ['terran_federation', 'orion_hegemony', 'planta', 'mechanema']);
+      legacy.phase = 'ACTION_PHASE';
+      const lp1 = legacy.players[0]!;
+      const lp2 = legacy.players[1]!;
+      lp2.isEliminated = true;
+      lp1.population.science.cubesOnBoard = 7;
+      lp1.ambassadorTiles = [lp2.id, 'minor_species_2'];
+      lp1.ambassadorCubes = { [lp2.id]: 'science' };
+      lp2.ambassadorTiles = [lp1.id];
+      lp2.ambassadorCubes = { [lp1.id]: 'money' };
+
+      const healedOnce = sanitizeLoadedGameState(legacy);
+      expect(healedOnce.players[0]!.ambassadorTiles).toEqual(['minor_species_2']);
+      expect(healedOnce.players[0]!.ambassadorCubes?.[lp2.id]).toBeUndefined();
+      expect(healedOnce.players[0]!.population.science.cubesOnBoard).toBe(8);
+      expect(healedOnce.players[1]!.ambassadorTiles).toEqual([]);
+      expect(healedOnce.traitorPlayerId).toBeUndefined();
+
+      // Calling sanitizeLoadedGameState repeatedly must be strictly idempotent (never double-return cubes)
+      const healedTwice = sanitizeLoadedGameState(healedOnce);
+      expect(healedTwice.players[0]!.population.science.cubesOnBoard).toBe(8);
+      expect(healedTwice.players[0]!.ambassadorTiles).toEqual(['minor_species_2']);
+    });
   });
 });
 

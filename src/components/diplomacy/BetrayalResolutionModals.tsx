@@ -158,10 +158,15 @@ export const ReturnAmbassadorCubeModal: React.FC<ReturnAmbassadorCubeModalProps>
             {l('Return Ambassador Population Cube', '选择退回大使人口方块轨道')}
           </h3>
           <p className="text-xs text-slate-400 mt-1">
-            {l(
-              `Your alliance with ${pending.formerAllyName} has broken. Choose which Population Track receives your returned cube:`,
-              `你与 ${pending.formerAllyName} 的同盟已破裂。请选择将退回的使节人口方块放回哪一条人口轨道：`
-            )}
+            {pending.reason === 'elimination'
+              ? l(
+                  `Your former ally ${pending.formerAllyName} was eliminated from the galaxy. Choose which Population Track receives your returned Ambassador cube:`,
+                  `你的盟友 ${pending.formerAllyName} 已从银河系淘汰，外交盟约解除。请选择将退回的使节人口方块放回哪一条人口轨道：`
+                )
+              : l(
+                  `Your alliance with ${pending.formerAllyName} has broken. Choose which Population Track receives your returned cube:`,
+                  `你与 ${pending.formerAllyName} 的同盟已破裂。请选择将退回的使节人口方块放回哪一条人口轨道：`
+                )}
           </p>
         </div>
 

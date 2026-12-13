@@ -729,6 +729,12 @@ export function canExchangeAmbassadors(
   if (p1.id === p2.id) {
     return { canExchange: false, reason: 'Cannot exchange ambassadors with yourself.' };
   }
+  if (p1.isEliminated) {
+    return { canExchange: false, reason: `${p1.name} has been eliminated from the galaxy.` };
+  }
+  if (p2.isEliminated) {
+    return { canExchange: false, reason: `${p2.name} has been eliminated from the galaxy.` };
+  }
   if (p1.ambassadorTiles?.includes(p2.id)) {
     return { canExchange: false, reason: 'Already allied (+1 VP).' };
   }
@@ -7668,6 +7674,25 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
         `📦 ${player.name} returned an Ambassador cube (from former alliance with ${entry.formerAllyName}) to their ${action.resource.toUpperCase()} track.`,
         'economy'
       );
+
+      if (!newState.pendingAmbassadorCubeReturns || newState.pendingAmbassadorCubeReturns.length === 0) {
+        if (
+          newState.phase === 'COMBAT_PHASE' &&
+          !newState.activeCombat &&
+          !newState.pendingCombatConquest &&
+          !newState.pendingDiscovery &&
+          !newState.pendingReputationDraw &&
+          (!newState.pendingPopulationReturnChoices || newState.pendingPopulationReturnChoices.length === 0)
+        ) {
+          checkAndTriggerCombat(newState);
+        } else if (
+          newState.phase === 'UPKEEP_PHASE' &&
+          !newState.pendingBankruptcy &&
+          !newState.upkeepReadyPlayers
+        ) {
+          checkNextBankruptcyOrCleanup(newState);
+        }
+      }
       return { success: true, newState };
     }
 
@@ -10653,6 +10678,10 @@ export function checkAndTriggerCombat(state: GameState): void {
     return;
   }
 
+  if (state.pendingAmbassadorCubeReturns && state.pendingAmbassadorCubeReturns.length > 0) {
+    return;
+  }
+
   // If no combat or hostile sector remaining, advance to UPKEEP_PHASE
   transitionToUpkeep(state);
 }
@@ -10835,6 +10864,50 @@ export function eliminatePlayerFromGame(
     state.pendingAmbassadorCubeReturns = remainingAmb.length > 0 ? remainingAmb : null;
   }
 
+  // Dissolve active diplomatic relations and return surviving allies' cubes without issuing a Traitor Tile
+  for (const ally of state.players) {
+    if (ally.id === target.id) continue;
+    const hadTile = Boolean(ally.ambassadorTiles?.includes(target.id));
+    if (hadTile) {
+      ally.ambassadorTiles = (ally.ambassadorTiles || []).filter((id) => id !== target.id);
+    }
+    const preferred = ally.ambassadorCubes?.[target.id];
+    if (ally.ambassadorCubes && target.id in ally.ambassadorCubes) {
+      delete ally.ambassadorCubes[target.id];
+    }
+    if (hadTile && !ally.isEliminated) {
+      const openTrack = findOpenPopulationTrack(ally, preferred);
+      if (openTrack) {
+        const alreadyQueued = state.pendingAmbassadorCubeReturns?.some(
+          (r) => r.playerId === ally.id && r.formerAllyId === target.id
+        );
+        if (!alreadyQueued) {
+          state.pendingAmbassadorCubeReturns = [
+            ...(state.pendingAmbassadorCubeReturns || []),
+            {
+              playerId: ally.id,
+              formerAllyId: target.id,
+              formerAllyName: target.name,
+              preferredTrack: preferred,
+              reason: 'elimination',
+            },
+          ];
+        }
+      }
+      state.log.unshift({
+        id: `log_${Date.now()}_amb_dissolved_${ally.id}_${target.id}`,
+        timestamp: Date.now(),
+        round: state.round,
+        phase: state.phase,
+        playerId: ally.id,
+        message: `🤝 Diplomatic pact with ${target.name} ended due to civilization collapse — ${ally.name} must return their Ambassador cube without Traitor penalty.`,
+        type: 'action',
+      });
+    }
+  }
+  target.ambassadorTiles = [];
+  target.ambassadorCubes = {};
+
   state.log.unshift({
     id: `log_${Date.now()}_eliminated_${target.id}`,
     timestamp: Date.now(),
@@ -10896,6 +10969,7 @@ export function checkLastSurvivorGameOver(state: GameState): boolean {
 
   const survivors = state.players.filter((p) => !p.isEliminated);
   if (survivors.length <= 1) {
+    state.pendingAmbassadorCubeReturns = null;
     state.phase = 'GAME_OVER';
     state.log.unshift({
       id: `log_${Date.now()}_last_survivor`,
@@ -10957,6 +11031,10 @@ export function checkNextBankruptcyOrCleanup(state: GameState): void {
 
   checkAndApplyPlayerEliminations(state);
   if (checkLastSurvivorGameOver(state)) {
+    return;
+  }
+
+  if (state.pendingAmbassadorCubeReturns && state.pendingAmbassadorCubeReturns.length > 0) {
     return;
   }
 

@@ -720,6 +720,12 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^🏆 GALACTIC VICTORY: (.+?) is the last remaining civilization in the galaxy!$/);
   if (m) return `🏆 银河胜利：${m[1]} 成为星海中最后幸存的文明！`;
 
+  m = message.match(/^🤝 Diplomatic pact with (.+?) ended due to civilization collapse \(Ambassador returned without Traitor penalty\)\.$/);
+  if (m) return `🤝 由于文明崩溃，与 ${m[1]} 的外交盟约自动解除（大使板块已移除，人口方块退回且不触发叛徒标记）。`;
+
+  m = message.match(/^🤝 Diplomatic pact with (.+?) ended due to civilization collapse — (.+?) must return their Ambassador cube without Traitor penalty\.$/);
+  if (m) return `🤝 由于文明崩溃，与 ${m[1]} 的外交盟约自动解除——${m[2]} 需选择一条人口轨道放回使节方块（不触发叛徒标记）。`;
+
   if (message === '🏆 GALACTIC VICTORY: All civilizations collapsed!') {
     return '🏆 银河胜利：所有文明均已崩溃！';
   }

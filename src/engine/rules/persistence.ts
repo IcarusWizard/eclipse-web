@@ -819,9 +819,62 @@ export function sanitizeLoadedGameState(state: GameState): GameState {
         p.colonyShips.ready = 0;
       }
       p.actionsTakenThisRound = 0;
+      p.ambassadorTiles = [];
+      p.ambassadorCubes = {};
       if (state.upkeepReadyPlayers) {
         state.upkeepReadyPlayers[p.id] = true;
       }
+    }
+
+    // Idempotently dissolve Ambassador tiles held by surviving allies for eliminated factions
+    // and return the ally's cube to its original/open population track without issuing a Traitor Tile.
+    for (const ally of state.players) {
+      if (!ally || ally.isEliminated) continue;
+      const staleIds = Array.isArray(ally.ambassadorTiles)
+        ? ally.ambassadorTiles.filter((id) => eliminatedIds.has(id))
+        : [];
+      if (staleIds.length > 0) {
+        ally.ambassadorTiles = ally.ambassadorTiles.filter((id) => !eliminatedIds.has(id));
+        for (const elimId of staleIds) {
+          const preferred = ally.ambassadorCubes?.[elimId];
+          if (ally.ambassadorCubes && elimId in ally.ambassadorCubes) {
+            delete ally.ambassadorCubes[elimId];
+          }
+          if (ally.population) {
+            const trackOrder: Array<'money' | 'science' | 'material'> = preferred
+              ? [preferred, 'money', 'science', 'material']
+              : ['money', 'science', 'material'];
+            const openTrack = trackOrder.find((tr) => (ally.population[tr]?.cubesOnBoard ?? 11) < 11);
+            if (openTrack) {
+              ally.population[openTrack].cubesOnBoard = Math.min(
+                11,
+                ally.population[openTrack].cubesOnBoard + 1
+              );
+            }
+          }
+        }
+      }
+      if (ally.ambassadorCubes) {
+        for (const elimId of eliminatedIds) {
+          if (elimId in ally.ambassadorCubes) {
+            delete ally.ambassadorCubes[elimId];
+          }
+        }
+      }
+    }
+
+    if (
+      state.pendingDiplomacyProposal &&
+      (eliminatedIds.has(state.pendingDiplomacyProposal.initiatorId) ||
+        eliminatedIds.has(state.pendingDiplomacyProposal.targetId))
+    ) {
+      state.pendingDiplomacyProposal = null;
+    }
+    if (Array.isArray(state.pendingAmbassadorCubeReturns)) {
+      const remAmb = state.pendingAmbassadorCubeReturns.filter(
+        (c) => !eliminatedIds.has(c.playerId) && !eliminatedIds.has(c.formerAllyId)
+      );
+      state.pendingAmbassadorCubeReturns = remAmb.length > 0 ? remAmb : null;
     }
 
     if (Array.isArray(state.passedPlayerIds)) {

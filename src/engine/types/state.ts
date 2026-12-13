@@ -253,6 +253,7 @@ export interface PendingAmbassadorCubeReturn {
   formerAllyId: string;
   formerAllyName: string;
   preferredTrack?: 'money' | 'science' | 'material';
+  reason?: 'betrayal' | 'elimination';
 }
 
 export interface ChatMessage {
