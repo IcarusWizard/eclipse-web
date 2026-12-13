@@ -77,6 +77,35 @@ export function getAllowedReturnTracksForPlanet(
   };
 }
 
+export interface FlexibleColonizedPlanet {
+  planet: PlanetSlot;
+  planetIndex: number;
+  planetKey: string;
+  isOrbital: boolean;
+  allowedTracks: ('money' | 'science' | 'material')[];
+}
+
+export function getFlexibleColonizedPlanets(
+  sector: SectorTile,
+  playerId: string
+): FlexibleColonizedPlanet[] {
+  const result: FlexibleColonizedPlanet[] = [];
+  for (let i = 0; i < sector.planets.length; i++) {
+    const p = sector.planets[i]!;
+    if (p.colonizedBy === playerId && (p.isOrbital || p.resource === 'any')) {
+      const isOrbital = Boolean(p.isOrbital);
+      result.push({
+        planet: p,
+        planetIndex: i,
+        planetKey: p.id || `${sector.id}_p_${i}`,
+        isOrbital,
+        allowedTracks: isOrbital ? ['money', 'science'] : ['money', 'science', 'material'],
+      });
+    }
+  }
+  return result;
+}
+
 export const INCOME_TABLE = [
   28, // 0 cubes on board (11 colonized)
   24, // 1
@@ -208,9 +237,11 @@ export function abandonSectorForUpkeep(
   );
 
   // Return population cubes from sector back to player board
-  for (const p of sector.planets) {
+  for (let pIdx = 0; pIdx < sector.planets.length; pIdx++) {
+    const p = sector.planets[pIdx]!;
     if (p.colonizedBy === updatedPlayer.id) {
-      const preferred = preferredReturnTracks?.[p.id];
+      const fallbackKey = `${sector.id}_p_${pIdx}`;
+      const preferred = (p.id ? preferredReturnTracks?.[p.id] : undefined) ?? preferredReturnTracks?.[fallbackKey];
       const res = resolveCubeReturnTrack(updatedPlayer, p, preferred);
       if (res === 'money' || res === 'science' || res === 'material') {
         updatedPlayer.population[res].cubesOnBoard = Math.min(

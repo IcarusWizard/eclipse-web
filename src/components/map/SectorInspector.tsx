@@ -26,6 +26,7 @@ export function getSubsectorEdgesDescription(subIdx: 1 | 2 | 3, rotation: number
 import { calculateBlueprintStats, inferModularExternalGroup } from '../../engine/rules/shipValidation';
 import { getEffectiveShipPart } from '../../engine/rules/partData';
 import { getPlayerDisplayName } from '../../engine/rules/gameReducer';
+import { getAllowedReturnTracksForPlanet, getFlexibleColonizedPlanets } from '../../engine/rules/economyEngine';
 import { ShipTypeIcon, shouldShowShipTypeIcon } from '../common/ShipTypeIcon';
 import { ShipBlueprintSlotsLayout } from '../blueprints/ShipBlueprintSlotsLayout';
 import type { WarpedUniverseState } from '../../engine/rules/warpedUniverse';
@@ -88,6 +89,8 @@ interface SectorInspectorProps {
   pendingBankruptcy?: { playerId: string; deficit: number } | null;
   stagedAbandonedSectorIds?: string[];
   onToggleAbandonSector?: (sectorId: string) => void;
+  abandonReturnTrack?: Record<string, 'money' | 'science' | 'material'>;
+  onChangeAbandonReturnTrack?: (planetKey: string, track: 'money' | 'science' | 'material') => void;
   onActivatePulsar?: (sectorId: string) => void;
   isPulsarActivatedThisRound?: boolean;
   currentRound?: number;
@@ -109,6 +112,8 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
   pendingBankruptcy,
   stagedAbandonedSectorIds = [],
   onToggleAbandonSector,
+  abandonReturnTrack = {},
+  onChangeAbandonReturnTrack,
   onActivatePulsar,
   isPulsarActivatedThisRound = false,
   currentRound,
@@ -298,7 +303,7 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
           )}
 
           {isBankruptcyActive && sector.discOwner === activePlayer.id && (onToggleAbandonSector || onAbandonInfluence) && (
-            <div className="pt-2 border-t border-slate-800">
+            <div className="pt-2 border-t border-slate-800 space-y-2">
               <button
                 type="button"
                 onClick={() => {
@@ -321,6 +326,98 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
                     : l('Stage Sector for Abandonment', '标记为放弃该星区')}
                 </span>
               </button>
+
+              {isStagedForAbandonment &&
+                getFlexibleColonizedPlanets(sector, activePlayer.id).map((fp) => {
+                  const { planet: p, planetKey, isOrbital: isOrb, allowedTracks } = fp;
+                  const { selectableTracks, usedByTrack } = getAllowedReturnTracksForPlanet(
+                    activePlayer,
+                    allowedTracks
+                  );
+                  const rawChosen = abandonReturnTrack[planetKey];
+                  const chosen =
+                    rawChosen && selectableTracks.includes(rawChosen) ? rawChosen : undefined;
+
+                  return (
+                    <div
+                      key={planetKey}
+                      data-testid={`inspector-bankruptcy-return-${sector.sectorNumber}`}
+                      className={`p-2 rounded-lg border text-[11px] space-y-1.5 ${
+                        !chosen
+                          ? 'bg-amber-950/40 border-amber-500/70'
+                          : 'bg-slate-900/80 border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`font-semibold ${!chosen ? 'text-amber-200' : 'text-slate-300'}`}>
+                          {isOrb
+                            ? l('Orbital Pop Return Track:', '轨道站人口返回轨道：')
+                            : l('Wild Planet Pop Return Track:', '万能星人口返回轨道：')}
+                        </span>
+                        {!chosen && (
+                          <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 text-[9.5px] font-bold">
+                            {l('Choose track', '请选择')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid={`inspector-bankruptcy-return-money-${p.id || planetKey}`}
+                          disabled={!selectableTracks.includes('money') || !onChangeAbandonReturnTrack}
+                          onClick={() => onChangeAbandonReturnTrack?.(planetKey, 'money')}
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold transition flex items-center gap-1 ${
+                            !selectableTracks.includes('money')
+                              ? 'bg-slate-900 text-slate-600 opacity-50 cursor-not-allowed'
+                              : chosen === 'money'
+                              ? 'bg-yellow-400 text-slate-950 font-black shadow ring-1 ring-yellow-300 cursor-pointer'
+                              : 'bg-slate-800 text-slate-300 hover:text-white border border-slate-700 hover:border-yellow-400/60 cursor-pointer'
+                          }`}
+                        >
+                          <Coins className={`w-3 h-3 ${chosen === 'money' ? 'text-slate-950' : 'text-yellow-400'}`} />
+                          <span>{l('Money', '信用点')}</span>
+                          {usedByTrack.money >= 11 ? <span>(11/11)</span> : null}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`inspector-bankruptcy-return-science-${p.id || planetKey}`}
+                          disabled={!selectableTracks.includes('science') || !onChangeAbandonReturnTrack}
+                          onClick={() => onChangeAbandonReturnTrack?.(planetKey, 'science')}
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold transition flex items-center gap-1 ${
+                            !selectableTracks.includes('science')
+                              ? 'bg-slate-900 text-slate-600 opacity-50 cursor-not-allowed'
+                              : chosen === 'science'
+                              ? 'bg-pink-500 text-white font-black shadow ring-1 ring-pink-300 cursor-pointer'
+                              : 'bg-slate-800 text-slate-300 hover:text-white border border-slate-700 hover:border-pink-400/60 cursor-pointer'
+                          }`}
+                        >
+                          <FlaskConical className={`w-3 h-3 ${chosen === 'science' ? 'text-white' : 'text-pink-400'}`} />
+                          <span>{l('Science', '科研')}</span>
+                          {usedByTrack.science >= 11 ? <span>(11/11)</span> : null}
+                        </button>
+                        {!isOrb && (
+                          <button
+                            type="button"
+                            data-testid={`inspector-bankruptcy-return-material-${p.id || planetKey}`}
+                            disabled={!selectableTracks.includes('material') || !onChangeAbandonReturnTrack}
+                            onClick={() => onChangeAbandonReturnTrack?.(planetKey, 'material')}
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold transition flex items-center gap-1 ${
+                              !selectableTracks.includes('material')
+                                ? 'bg-slate-900 text-slate-600 opacity-50 cursor-not-allowed'
+                                : chosen === 'material'
+                                ? 'bg-orange-500 text-slate-950 font-black shadow ring-1 ring-orange-300 cursor-pointer'
+                                : 'bg-slate-800 text-slate-300 hover:text-white border border-slate-700 hover:border-orange-400/60 cursor-pointer'
+                            }`}
+                          >
+                            <Hammer className={`w-3 h-3 ${chosen === 'material' ? 'text-slate-950' : 'text-orange-400'}`} />
+                            <span>{l('Material', '材料')}</span>
+                            {usedByTrack.material >= 11 ? <span>(11/11)</span> : null}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
             </div>
           )}
           {!isBankruptcyActive && sector.discOwner === activePlayer.id && onAbandonInfluence && (

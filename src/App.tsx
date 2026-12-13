@@ -32,7 +32,8 @@ import { getPriorityActorId, computeBotAction, buildSafeFallbackAction } from '.
 import { calculateBlueprintStats } from './engine/rules/shipValidation';
 import { getRingFromCoord, findLegalExploreRotation, findNextLegalExploreRotation, findPreviousLegalExploreRotation, areCoordsEqual } from './engine/rules/hexMath';
 import { buildCombatUnitsForSector, getSectorDefenderOwnerId, sortUnitsByInitiative, getCombatShipTypeGroups, getActiveCombatGroup, getPendingSpiralShiftPlayerId, getPendingTechnoMagicPlayerId, getPendingDivineInspirationPlayerId } from './engine/rules/combatEngine';
-import type { NeutralShipSelectionConfig } from './engine/rules/neutralShips';
+import { getNeutralShipSummary, NeutralShipSelectionConfig } from './engine/rules/neutralShips';
+import { getFlexibleColonizedPlanets } from './engine/rules/economyEngine';
 import { X, Sparkles, Coins, Rocket, CheckCircle2, Check, AlertTriangle, Zap } from 'lucide-react';
 
 // UI Components
@@ -929,6 +930,9 @@ const AppContent: React.FC = () => {
       ? state.players[currentSeat]
       : (currentSeat === 'all' && state.phase === 'UPKEEP_PHASE')
       ? (
+          (state.pendingBankruptcy
+            ? state.players.find((p) => p.id === state.pendingBankruptcy!.playerId)
+            : null) ||
           (!state.upkeepReadyPlayers?.[viewedPlayer.id] ? viewedPlayer : null) ||
           state.players.find((p) => !p.isEliminated && !state.upkeepReadyPlayers?.[p.id]) ||
           viewedPlayer
@@ -1757,16 +1761,34 @@ const AppContent: React.FC = () => {
     }
   };
 
-  const handleAbandonSectorBankruptcy = (sectorId: string) => {
+  const handleAbandonSectorBankruptcy = (
+    sectorId: string,
+    returnTracks?: Record<string, 'money' | 'science' | 'material'>
+  ) => {
     if (!state.pendingBankruptcy) return;
     if (!canActForPlayer(state.pendingBankruptcy.playerId)) {
       showToast(l('It is not your turn to resolve treasury deficit!', '现在不是你解决财政赤字的回合！'));
+      return;
+    }
+    const sec = state.sectors.find((s) => s.id === sectorId);
+    const flexPlanets = sec ? getFlexibleColonizedPlanets(sec, state.pendingBankruptcy.playerId) : [];
+    const effectiveTracks = returnTracks ?? stagedBankruptcyReturnTracks;
+    const hasMissingTrack = flexPlanets.some((fp) => !effectiveTracks[fp.planetKey]);
+    if (hasMissingTrack) {
+      setStagedBankruptcySectors((prev) => (prev.includes(sectorId) ? prev : [...prev, sectorId]));
+      showToast(
+        l(
+          'Please choose where the Wild / Orbital population cube returns before abandoning.',
+          '放弃该星区前，请先选择万能星/轨道站人口方块的返回轨道。'
+        )
+      );
       return;
     }
     const result = executeAction(state, {
       type: 'ABANDON_SECTOR_BANKRUPTCY',
       playerId: state.pendingBankruptcy.playerId,
       sectorId,
+      abandonReturnTrack: effectiveTracks,
     });
     if (result.success) {
       setState(result.newState);
@@ -1781,11 +1803,15 @@ const AppContent: React.FC = () => {
     science: 0,
   });
   const [stagedBankruptcySectors, setStagedBankruptcySectors] = useState<string[]>([]);
+  const [stagedBankruptcyReturnTracks, setStagedBankruptcyReturnTracks] = useState<
+    Record<string, 'money' | 'science' | 'material'>
+  >({});
 
   React.useEffect(() => {
     if (!state.pendingBankruptcy) {
       setStagedBankruptcyTrades({ materials: 0, science: 0 });
       setStagedBankruptcySectors([]);
+      setStagedBankruptcyReturnTracks({});
     }
   }, [state.pendingBankruptcy]);
 
@@ -1803,9 +1829,33 @@ const AppContent: React.FC = () => {
     if (!canActForPlayer(state.pendingBankruptcy?.playerId)) {
       return;
     }
+    const isRemoving = stagedBankruptcySectors.includes(sectorId);
     setStagedBankruptcySectors((prev) =>
       prev.includes(sectorId) ? prev.filter((id) => id !== sectorId) : [...prev, sectorId]
     );
+    if (isRemoving && state.pendingBankruptcy) {
+      const sec = state.sectors.find((s) => s.id === sectorId);
+      if (sec) {
+        const flexKeys = getFlexibleColonizedPlanets(sec, state.pendingBankruptcy.playerId).map((f) => f.planetKey);
+        if (flexKeys.length > 0) {
+          setStagedBankruptcyReturnTracks((prev) => {
+            const next = { ...prev };
+            for (const k of flexKeys) delete next[k];
+            return next;
+          });
+        }
+      }
+    }
+  };
+
+  const handleChangeBankruptcyReturnTrack = (planetKey: string, track: 'money' | 'science' | 'material') => {
+    if (!canActForPlayer(state.pendingBankruptcy?.playerId)) {
+      return;
+    }
+    setStagedBankruptcyReturnTracks((prev) => ({
+      ...prev,
+      [planetKey]: track,
+    }));
   };
 
   const handleResetBankruptcyPlan = () => {
@@ -1814,6 +1864,7 @@ const AppContent: React.FC = () => {
     }
     setStagedBankruptcyTrades({ materials: 0, science: 0 });
     setStagedBankruptcySectors([]);
+    setStagedBankruptcyReturnTracks({});
   };
 
   const handleConfirmBankruptcyPlan = (plan: {
@@ -1890,6 +1941,7 @@ const AppContent: React.FC = () => {
 
     setStagedBankruptcyTrades({ materials: 0, science: 0 });
     setStagedBankruptcySectors([]);
+    setStagedBankruptcyReturnTracks({});
     setState(currentState);
   };
 
@@ -4901,6 +4953,8 @@ const AppContent: React.FC = () => {
               pendingBankruptcy={state.pendingBankruptcy}
               stagedAbandonedSectorIds={stagedBankruptcySectors}
               onToggleAbandonSector={!isActionsLocked ? handleToggleAbandonSectorBankruptcy : undefined}
+              abandonReturnTrack={stagedBankruptcyReturnTracks}
+              onChangeAbandonReturnTrack={!isActionsLocked ? handleChangeBankruptcyReturnTrack : undefined}
               onActivatePulsar={
                 isMyTurn && !isActionsLocked && (state.sectors.find((s) => s.id === selectedSector.id) || selectedSector).discOwner === myPlayerId
                   ? (secId) => setPulsarSectorIdForModal(secId)
@@ -5940,8 +5994,10 @@ const AppContent: React.FC = () => {
             selectedSectorId={selectedSector?.id || null}
             stagedTrades={stagedBankruptcyTrades}
             stagedAbandonedSectorIds={stagedBankruptcySectors}
+            abandonReturnTrack={stagedBankruptcyReturnTracks}
             onStageTrade={handleStageBankruptcyTrade}
             onToggleAbandonSector={handleToggleAbandonSectorBankruptcy}
+            onChangeReturnTrack={handleChangeBankruptcyReturnTrack}
             onResetPlan={handleResetBankruptcyPlan}
             onConfirmPlan={handleConfirmBankruptcyPlan}
           />

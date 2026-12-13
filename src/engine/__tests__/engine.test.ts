@@ -41180,6 +41180,175 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         )
       ).toContain('点金手');
     });
+
+    it('370. asks player where Wild and Orbital cubes return during bankruptcy across BankruptcyModal, SectorInspector, and multi-sector staging', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { BankruptcyModal } = await import('../../components/actions/BankruptcyModal');
+      const { SectorInspector } = await import('../../components/map/SectorInspector');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const p1 = game.players[0]!;
+      p1.resources.money = 0;
+      p1.population.money.cubesOnBoard = 10;
+      p1.population.science.cubesOnBoard = 8;
+      p1.population.material.cubesOnBoard = 9;
+      p1.influenceTrack.discsOnTrack = 8; // 3 upkeep
+
+      const targetSectors = game.sectors.filter((s) => s.sectorNumber !== p1.faction.startingSectorNumber);
+      const secWildA = targetSectors[0]!;
+      const secWildB = targetSectors[1]!;
+      secWildA.discOwner = p1.id;
+      secWildA.planets = [
+        { id: 'wild_a_1', resource: 'any', isAdvanced: false, colonizedBy: p1.id, colonizedResource: 'material' },
+        { id: 'orb_a_1', resource: 'money', isAdvanced: false, isOrbital: true, colonizedBy: p1.id, colonizedResource: 'science' },
+      ];
+      secWildB.discOwner = p1.id;
+      secWildB.planets = [
+        { id: '', resource: 'any', isAdvanced: false, colonizedBy: p1.id, colonizedResource: 'science' } as any,
+      ];
+
+      game.phase = 'UPKEEP_PHASE';
+      game.pendingBankruptcy = { playerId: p1.id, deficit: 3 };
+
+      // 1. Staged sector with Wild + Orbital cubes and no return track chosen prompts explicitly instead of silently defaulting
+      const promptHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(BankruptcyModal, {
+            player: p1,
+            deficit: 3,
+            sectors: game.sectors,
+            stagedAbandonedSectorIds: [secWildA.id],
+            onAbandonSector: () => {},
+          })
+        )
+      );
+      expect(promptHtml).toContain('data-testid="bankruptcy-missing-return-warning"');
+      expect(promptHtml).toContain('Choose track');
+      expect(promptHtml).toContain('Choose Return Track (2)');
+      expect(promptHtml).not.toContain('Confirm &amp; Restore Solvency');
+
+      // 2. Once all Wild & Orbital return tracks are selected, warning clears and Confirm & Restore Solvency appears,
+      // and sequential track capacity updates to (11/11) for subsequent staged sectors
+      const chosenHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(BankruptcyModal, {
+            player: p1,
+            deficit: 3,
+            sectors: game.sectors,
+            stagedAbandonedSectorIds: [secWildA.id, secWildB.id],
+            abandonReturnTrack: {
+              wild_a_1: 'money',
+              orb_a_1: 'science',
+            },
+            onAbandonSector: () => {},
+          })
+        )
+      );
+      // secWildA fills money from 10 -> 11, so secWildB sees Money at (11/11) and still needs its own choice
+      expect(chosenHtml).toContain('(11/11)');
+      expect(chosenHtml).toContain('Choose Return Track (1)');
+
+      const allChosenHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(BankruptcyModal, {
+            player: p1,
+            deficit: 3,
+            sectors: game.sectors,
+            stagedAbandonedSectorIds: [secWildA.id, secWildB.id],
+            abandonReturnTrack: {
+              wild_a_1: 'material',
+              orb_a_1: 'science',
+              [`${secWildB.id}_p_0`]: 'science',
+            },
+            onAbandonSector: () => {},
+          })
+        )
+      );
+      expect(allChosenHtml).not.toContain('data-testid="bankruptcy-missing-return-warning"');
+      expect(allChosenHtml).toContain('Confirm &amp; Restore Solvency');
+      expect(allChosenHtml).toContain('data-testid="bankruptcy-upkeep-summary"');
+      expect(allChosenHtml).toContain('New Upkeep:');
+
+      // 2b. Treasury display goes above 0 (+1) and displays initial -> new upkeep (3 -> 1)
+      const p1Deficit = { ...p1, resources: { ...p1.resources, money: -1 } };
+      const surplusHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(BankruptcyModal, {
+            player: p1Deficit,
+            deficit: 1,
+            sectors: game.sectors,
+            stagedAbandonedSectorIds: [secWildA.id, secWildB.id],
+            abandonReturnTrack: {
+              wild_a_1: 'material',
+              orb_a_1: 'science',
+              [`${secWildB.id}_p_0`]: 'science',
+            },
+            onAbandonSector: () => {},
+          })
+        )
+      );
+      expect(surplusHtml).toContain('+1 (Solvent)');
+      expect(surplusHtml).toContain('Confirm &amp; Restore Solvency (+1)');
+      expect(surplusHtml).toContain('(-2)');
+
+      // 3. SectorInspector also prompts for return tracks when staged on the map during bankruptcy (EN & ZH)
+      const inspectorEnHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(SectorInspector, {
+            sector: secWildA,
+            players: game.players,
+            activePlayer: p1,
+            pendingBankruptcy: game.pendingBankruptcy,
+            stagedAbandonedSectorIds: [secWildA.id],
+            onToggleAbandonSector: () => {},
+            onChangeAbandonReturnTrack: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(inspectorEnHtml).toContain(`data-testid="inspector-bankruptcy-return-${secWildA.sectorNumber}"`);
+      expect(inspectorEnHtml).toContain('data-testid="inspector-bankruptcy-return-material-wild_a_1"');
+      expect(inspectorEnHtml).toContain('Choose track');
+
+      const inspectorZhHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(SectorInspector, {
+            sector: secWildA,
+            players: game.players,
+            activePlayer: p1,
+            pendingBankruptcy: game.pendingBankruptcy,
+            stagedAbandonedSectorIds: [secWildA.id],
+            onToggleAbandonSector: () => {},
+            onChangeAbandonReturnTrack: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(inspectorZhHtml).toContain('万能星人口返回轨道');
+      expect(inspectorZhHtml).toContain('请选择');
+
+      // 4. Backend fallback key works even if a wild planet omits p.id
+      const copySecB = JSON.parse(JSON.stringify(secWildB));
+      const { updatedPlayer } = abandonSectorForUpkeep(p1, copySecB, {
+        [`${secWildB.id}_p_0`]: 'material',
+      });
+      expect(updatedPlayer.population.material.cubesOnBoard).toBe(10);
+      expect(updatedPlayer.population.science.cubesOnBoard).toBe(8);
+    });
   });
 });
 
