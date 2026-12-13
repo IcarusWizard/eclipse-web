@@ -249,7 +249,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
       onUserChanged(res.user);
       onClose();
     } else {
-      setErrorMessage(res.error || 'Registration failed.');
+      setErrorMessage(res.error || l('Registration failed.', '注册失败。'));
     }
   };
 
@@ -267,9 +267,9 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
 
     if (res.success && res.user) {
       onUserChanged(res.user);
-      setSuccessMessage('Notification preferences updated successfully!');
+      setSuccessMessage(l('Notification preferences updated successfully!', '通知偏好已成功更新！'));
     } else {
-      setErrorMessage(res.error || 'Failed to update preferences.');
+      setErrorMessage(res.error || l('Failed to update preferences.', '更新通知偏好失败。'));
     }
   };
 
@@ -278,7 +278,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
     e.preventDefault();
     clearFeedback();
     if (!adminPassword.trim()) {
-      setErrorMessage('Please enter the administrator password.');
+      setErrorMessage(l('Please enter the administrator password.', '请输入管理员密码。'));
       return;
     }
 
@@ -290,9 +290,9 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
       setAdminPassword('');
       onUserChanged(res.user);
       loadAdminUsers();
-      setSuccessMessage('Administrator session authenticated.');
+      setSuccessMessage(l('Administrator session authenticated.', '管理员身份验证成功。'));
     } else {
-      setErrorMessage(res.error || 'Incorrect administrator password.');
+      setErrorMessage(res.error || l('Incorrect administrator password.', '管理员密码不正确。'));
     }
   };
 
@@ -302,11 +302,11 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
     clearFeedback();
     const cleanPass = setupAdminPassword.trim();
     if (!cleanPass || cleanPass.length < 3) {
-      setErrorMessage('Administrator password must be at least 3 characters long.');
+      setErrorMessage(l('Administrator password must be at least 3 characters long.', '管理员密码至少需要 3 个字符。'));
       return;
     }
     if (cleanPass !== setupAdminConfirmPassword.trim()) {
-      setErrorMessage('Administrator passwords do not match.');
+      setErrorMessage(l('Administrator passwords do not match.', '两次输入的管理员密码不一致。'));
       return;
     }
 
@@ -320,9 +320,9 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
       setIsAdminConfiguredState(true);
       onUserChanged(res.user);
       loadAdminUsers();
-      setSuccessMessage('Administrator account initialized successfully.');
+      setSuccessMessage(l('Administrator account initialized successfully.', '管理员账号初始化成功。'));
     } else {
-      setErrorMessage(res.error || 'Failed to initialize administrator account.');
+      setErrorMessage(res.error || l('Failed to initialize administrator account.', '管理员账号初始化失败。'));
     }
   };
 
@@ -331,11 +331,11 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
     e.preventDefault();
     clearFeedback();
     if (!selectedTargetUserId) {
-      setErrorMessage('Please select a commander to reset password.');
+      setErrorMessage(l('Please select a commander to reset password.', '请选择要重置密码的指挥官。'));
       return;
     }
     if (!newTargetPassword.trim() || newTargetPassword.trim().length < 3) {
-      setErrorMessage('New password must be at least 3 characters long.');
+      setErrorMessage(l('New password must be at least 3 characters long.', '新密码至少需要 3 个字符。'));
       return;
     }
 
@@ -349,11 +349,11 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
     setIsSubmitting(false);
 
     if (res.success) {
-      setSuccessMessage(res.message || 'Password updated successfully.');
+      setSuccessMessage(res.message || l('Password updated successfully.', '密码更新成功。'));
       setNewTargetPassword('');
       loadAdminUsers();
     } else {
-      setErrorMessage(res.error || 'Failed to update user password.');
+      setErrorMessage(res.error || l('Failed to update user password.', '更新用户密码失败。'));
     }
   };
 
@@ -362,11 +362,11 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
     e.preventDefault();
     clearFeedback();
     if (!currentAdminPass) {
-      setErrorMessage('Please enter your current administrator password.');
+      setErrorMessage(l('Please enter your current administrator password.', '请输入当前管理员密码。'));
       return;
     }
     if (!newAdminPass.trim() || newAdminPass.trim().length < 3) {
-      setErrorMessage('New administrator password must be at least 3 characters long.');
+      setErrorMessage(l('New administrator password must be at least 3 characters long.', '新管理员密码至少需要 3 个字符。'));
       return;
     }
 
@@ -375,11 +375,11 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
     setIsSubmitting(false);
 
     if (res.success) {
-      setSuccessMessage(res.message || 'Administrator password updated successfully.');
+      setSuccessMessage(res.message || l('Administrator password updated successfully.', '管理员密码更新成功。'));
       setCurrentAdminPass('');
       setNewAdminPass('');
     } else {
-      setErrorMessage(res.error || 'Failed to update administrator password.');
+      setErrorMessage(res.error || l('Failed to update administrator password.', '更新管理员密码失败。'));
     }
   };
 
@@ -925,23 +925,26 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                     <div className="p-3 bg-amber-950/40 border border-amber-800/60 rounded-xl text-xs text-amber-200">
                       <div className="font-bold flex items-center gap-1.5 mb-1 text-amber-300">
                         <Shield className="w-4 h-4" />
-                        <span>First-Time Administrator Setup</span>
+                        <span>{l('First-Time Administrator Setup', '首次初始化管理员')}</span>
                       </div>
                       <p className="text-[11px] text-amber-200/80">
-                        No administrator password has been set yet for this galaxy server. Set a master password to initialize administrative control.
+                        {l(
+                          'No administrator password has been set yet for this galaxy server. Set a master password to initialize administrative control.',
+                          '本服务器尚未设置管理员密码。请设置主密码以初始化管理权限。'
+                        )}
                       </p>
                     </div>
 
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-rose-300 mb-1.5">
-                        Set Master Administrator Password (min 3 chars)
+                        {l('Set Master Administrator Password (min 3 chars)', '设置管理员主密码（至少 3 个字符）')}
                       </label>
                       <div className="relative">
                         <input
                           type="password"
                           value={setupAdminPassword}
                           onChange={(e) => setSetupAdminPassword(e.target.value)}
-                          placeholder="Create administrator password..."
+                          placeholder={l('Create administrator password...', '输入新管理员密码...')}
                           className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-rose-400 transition pr-9"
                           required
                           autoFocus
@@ -952,14 +955,14 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
 
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-rose-300 mb-1.5">
-                        Confirm Administrator Password
+                        {l('Confirm Administrator Password', '确认管理员密码')}
                       </label>
                       <div className="relative">
                         <input
                           type="password"
                           value={setupAdminConfirmPassword}
                           onChange={(e) => setSetupAdminConfirmPassword(e.target.value)}
-                          placeholder="Confirm administrator password..."
+                          placeholder={l('Confirm administrator password...', '再次输入以确认管理员密码...')}
                           className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-rose-400 transition pr-9"
                           required
                         />
@@ -968,7 +971,10 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                     </div>
 
                     <p className="text-[11px] text-slate-400">
-                      The password will be encrypted with PBKDF2 using salted SHA-256 before storage. Plaintext passwords are never saved.
+                      {l(
+                        'The password will be encrypted with PBKDF2 using salted SHA-256 before storage. Plaintext passwords are never saved.',
+                        '密码在保存前将使用加盐 SHA-256 (PBKDF2) 加密存储，不会保存明文密码。'
+                      )}
                     </p>
 
                     <button
@@ -977,7 +983,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                       className="w-full py-2.5 rounded-xl font-display font-bold text-xs uppercase tracking-wider bg-rose-600 hover:bg-rose-500 text-white transition shadow-lg shadow-rose-600/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                     >
                       <KeyRound className="w-4 h-4" />
-                      <span>{isSubmitting ? 'Initializing...' : 'Initialize Administrator Account'}</span>
+                      <span>{isSubmitting ? l('Initializing...', '初始化中...') : l('Initialize Administrator Account', '初始化管理员账号')}</span>
                     </button>
                   </form>
                 ) : (
@@ -985,7 +991,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                   <form onSubmit={handleAdminAuthSubmit} className="space-y-4">
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-rose-300 mb-1.5">
-                        Administrator Password
+                        {l('Administrator Password', '管理员密码')}
                       </label>
                       <div className="relative">
                         <input
@@ -995,7 +1001,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                             setAdminPassword(e.target.value);
                             if (errorMessage) setErrorMessage(null);
                           }}
-                          placeholder="Enter administrator password..."
+                          placeholder={l('Enter administrator password...', '输入管理员密码...')}
                           className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-rose-200 focus:outline-none focus:border-rose-400 transition pr-9"
                           required
                           autoFocus
@@ -1003,7 +1009,10 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                         <Lock className="w-4 h-4 text-slate-500 absolute right-3 top-3 pointer-events-none" />
                       </div>
                       <p className="text-[11px] text-slate-400 mt-1.5">
-                        Admins have full visibility over all active tables and can manage user credentials.
+                        {l(
+                          'Admins have full visibility over all active tables and can manage user credentials.',
+                          '管理员拥有所有活跃对局桌的完整权限并可管理用户账号凭证。'
+                        )}
                       </p>
                     </div>
 
@@ -1013,7 +1022,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                       className="w-full py-2.5 rounded-xl font-display font-bold text-xs uppercase tracking-wider bg-rose-600 hover:bg-rose-500 text-white transition shadow-lg shadow-rose-600/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                     >
                       <KeyRound className="w-4 h-4" />
-                      <span>{isSubmitting ? 'Verifying...' : 'Authenticate as Admin'}</span>
+                      <span>{isSubmitting ? l('Verifying...', '验证中...') : l('Authenticate as Admin', '管理员登录')}</span>
                     </button>
                   </form>
                 )
@@ -1025,7 +1034,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                     <div className="flex items-center gap-2">
                       <Shield className="w-4 h-4 text-rose-400" />
                       <span className="text-xs font-bold text-rose-200">
-                        Administrator Access Active
+                        {l('Administrator Access Active', '管理员权限已激活')}
                       </span>
                     </div>
                     <button
@@ -1033,10 +1042,10 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                       onClick={loadAdminUsers}
                       disabled={isLoadingUsers}
                       className="flex items-center gap-1 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[10px] text-slate-300 hover:text-white hover:border-slate-500 transition cursor-pointer"
-                      title="Refresh registered commanders"
+                      title={l('Refresh registered commanders', '刷新已注册指挥官列表')}
                     >
                       <RefreshCw className={`w-3 h-3 ${isLoadingUsers ? 'animate-spin' : ''}`} />
-                      <span>Refresh</span>
+                      <span>{l('Refresh', '刷新')}</span>
                     </button>
                   </div>
 
@@ -1045,16 +1054,16 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
                         <KeyRound className="w-3.5 h-3.5" />
-                        <span>Change User Password</span>
+                        <span>{l('Change User Password', '重置用户密码')}</span>
                       </h3>
                       <span className="text-[10px] text-slate-400 font-mono">
-                        {adminUsers.length} registered
+                        {l(`${adminUsers.length} registered`, `共 ${adminUsers.length} 名注册用户`)}
                       </span>
                     </div>
 
                     {adminUsers.length === 0 ? (
                       <p className="text-xs text-slate-400 italic py-2">
-                        No commander accounts registered on the server yet.
+                        {l('No commander accounts registered on the server yet.', '服务器上暂无已注册的指挥官账号。')}
                       </p>
                     ) : (
                       <form onSubmit={handleAdminResetUserPassword} className="space-y-3">
@@ -1077,14 +1086,14 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
 
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                            New Password for Commander
+                            {l('New Password for Commander', '为指挥官设置新密码')}
                           </label>
                           <div className="relative">
                             <input
                               type="password"
                               value={newTargetPassword}
                               onChange={(e) => setNewTargetPassword(e.target.value)}
-                              placeholder="Enter new password (min 3 chars)..."
+                              placeholder={l('Enter new password (min 3 chars)...', '输入新密码（至少 3 个字符）...')}
                               className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400 transition pr-8"
                               required
                             />
@@ -1098,7 +1107,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                           className="w-full py-2 rounded-lg font-display font-bold text-xs uppercase tracking-wider bg-cyan-600 hover:bg-cyan-500 text-white transition shadow flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{isSubmitting ? 'Updating...' : 'Reset User Password'}</span>
+                          <span>{isSubmitting ? l('Updating...', '更新中...') : l('Reset User Password', '重置用户密码')}</span>
                         </button>
                       </form>
                     )}
@@ -1108,19 +1117,19 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                   <div className="p-4 bg-slate-900/60 border border-slate-800 rounded-xl space-y-3">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
                       <Lock className="w-3.5 h-3.5" />
-                      <span>Change Administrator Password</span>
+                      <span>{l('Change Administrator Password', '修改管理员密码')}</span>
                     </h3>
 
                     <form onSubmit={handleAdminChangeSelfPassword} className="space-y-3">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                          Current Administrator Password
+                          {l('Current Administrator Password', '当前管理员密码')}
                         </label>
                         <input
                           type="password"
                           value={currentAdminPass}
                           onChange={(e) => setCurrentAdminPass(e.target.value)}
-                          placeholder="Current admin password..."
+                          placeholder={l('Current admin password...', '输入当前管理员密码...')}
                           className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-400 transition"
                           required
                         />
@@ -1128,13 +1137,13 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
 
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                          New Administrator Password
+                          {l('New Administrator Password', '新管理员密码')}
                         </label>
                         <input
                           type="password"
                           value={newAdminPass}
                           onChange={(e) => setNewAdminPass(e.target.value)}
-                          placeholder="New admin password (min 3 chars)..."
+                          placeholder={l('New admin password (min 3 chars)...', '输入新管理员密码（至少 3 个字符）...')}
                           className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-400 transition"
                           required
                         />
@@ -1146,7 +1155,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                         className="w-full py-2 rounded-lg font-display font-bold text-xs uppercase tracking-wider bg-rose-700 hover:bg-rose-600 text-white transition shadow flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                       >
                         <KeyRound className="w-3.5 h-3.5" />
-                        <span>{isSubmitting ? 'Updating...' : 'Update Admin Password'}</span>
+                        <span>{isSubmitting ? l('Updating...', '更新中...') : l('Update Admin Password', '更新管理员密码')}</span>
                       </button>
                     </form>
                   </div>
@@ -1156,7 +1165,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
                         <Globe className="w-3.5 h-3.5 text-cyan-400" />
-                        <span>Visitor History ({visitorEntries.length})</span>
+                        <span>{l(`Visitor History (${visitorEntries.length})`, `访客记录 (${visitorEntries.length})`)}</span>
                       </h4>
                       <button
                         type="button"
@@ -1165,16 +1174,16 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                         className="text-[11px] text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-semibold"
                       >
                         <RefreshCw className={`w-3 h-3 ${isLoadingVisitors ? 'animate-spin' : ''}`} />
-                        <span>Refresh</span>
+                        <span>{l('Refresh', '刷新')}</span>
                       </button>
                     </div>
 
                     <div className="flex items-center gap-1.5">
                       {(
                         [
-                          { id: '24h', label: 'Last 24h' },
-                          { id: '7d', label: 'Last 7 days' },
-                          { id: 'all', label: 'All' },
+                          { id: '24h', label: l('Last 24h', '近 24 小时') },
+                          { id: '7d', label: l('Last 7 days', '近 7 天') },
+                          { id: 'all', label: l('All', '全部') },
                         ] as Array<{ id: VisitorTimeRange; label: string }>
                       ).map((opt) => {
                         const active = visitorRange === opt.id;
@@ -1212,7 +1221,7 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                               loadVisitorHistory(e.currentTarget.value);
                             }
                           }}
-                          placeholder="Filter by IP, user, event, or table..."
+                          placeholder={l('Filter by IP, user, event, or table...', '按 IP、用户、事件或桌号筛选...')}
                           className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
                         />
                       </div>
@@ -1222,27 +1231,29 @@ export const UserLoginModal: React.FC<UserLoginModalProps> = ({
                         disabled={isLoadingVisitors}
                         className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700"
                       >
-                        Search
+                        {l('Search', '搜索')}
                       </button>
                     </div>
 
                     <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
                       {visitorEntries.length === 0 ? (
                         <p className="text-xs text-slate-500 py-3 text-center">
-                          {isLoadingVisitors ? 'Loading visitor history...' : 'No visitor entries recorded yet.'}
+                          {isLoadingVisitors
+                            ? l('Loading visitor history...', '正在加载访客记录...')
+                            : l('No visitor entries recorded yet.', '暂无访客记录。')}
                         </p>
                       ) : (
                         visitorEntries.map((entry, idx) => {
                           const userLabel =
                             entry.username ||
                             entry.displayName ||
-                            (entry.userId?.startsWith('guest_') ? `Guest (${entry.userId.slice(0, 12)})` : entry.userId) ||
-                            'Guest / Anonymous';
+                            (entry.userId?.startsWith('guest_') ? l(`Guest (${entry.userId.slice(0, 12)})`, `游客 (${entry.userId.slice(0, 12)})`) : entry.userId) ||
+                            l('Guest / Anonymous', '游客 / 匿名');
                           const targetLabel =
                             entry.tableNumber !== undefined
-                              ? `Table #${entry.tableNumber}`
+                              ? l(`Table #${entry.tableNumber}`, `#${entry.tableNumber} 桌`)
                               : entry.tableId
-                                ? `Table ${entry.tableId}`
+                                ? l(`Table ${entry.tableId}`, `对局桌 ${entry.tableId}`)
                                 : entry.path || '/';
                           return (
                             <div

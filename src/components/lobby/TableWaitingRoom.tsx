@@ -68,9 +68,10 @@ import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import { PlayerPresenceIcon, isPlayerSeatOnline } from '../common/PlayerPresenceIcon';
 import { GameChatDrawer } from '../layout/GameChatDrawer';
 import {
+  translateExpansionDesc,
+  translateExpansionName,
   translateFactionName,
   translateFactionTrait,
-  translateExpansionName,
 } from '../../i18n/catalogTranslations';
 
 export interface TableWaitingRoomProps {
@@ -133,15 +134,15 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
 
   const hostMember = (state.members || []).find((m) => m.isCreator) || state.members?.[0];
   const hostName =
-    state.creatorUsername || hostMember?.username || hostMember?.name || 'Table Host';
+    state.creatorUsername || hostMember?.username || hostMember?.name || l('Table Host', '房主');
 
   const resolvedSenderInfo = React.useMemo(() => {
     if (chatSenderInfo) return chatSenderInfo;
     if (currentSeat === 'spectator') {
-      const name = currentUser?.username || currentUser?.name || 'Spectator';
+      const name = currentUser?.username || currentUser?.name || l('Spectator', '观战者');
       return {
-        label: `Spectator (${name})`,
-        factionName: 'Spectator',
+        label: l(`Spectator (${name})`, `观战者 (${name})`),
+        factionName: l('Spectator', '观战者'),
         color: '#94a3b8',
         id: undefined,
       };
@@ -155,22 +156,24 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
         state.members,
         currentUser
       );
-      const factionName = seatedPlayer.faction?.name || `Seat ${(currentSeat as number) + 1}`;
+      const factionName = seatedPlayer.faction?.id
+        ? translateFactionName(seatedPlayer.faction.id, seatedPlayer.faction.name, language)
+        : seatedPlayer.faction?.name || l(`Seat ${(currentSeat as number) + 1}`, `席位 ${(currentSeat as number) + 1}`);
       return {
         label: `${factionName} (${humanName})`,
         factionName,
-        color: getFactionDisplayColor(seatedPlayer.color, factionName),
+        color: getFactionDisplayColor(seatedPlayer.color, seatedPlayer.faction?.name),
         id: seatedPlayer.id,
       };
     }
-    const name = currentUser?.username || currentUser?.name || 'Commander';
+    const name = currentUser?.username || currentUser?.name || l('Commander', '指挥官');
     return {
-      label: `Commander (${name})`,
-      factionName: 'Commander',
+      label: l(`Commander (${name})`, `指挥官 (${name})`),
+      factionName: l('Commander', '指挥官'),
       color: '#38bdf8',
       id: undefined,
     };
-  }, [chatSenderInfo, currentSeat, currentUser, state.players, state.members]);
+  }, [chatSenderInfo, currentSeat, currentUser, state.players, state.members, language, l]);
 
   const handleWaitingRoomSendChat = (text: string) => {
     if (onSendChatMessage) {
@@ -212,7 +215,7 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
       } else {
         const local = loadTable(state.id);
         if (!local && typeof window !== 'undefined') {
-          alert('This table has been cancelled by the host.');
+          alert(l('This table has been cancelled by the host.', '该对局桌已被房主取消。'));
           onReturnToLobby();
         }
       }
@@ -223,7 +226,7 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
     const channel = getSyncChannel();
     const handleBroadcast = (event: MessageEvent) => {
       if (event.data?.type === 'ECLIPSE_TABLE_CANCELLED' && event.data?.tableId === state.id) {
-        alert('This table has been cancelled by the host.');
+        alert(l('This table has been cancelled by the host.', '该对局桌已被房主取消。'));
         onReturnToLobby();
         return;
       }
@@ -374,11 +377,12 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
       const otherId = state.players[i]?.faction?.id;
       if (!otherId) continue;
       if (otherId === factionId) {
-        return { isConflicting: true, reason: `Taken by Seat ${i + 1}` };
+        return { isConflicting: true, reason: l(`Taken by Seat ${i + 1}`, `已被席位 ${i + 1} 选用`) };
       }
       if (areFactionsConflictingColor(otherId, factionId)) {
-        const otherName = state.players[i]?.faction?.name || `Seat ${i + 1}`;
-        return { isConflicting: true, reason: `Color conflict with Seat ${i + 1} (${otherName})` };
+        const otherFac = state.players[i]?.faction;
+        const otherName = otherFac ? translateFactionName(otherFac.id, otherFac.name, language) : l(`Seat ${i + 1}`, `席位 ${i + 1}`);
+        return { isConflicting: true, reason: l(`Color conflict with Seat ${i + 1} (${otherName})`, `与席位 ${i + 1} (${otherName}) 颜色冲突`) };
       }
     }
     return { isConflicting: false };
@@ -387,7 +391,10 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
   const handleCancelTable = () => {
     if (typeof window !== 'undefined') {
       const ok = window.confirm(
-        'Are you sure you want to cancel this table? All seated commanders will be returned to the lobby.'
+        l(
+          'Are you sure you want to cancel this table? All seated commanders will be returned to the lobby.',
+          '确定要取消此对局桌吗？所有已入座的指挥官将返回大厅。'
+        )
       );
       if (!ok) return;
     }
@@ -442,10 +449,10 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
       ? state.expansions!
           .map((id) => {
             const exp = AVAILABLE_EXPANSIONS.find((e) => e.id === id);
-            return exp ? exp.name : id.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+            return exp ? translateExpansionName(exp.id, exp.name, language) : id.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
           })
-          .join(', ')
-      : 'Base Game (No Expansions)';
+          .join(language === 'zh' ? '、' : ', ')
+      : l('Base Game (No Expansions)', '基础版（无扩展）');
 
   const hasRemnants = Boolean(
     state.expansions && state.expansions.includes('remnants_of_worlds_afar')
@@ -488,21 +495,21 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
   const neutralBlueprintSpecs = [
     {
       type: 'ancient' as const,
-      label: 'Ancient',
+      label: l('Ancient', '远古舰船'),
       def: 'Init 2, 2H, 2Y (+1)',
       adv: 'Init 1, 3H, 1O (+1)',
       exp: 'Init 3, 2H, 1Y (+2)',
     },
     {
       type: 'guardian' as const,
-      label: 'Guardian',
+      label: l('Guardian', '守卫舰'),
       def: 'Init 3, 3H, 3Y (+2/-1)',
       adv: 'Init 1, 4H, 2O Msl + 1R (+1)',
       exp: 'Init 3, 4H, 2O (+1/-1)',
     },
     {
       type: 'gcds' as const,
-      label: 'GCDS',
+      label: l('GCDS', '核心防御系统'),
       def: 'Init 0, 7H, 4Y (+2)',
       adv: 'Init 2, 4H, 4Y Msl + 1R (+2)',
       exp: 'Init 3, 5H, 2O (+2/-2)',
@@ -1075,7 +1082,7 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
                     type="button"
                     onClick={() => isHost && toggleExpansion(exp.id)}
                     disabled={!isHost}
-                    title={exp.description}
+                    title={translateExpansionDesc(exp.id, exp.description, language)}
                     className={`relative flex flex-col p-3 rounded-xl border text-left transition-all ${
                       active
                         ? 'bg-cyan-950/40 border-cyan-500/70 text-cyan-200 shadow-md shadow-cyan-950/30 ring-1 ring-cyan-500/20'
@@ -1096,7 +1103,7 @@ export const TableWaitingRoom: React.FC<TableWaitingRoomProps> = ({
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-400 mt-1.5 line-clamp-2 leading-relaxed">
-                      {exp.description}
+                      {translateExpansionDesc(exp.id, exp.description, language)}
                     </p>
                   </button>
                 );

@@ -121,6 +121,17 @@ function trList(raw: string): string {
     .join('、');
 }
 
+function trLogPrefix(rawPrefix?: string): string {
+  if (!rawPrefix) return '';
+  const p = rawPrefix.trim();
+  if (p === 'Dread Nought (+1 BUI):' || p === 'Dread Nought (+1 BUI)') return '[无畏雄心·建造] ';
+  if (p === 'Dread Nought (+1 MOV):' || p === 'Dread Nought (+1 MOV)') return '[无畏雄心·移动] ';
+  if (p === 'Dread Nought (+1 UPG):' || p === 'Dread Nought (+1 UPG)') return '[无畏雄心·升级] ';
+  if (p === 'Raid Build:' || p === 'Raid:' || p === '[Raid]') return '[突袭] ';
+  if (p === 'Regroup Move:' || p === 'Regroup:' || p === '[Regroup]') return '[重整] ';
+  return `${p} `;
+}
+
 function trUpgradeDetail(detail: string): string {
   const trimmed = detail.trim();
   let m = trimmed.match(/^installed (.+?) on (\S+) \(outside blueprint grid, replaced (.+?)\)$/);
@@ -268,7 +279,10 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^Turn Order Track updated for Round (\d+): (.+)$/);
   if (m) return `第 ${m[1]} 轮顺位轨已更新：${trTurnOrderNames(m[2])}`;
 
-  if (message === 'All commanders have passed consecutively! Proceeding to Combat Phase.') {
+  if (
+    message === 'All commanders have passed consecutively! Proceeding to Combat Phase.' ||
+    message === 'All commanders have passed! Proceeding to Combat Phase.'
+  ) {
     return '所有指挥官均已连续跳过！进入战斗阶段。';
   }
   if (message === '🌱 PRE-UPKEEP COLONIZATION: Commanders may place population cubes with ready Colony Ships before income is calculated.') {
@@ -281,6 +295,24 @@ export function translateChronicleMessage(message: string, language: AppLanguage
 
   m = message.match(/^⚔️ Faction Draft complete! Round 1 begins with (.+)\.$/);
   if (m) return `⚔️ 种族轮抽完成！第 1 轮从 ${m[1]} 开始行动。`;
+
+  m = message.match(/^✨ (.+?) triggered starting Ancient Labs \(Ancient Spirit\) and drew 2 Discovery Tiles to choose 1!$/);
+  if (m) return `✨ ${m[1]} 触发了初始「远古实验室」（远古之灵），抽取 2 枚探索板块择一结算！`;
+
+  m = message.match(/^☀️ (.+?) placed a (\S+) population cube on Osiris Seth’s \[A\] Artifact slot in Sector (\S+) \(Power of the Ancients\)\.$/);
+  if (m) return `☀️ ${m[1]} 在星区 ${m[3]} 奥西里斯赛特的 [A] 遗物格放置了 1 枚${trResource(m[2])}人口方块（先祖之力）。`;
+
+  m = message.match(/^🌀 (.+?) began with cheapest Tech Tile "(.+?)" \(printed cost (\d+)\) on Slot 1 of their single tech line \(Mind\)\.$/);
+  if (m) return `🌀 ${m[1]} 在单一科技轨第 1 格以最低费科技「${trEntity(m[2])}」（印刷费用 ${m[3]}）开局（心智）。`;
+
+  m = message.match(/^🪙 (.+?) placed a (\S+) population cube on the Gray planet in Sector (\S+) \(Phrygia-Giants\)\.$/);
+  if (m) return `🪙 ${m[1]} 在星区 ${m[3]}（Phrygia-Giants）的灰色行星放置了 1 枚${trResource(m[2])}人口方块。`;
+
+  m = message.match(/^🪄 (.+?) spent (\d+) initial Science before the game began to acquire "(.+?)"\.$/);
+  if (m) return `🪄 ${m[1]} 在开局前花费 ${m[2]} 科研购买了「${trEntity(m[3])}」。`;
+
+  m = message.match(/^🪄 (.+?) kept all (\d+) initial Science instead of purchasing a starting Tech\.$/);
+  if (m) return `🪄 ${m[1]} 保留了全部 ${m[2]} 初始科研，未购买开局科技。`;
 
   // --- Pass, Pass in Advance, Auto-Pass, Revert / Confirm ---
   m = message.match(/^⚠️ Pass in Advance cancelled for (.+?): enemy fleet invasion detected!$/);
@@ -303,6 +335,22 @@ export function translateChronicleMessage(message: string, language: AppLanguage
 
   m = message.match(/^⚡ (.+?) auto-passed reaction turn \(no invasion detected\)\.$/);
   if (m) return `⚡ ${m[1]} 自动跳过了反应回合（未检测到入侵）。`;
+
+  m = message.match(/^⚡ (.+?) automatically passed reaction turn \(no influence discs left\)\.$/);
+  if (m) return `⚡ ${m[1]} 自动跳过了反应回合（已无可用影响力圆片）。`;
+
+  m = message.match(/^✨ Midas Touch \((.+?)\): spent (\d+) Gold for \+1 (\S+) activation\.$/);
+  if (m) {
+    const actMap: Record<string, string> = {
+      EXPLORE: '探索',
+      RESEARCH: '研发',
+      UPGRADE: '升级',
+      BUILD: '建造',
+      MOVE: '移动',
+      INFLUENCE: '扩张',
+    };
+    return `✨ 点金手（${m[1]}）：花费 ${m[2]} 信用点获得 +1 次${actMap[m[3].toUpperCase()] || m[3]}激活。`;
+  }
 
   m = message.match(/^(.+?) turned Auto-Pass Reactions (ON|OFF)\.$/);
   if (m) return `${m[1]} 已${m[2] === 'ON' ? '开启' : '关闭'}「反应回合自动跳过」。`;
@@ -376,8 +424,11 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^(.+?) revealed Black Hole Sector (\d+) \((.+?)\)! First ship to enter will claim the Discovery Tile\.$/);
   if (m) return `${m[1]} 翻开了黑洞星区 ${m[2]}（${m[3]}）！首艘进入该黑洞的飞船将领取其中的探索板块。`;
 
-  m = message.match(/^(.+?) discovered Ancient artifact "(.+?)" in Sector (\S+)! Awaiting commander's decision\.\.\.$/);
-  if (m) return `${m[1]} 在星区 ${m[3]} 发现了远古探索板块「${trEntity(m[2])}」！等待指挥官决策…`;
+  m = message.match(/^(.+?) discovered Ancient artifact "(.+?)"(?: \(\+ "(.+?)" via Ancient Spirit\))? in Sector (\S+)! Awaiting commander's decision\.\.\.$/);
+  if (m) {
+    const alt = m[3] ? `（及远古之灵另抽「${trEntity(m[3])}」）` : '';
+    return `${m[1]} 在星区 ${m[4]} 发现了远古探索板块「${trEntity(m[2])}」${alt}！等待指挥官决策…`;
+  }
 
   m = message.match(/^(.+?) revealed Sector (\d+) containing a Discovery Tile, guarded by (\d+) Ancient ship\(s\)!$/);
   if (m) return `${m[1]} 翻开了星区 ${m[2]}，其中有一枚探索板块并由 ${m[3]} 艘远古舰守卫！`;
@@ -416,8 +467,14 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^(.+?) gained (\d+) bonus Influence Discs? from (.+?)\.$/);
   if (m) return `${m[1]} 通过「${trEntity(m[3])}」获得了 ${m[2]} 枚额外影响力圆片。`;
 
-  m = message.match(/^(.+?) researched Ancient Labs and drew Discovery Tile "(.+?)"! Must decide whether to claim reward or keep for 2 VP\.$/);
-  if (m) return `${m[1]} 研发了「远古实验室」并抽取了探索板块「${trEntity(m[2])}」！需选择领取奖励或保留 2 VP。`;
+  m = message.match(/^(.+?) researched Ancient Labs and drew Discovery Tile "(.+?)"(?: & "(.+?)")?! Must decide whether to claim reward or keep for 2 VP\.$/);
+  if (m) {
+    const second = m[3] ? ` 与「${trEntity(m[3])}」` : '';
+    return `${m[1]} 研发了「远古实验室」并抽取了探索板块「${trEntity(m[2])}」${second}！需选择领取奖励或保留 2 VP。`;
+  }
+
+  m = message.match(/^🌀 (.+?) researched their 5th technology — Shift Ports permanently upgraded to Phase 2 \(Plasma Cannon \/ Positron Computer \/ Improved Hull\)!$/);
+  if (m) return `🌀 ${m[1]} 已研发第 5 项科技——转换接口永久升级至第 2 阶段（等离子加农炮 / 正电子计算机 / 强化船体）！`;
 
   m = message.match(/^(.+?) activated Artifact Key across (\d+) controlled Artifact\(s\) and received (\d+) Money, (\d+) Science, (\d+) Materials!$/);
   if (m) return `${m[1]} 触发了「神器密钥」（控制 ${m[2]} 个神器星区），获得 ${m[3]} 信用、${m[4]} 科研、${m[5]} 材料！`;
@@ -425,8 +482,11 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^(.+?) allocated Artifact Key rewards: (\d+) Money, (\d+) Science, (\d+) Materials!$/);
   if (m) return `${m[1]} 分配了「神器密钥」奖励：${m[2]} 信用、${m[3]} 科研、${m[4]} 材料！`;
 
-  m = message.match(/^(.+?) researched (.+?) for (\d+) Science \((.+?) track\)\.$/);
-  if (m) return `${m[1]} 花费 ${m[3]} 科研研发了「${trEntity(m[2])}」（放入${trTechTrack(m[4])}轨）。`;
+  m = message.match(/^(.+?) researched (.+?) for (\d+) Science \((.+?) track(?:, includes \+(\d+) Tech Masters off-track cost)?\)\.$/);
+  if (m) {
+    const tax = m[5] ? `，含 +${m[5]} 异轨附加科研费` : '';
+    return `${m[1]} 花费 ${m[3]} 科研研发了「${trEntity(m[2])}」（放入${trTechTrack(m[4])}轨${tax}）。`;
+  }
 
   // --- Upgrade / Build / Pulsar ---
   m = message.match(/^🌟 (.+?) activated Pulsar in Sector (\d+) \(shifted disc to (\S+)\)!$/);
@@ -436,6 +496,31 @@ export function translateChronicleMessage(message: string, language: AppLanguage
     return `🌟 ${m[1]} 激活了星区 ${m[2]} 的脉冲星（将圆片拨至「${actZh}」）！`;
   }
 
+  m = message.match(/^🛠️ ([^:]+): (.+?) performed a free Upgrade 1 on (\S+) \(Slot (\d+): installed (.+?)(?:, replacing (.+?))?\)\.$/);
+  if (m) {
+    const featZh = m[1] === 'Ancient Instinct' ? '远古直觉' : m[1] === 'Organic Tech' ? '有机科技' : m[1];
+    const repl = m[6] ? `，替换了 ${trEntity(m[6])}` : '';
+    return `🛠️ ${featZh}：${m[2]} 对 ${trEntity(m[3])} 执行了 1 次免费升级（槽位 ${m[4]}：安装 ${trEntity(m[5])}${repl}）。`;
+  }
+
+  m = message.match(/^🛠️ Dread Nought \(\+1 UPG\): (.+?) installed (.+?) on DREADNOUGHT \(replaced (.+?)\)\.$/);
+  if (m) return `🛠️ 无畏雄心（+1 升级）：${m[1]} 在无畏舰上安装了 ${trEntity(m[2])}（替换了 ${trEntity(m[3])}）。`;
+
+  m = message.match(/^🛠️ Dread Nought \(\+1 UPG\): (.+?) installed (.+?) on DREADNOUGHT \(external\)\.$/);
+  if (m) return `🛠️ 无畏雄心（+1 升级）：${m[1]} 在无畏舰外置槽位安装了 ${trEntity(m[2])}。`;
+
+  m = message.match(/^🛠️ Dread Nought \(\+1 UPG\): (.+?) removed (.+?) from DREADNOUGHT \(external\)\.$/);
+  if (m) return `🛠️ 无畏雄心（+1 升级）：${m[1]} 从无畏舰外置槽位移除了 ${trEntity(m[2])}。`;
+
+  m = message.match(/^🛠️ Dread Nought \(\+1 UPG\): (.+?) removed (.+?) from DREADNOUGHT \(restored (.+?)\)\.$/);
+  if (m) return `🛠️ 无畏雄心（+1 升级）：${m[1]} 从无畏舰移除了 ${trEntity(m[2])}（恢复为 ${trEntity(m[3])}）。`;
+
+  m = message.match(/^🛠️ Dread Nought \(\+1 UPG\): (.+?) installed (.+?) on DREADNOUGHT \(Slot (\d+)\)\.$/);
+  if (m) return `🛠️ 无畏雄心（+1 升级）：${m[1]} 在无畏舰槽位 ${m[3]} 安装了 ${trEntity(m[2])}。`;
+
+  m = message.match(/^🛠️ Dread Nought \(\+1 UPG\): (.+?) removed (.+?) from DREADNOUGHT\.$/);
+  if (m) return `🛠️ 无畏雄心（+1 升级）：${m[1]} 从无畏舰移除了 ${trEntity(m[2])}。`;
+
   m = message.match(/^🛠️ (.+?) upgraded ship blueprints(?:: (.+))?\.$/);
   if (m) {
     const details = m[2]
@@ -444,14 +529,17 @@ export function translateChronicleMessage(message: string, language: AppLanguage
     return `🛠️ ${m[1]} 升级了飞船蓝图${details}。`;
   }
 
-  m = message.match(/^🏗️ (.+?) built a Monolith in Sector (\d+) for (\d+) Materials\.$/);
-  if (m) return `🏗️ ${m[1]} 花费 ${m[3]} 材料在星区 ${m[2]} 建造了一座方尖碑。`;
+  m = message.match(/^🔧 ((?:[^:]+:\s*)?)(.+?) field-upgraded (\S+) in Sector (\d+) to (\S+) for (\d+) Materials\.$/);
+  if (m) return `🔧 ${trLogPrefix(m[1])}${m[2]} 花费 ${m[6]} 材料在星区 ${m[4]} 将 1 艘 ${trEntity(m[3])} 前线改装为 ${trEntity(m[5])}。`;
 
-  m = message.match(/^🛰️ (.+?) built an Orbital in Sector (\d+) for (\d+) Materials\.$/);
-  if (m) return `🛰️ ${m[1]} 花费 ${m[3]} 材料在星区 ${m[2]} 建造了一座轨道站。`;
+  m = message.match(/^🏗️ ((?:[^:]+:\s*)?)(.+?) built a Monolith in Sector (\d+) for (\d+) Materials\.$/);
+  if (m) return `🏗️ ${trLogPrefix(m[1])}${m[2]} 花费 ${m[4]} 材料在星区 ${m[3]} 建造了一座方尖碑。`;
 
-  m = message.match(/^🚀 (.+?) constructed a (\S+) in Sector (\d+) for (\d+) Materials\.$/);
-  if (m) return `🚀 ${m[1]} 花费 ${m[4]} 材料在星区 ${m[3]} 建造了一艘 ${trEntity(m[2])}。`;
+  m = message.match(/^🛰️ ((?:[^:]+:\s*)?)(.+?) built an Orbital in Sector (\d+) for (\d+) Materials\.$/);
+  if (m) return `🛰️ ${trLogPrefix(m[1])}${m[2]} 花费 ${m[4]} 材料在星区 ${m[3]} 建造了一座轨道站。`;
+
+  m = message.match(/^🚀 ((?:[^:]+:\s*)?)(.+?) constructed a (\S+) in Sector (\d+) for (\d+) Materials\.$/);
+  if (m) return `🚀 ${trLogPrefix(m[1])}${m[2]} 花费 ${m[5]} 材料在星区 ${m[4]} 建造了一艘 ${trEntity(m[3])}。`;
 
   m = message.match(/^🌟 (.+?) activated Pulsar in Sector (\d+) to Move a (\S+) from Sector (\d+) to Sector (\d+)!$/);
   if (m) return `🌟 ${m[1]} 激活了星区 ${m[2]} 的脉冲星，将一艘 ${trEntity(m[3])} 从星区 ${m[4]} 移动至星区 ${m[5]}！`;
@@ -469,17 +557,20 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   if (m) return `🛠️ ${m[1]} 激活脉冲星，升级了 ${trEntity(m[2])} 蓝图。`;
 
   // --- Move & Black Hole & Nebula ---
-  m = message.match(/^(.+?)'s (\S+) entered Black Hole Sector (\d+) \((.+?)\) and claimed the Discovery Tile!$/);
-  if (m) return `${m[1]} 的 ${trEntity(m[2])} 进入了黑洞星区 ${m[3]}（${m[4]}）并领取了探索板块！`;
+  m = message.match(/^((?:[^:]+:\s*)?)(.+?)'s (\S+) entered Black Hole Sector (\d+) \((.+?)\) and claimed the Discovery Tile!$/);
+  if (m) return `${trLogPrefix(m[1])}${m[2]} 的 ${trEntity(m[3])} 进入了黑洞星区 ${m[4]}（${m[5]}）并领取了探索板块！`;
 
-  m = message.match(/^💥 Black Hole anomaly: (.+?)'s (\S+) rolled ([^ ]+) \(Star\/Blank\) and sustained (\d+) damage! Hull breached \(destroyed\)!$/);
-  if (m) return `💥 黑洞异象：${m[1]} 的 ${trEntity(m[2])} 掷出 ${m[3]} 并受到 ${m[4]} 点伤害！船体损毁（被摧毁）！`;
+  m = message.match(/^💥 ((?:[^:]+:\s*)?)Black Hole anomaly: (.+?)'s (\S+) rolled ([^ ]+) \(Star\/Blank\) and sustained (\d+) damage! Hull breached(?: \(([^)]+)\))? - destroyed by gravitational shear before returning to board!.*$/);
+  if (m) return `💥 ${trLogPrefix(m[1])}黑洞异象：${m[2]} 的 ${trEntity(m[3])} 掷出 ${m[4]} 并受到 ${m[5]} 点伤害！船体损毁（被摧毁）！`;
 
-  m = message.match(/^🌀 Black Hole anomaly: (.+?)'s (\S+) rolled ([^ ]+) \(Star\/Blank\)! Returned immediately to Sector (\d+) with 1 damage!$/);
-  if (m) return `🌀 黑洞异象：${m[1]} 的 ${trEntity(m[2])} 掷出 ${m[3]}！承受 1 点伤害并立即返回星区 ${m[4]}！`;
+  m = message.match(/^💥 ((?:[^:]+:\s*)?)Black Hole anomaly: (.+?)'s (\S+) rolled ([^ ]+) \(Star\/Blank\) and sustained (\d+) damage! Hull breached \(destroyed\)!$/);
+  if (m) return `💥 ${trLogPrefix(m[1])}黑洞异象：${m[2]} 的 ${trEntity(m[3])} 掷出 ${m[4]} 并受到 ${m[5]} 点伤害！船体损毁（被摧毁）！`;
 
-  m = message.match(/^🌀 Black Hole anomaly: (.+?)'s (\S+) rolled ([^!]+)! Trapped in spacetime; will emerge in Round (\d+)\.$/);
-  if (m) return `🌀 黑洞异象：${m[1]} 的 ${trEntity(m[2])} 掷出 ${m[3]}！被困时空裂缝，将在第 ${m[4]} 轮回归。`;
+  m = message.match(/^🌀 ((?:[^:]+:\s*)?)Black Hole anomaly: (.+?)'s (\S+) rolled ([^ ]+) \(Star\/Blank\)! Returned immediately to Sector (\d+) with 1 damage!$/);
+  if (m) return `🌀 ${trLogPrefix(m[1])}黑洞异象：${m[2]} 的 ${trEntity(m[3])} 掷出 ${m[4]}！承受 1 点伤害并立即返回星区 ${m[5]}！`;
+
+  m = message.match(/^🌀 ((?:[^:]+:\s*)?)Black Hole anomaly: (.+?)'s (\S+) rolled ([^!]+)! Trapped in spacetime; will emerge in Round (\d+)\.$/);
+  if (m) return `🌀 ${trLogPrefix(m[1])}黑洞异象：${m[2]} 的 ${trEntity(m[3])} 掷出 ${m[4]}！被困时空裂缝，将在第 ${m[5]} 轮回归。`;
 
   m = message.match(/^🌀 (.+?)'s (\S+) emerged from Black Hole (\d+) spacetime anomaly and returned to Sector (\d+)!$/);
   if (m) return `🌀 ${m[1]} 的 ${trEntity(m[2])} 从黑洞 ${m[3]} 时空裂缝脱离，返回至星区 ${m[4]}！`;
@@ -490,19 +581,19 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^🌀 (.+?) returned a (\S+) from Black Hole spacetime anomaly into Sector (\d+)!$/);
   if (m) return `🌀 ${m[1]} 将一艘 ${trEntity(m[2])} 从黑洞时空裂缝返回至星区 ${m[3]}！`;
 
-  m = message.match(/^(.+?) moved a (\S+) from Sector (\d+) Sub (\d+) to Sector (\d+) Sub (\d+)\.$/);
-  if (m) return `${m[1]} 将一艘 ${trEntity(m[2])} 从星区 ${m[3]} 子区 ${m[4]} 移动至星区 ${m[5]} 子区 ${m[6]}。`;
+  m = message.match(/^((?:[^:]+:\s*)?)(.+?) moved a (\S+) from Sector (\d+) Sub (\d+) to Sector (\d+) Sub (\d+)\.$/);
+  if (m) return `${trLogPrefix(m[1])}${m[2]} 将一艘 ${trEntity(m[3])} 从星区 ${m[4]} 子区 ${m[5]} 移动至星区 ${m[6]} 子区 ${m[7]}。`;
 
-  m = message.match(/^(.+?) navigated a (\S+) from Sector (\d+)(?: Sub (\d+))? to Sector (\d+)(?: Sub (\d+))?\.$/);
+  m = message.match(/^((?:[^:]+:\s*)?)(.+?) navigated a (\S+) from Sector (\d+)(?: Sub (\d+))? to Sector (\d+)(?: Sub (\d+))?\.$/);
   if (m) {
-    const fromSub = m[4] ? ` 子区 ${m[4]}` : '';
-    const toSub = m[6] ? ` 子区 ${m[6]}` : '';
-    return `${m[1]} 驾驶一艘 ${trEntity(m[2])} 从星区 ${m[3]}${fromSub} 航行至星区 ${m[5]}${toSub}。`;
+    const fromSub = m[5] ? ` 子区 ${m[5]}` : '';
+    const toSub = m[7] ? ` 子区 ${m[7]}` : '';
+    return `${trLogPrefix(m[1])}${m[2]} 驾驶一艘 ${trEntity(m[3])} 从星区 ${m[4]}${fromSub} 航行至星区 ${m[6]}${toSub}。`;
   }
 
   // --- Diplomacy & Minor Species ---
-  m = message.match(/^⚔️ (.+?) ended movement in allied space of (.+?), breaking the alliance and claiming the Traitor Tile \(-2 VP\)!$/);
-  if (m) return `⚔️ ${m[1]} 在盟友 ${m[2]} 的星区结束了移动，背弃同盟并获得了「叛徒板块」(-2 VP)！`;
+  m = message.match(/^⚔️ (.+?) ended movement in allied space of (.+?), breaking the alliance and claiming the Traitor Tile \((-?\d+) VP\)!$/);
+  if (m) return `⚔️ ${m[1]} 在盟友 ${m[2]} 的星区结束了移动，背弃同盟并获得了「叛徒板块」(${m[3]} VP)！`;
 
   m = message.match(/^🤝 (.+?) \((.+?)\) and (.+?) \((.+?)\) established Diplomatic Relations and exchanged Ambassadors \(\+1 VP each\)!$/);
   if (m) return `🤝 ${m[1]} (${m[2]}) 与 ${m[3]} (${m[4]}) 缔结外交关系并互换大使（各自 +1 VP）！`;
@@ -519,8 +610,8 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^🤝 (.+?) DECLINED the Diplomatic Proposal from (.+?)\.$/);
   if (m) return `🤝 ${m[1]} 拒绝了 ${m[2]} 的外交提议。`;
 
-  m = message.match(/^⚔️ (.+?) betrayed and broke diplomatic relations with (.+?), claiming the Traitor Tile \(-2 VP\)!$/);
-  if (m) return `⚔️ ${m[1]} 背叛并断绝了与 ${m[2]} 的外交关系，获得「叛徒板块」(-2 VP)！`;
+  m = message.match(/^⚔️ (.+?) betrayed and broke diplomatic relations with (.+?), claiming the Traitor Tile \((-?\d+) VP\)!$/);
+  if (m) return `⚔️ ${m[1]} 背叛并断绝了与 ${m[2]} 的外交关系，获得「叛徒板块」(${m[3]} VP)！`;
 
   m = message.match(/^🤝 (.+?) formed Diplomatic Relations with Minor Species: (.+?) for (\d+) Money!$/);
   if (m) return `🤝 ${m[1]} 花费 ${m[3]} 信用与次要种族「${trEntity(m[2])}」建立了外交关系！`;
@@ -538,8 +629,11 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^(.+?) colonized a (\S+) habitat in Sector (\d+) using a Colony Ship!$/);
   if (m) return `${m[1]} 使用殖民船在星区 ${m[3]} 殖民了一个${trResource(m[2])}栖息地！`;
 
-  m = message.match(/^(.+?) flipped back a Colony Ship face-up from the Influence action \((\d+) refresh\(es\) remaining\)\.$/);
-  if (m) return `${m[1]} 通过「扩张」行动翻回就绪 1 艘殖民船（剩余可刷新 ${m[2]} 艘）。`;
+  m = message.match(/^(.+?) flipped back (\d+|a) Colony Ship(?:\(s\))? face-up from the Influence action \((\d+) refresh\(es\) remaining\)\.$/);
+  if (m) {
+    const cnt = m[2] === 'a' ? '1' : m[2];
+    return `${m[1]} 通过「扩张」行动翻回就绪 ${cnt} 艘殖民船（剩余可刷新 ${m[3]} 艘）。`;
+  }
 
   m = message.match(/^(.+?) traded (\d+) (\S+) for (\d+) (\S+)\.$/);
   if (m) return `${m[1]} 用 ${m[2]} ${trResource(m[3])} 交易换取了 ${m[4]} ${trResource(m[5])}。`;
@@ -631,6 +725,42 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   if (m) return `🌟 超新星星区 ${m[1]}（${m[2]}）在第 ${m[3]} 轮保持稳定（掷骰 [${m[4]}, ${m[5]}] + 科技加成 ${m[6]} = ${m[7]} ≥ 第 ${m[8]} 轮）。`;
 
   // --- Combat, Reroll, Bombardment, Reputation, Conquest ---
+  m = message.match(/^(.+?) (enabled|disabled) Combat Auto-Resolve\.$/);
+  if (m) return `${m[1]} 已${m[2] === 'enabled' ? '开启' : '关闭'}战斗自动结算。`;
+
+  m = message.match(/^🌀 (.+?) configured Shift Ports for combat in Sector (\S+) \((.+)\)\.$/);
+  if (m) return `🌀 ${m[1]} 为星区 ${m[2]} 的战斗配置了转换接口（${m[3] === 'No ships' ? '无舰船' : m[3]}）。`;
+
+  m = message.match(/^🪄 Techno-Magic \((.+?)\) temporarily upgraded blueprints for Sector (\S+): (.+)\.$/);
+  if (m) return `🪄 科技魔法（${m[1]}）为星区 ${m[2]} 的战斗临时改装了蓝图：${m[3]}。`;
+
+  m = message.match(/^🪄 Techno-Magic \((.+?)\) entered combat in Sector (\S+) with no temporary blueprint upgrades\.$/);
+  if (m) return `🪄 科技魔法（${m[1]}）进入星区 ${m[2]} 的战斗（未使用临时蓝图改装）。`;
+
+  m = message.match(/^🪄 Techno-Magic faded: restored (.+?)'s blueprints \((.+)\)\.$/);
+  if (m) return `🪄 科技魔法效果消退：已恢复 ${m[1]} 的原版蓝图（${m[2]}）。`;
+
+  m = message.match(/^🕊️ Divine Inspiration: (.+?) chose (\+1 to Hit|-1 Shield) for their non-Ancient ships in Sector (\S+)!$/);
+  if (m) {
+    const buff = m[2] === '+1 to Hit' ? '+1 命中' : '-1 护盾';
+    return `🕊️ 神圣启迪：${m[1]} 为星区 ${m[3]} 的非远古战舰选择了「${buff}」！`;
+  }
+
+  m = message.match(/^🙏 Holy Communion: (.+?) placed (\d+) Prayer token\(s\) in Sector (\S+) \((\d+)\/(\d+)\)\.$/);
+  if (m) return `🙏 神圣共融：${m[1]} 在星区 ${m[3]} 放置了 ${m[2]} 枚祈祷标记（当前 ${m[4]}/${m[5]}）。`;
+
+  m = message.match(/^✨ Holy Crusade: (\d+) Ancient ship\(s\) in Sector (\S+) converted to (.+?)'s command!$/);
+  if (m) return `✨ 神圣远征：星区 ${m[2]} 的 ${m[1]} 艘远古舰已转化为 ${m[3]} 麾下战舰！`;
+
+  m = message.match(/^🙏 (.+?) settled Sector (\S+) through Holy Communion with an Influence Disc!$/);
+  if (m) return `🙏 ${m[1]} 通过神圣共融放置影响力圆片占领了星区 ${m[2]}！`;
+
+  m = message.match(/^(.+?) chose not to settle Ancient Sector (\S+) immediately\.$/);
+  if (m) return `${m[1]} 选择暂不立即占领远古星区 ${m[2]}。`;
+
+  m = message.match(/^⏳ (.+?) rolled planetary bombardment in Sector (\d+) \((\d+) dice, (\d+) potential dmg\) — may flip Colony Ships to reroll before confirming\.$/);
+  if (m) return `⏳ ${m[1]} 掷出了星区 ${m[2]} 的行星轰炸骰（${m[3]} 颗骰子，潜在伤害 ${m[4]} 点）——确认前可横置殖民船重掷。`;
+
   m = message.match(/^🎲 (.+?) flipped 1 Colony Ship to reroll die #(\d+): rolled (\d+) \((.+)\)!$/);
   if (m) {
     const resStr = m[4] === 'MISS' ? '未命中' : m[4].replace(/^HIT! \[(\d+) dmg\]$/, '命中！[$1 伤害]');
@@ -741,8 +871,8 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^(.+?) placed a secret Reputation Tile on their track\.$/);
   if (m) return `${m[1]} 将 1 枚保密声望板块放入了声望轨。`;
 
-  m = message.match(/^(.+?) returned the drawn (\d+) VP Reputation Tile to the bag \(track is full\)\.$/);
-  if (m) return `${m[1]} 将抽到的 ${m[2]} VP 声望板块放回袋中（声望轨已满）。`;
+  m = message.match(/^(.+?) returned the drawn (\d+) VP Reputation Tile to the bag( \([^)]*\))? \(track is full\)\.$/);
+  if (m) return `${m[1]} 将抽到的 ${m[2]} VP 声望板块放回袋中${translateHonourSuffix(m[3])}（声望轨已满）。`;
 
   m = message.match(/^(.+?) returned the drawn Reputation Tile to the bag \(track is full\)\.$/);
   if (m) return `${m[1]} 将抽到的声望板块放回袋中（声望轨已满）。`;
@@ -777,7 +907,7 @@ export function translateChronicleMessage(message: string, language: AppLanguage
   m = message.match(/^✨ (.+?) uncovered Ancient Discovery Cache "(.+?)" in Sector (\d+)! Awaiting commander's decision\.\.\.$/);
   if (m) return `✨ ${m[1]} 在星区 ${m[3]} 发现了远古探索板块「${trEntity(m[2])}」！等待指挥官决策…`;
 
-  m = message.match(/^✨ (.+?) secured Sector (\d+) and uncovered Ancient Discovery Cache "(.+?)"! Awaiting commander's decision\.\.\.$/);
+  m = message.match(/^(?:✨ )?(.+?) secured Sector (\d+) and uncovered Ancient Discovery Cache "(.+?)"! Awaiting commander's decision\.\.\.$/);
   if (m) return `✨ ${m[1]} 占领了星区 ${m[2]} 并发现了远古探索板块「${trEntity(m[3])}」！等待指挥官决策…`;
 
   m = message.match(/^🌌 Commander (.+?) secured Subsector (\d+) in Nebula (\d+) and claimed the Discovery Tile!$/);

@@ -2955,15 +2955,15 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                       <line x1="0" y1="0" x2={-HEX_RADIUS * 0.866} y2={-HEX_RADIUS * 0.5} stroke="#10b981" strokeWidth="1" strokeDasharray="3 2" opacity="0.6" />
                       <g transform={`translate(0, -28) rotate(${-candRotDeg})`}>
                         <rect x="-18" y="-6" width="36" height="12" rx="3" fill="rgba(6, 78, 59, 0.9)" stroke="#10b981" strokeWidth="0.8" />
-                        <text x="0" y="2.5" textAnchor="middle" fill="#a7f3d0" fontSize="6.5" fontWeight="bold">Sub 1 ❓</text>
+                        <text x="0" y="2.5" textAnchor="middle" fill="#a7f3d0" fontSize="6.5" fontWeight="bold">{l('Sub 1 ❓', '子区1 ❓')}</text>
                       </g>
                       <g transform={`translate(-25, 18) rotate(${-candRotDeg})`}>
                         <rect x="-18" y="-6" width="36" height="12" rx="3" fill="rgba(6, 78, 59, 0.9)" stroke="#10b981" strokeWidth="0.8" />
-                        <text x="0" y="2.5" textAnchor="middle" fill="#a7f3d0" fontSize="6.5" fontWeight="bold">Sub 2 ❓</text>
+                        <text x="0" y="2.5" textAnchor="middle" fill="#a7f3d0" fontSize="6.5" fontWeight="bold">{l('Sub 2 ❓', '子区2 ❓')}</text>
                       </g>
                       <g transform={`translate(25, 18) rotate(${-candRotDeg})`}>
                         <rect x="-18" y="-6" width="36" height="12" rx="3" fill="rgba(88, 28, 28, 0.9)" stroke="#f43f5e" strokeWidth="0.8" />
-                        <text x="0" y="2.5" textAnchor="middle" fill="#fca5a5" fontSize="6.5" fontWeight="bold">Sub 3 👾</text>
+                        <text x="0" y="2.5" textAnchor="middle" fill="#fca5a5" fontSize="6.5" fontWeight="bold">{l('Sub 3 👾', '子区3 👾')}</text>
                       </g>
                     </g>
                   );
@@ -3192,7 +3192,9 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                     <text x="0" y="2.5" textAnchor="middle" fill="#c7d2fe" fontSize="7" fontWeight="900">BH</text>
                     <rect x="-30" y="16" width="60" height="11" rx="3" fill="rgba(15, 23, 42, 0.9)" stroke="#6366f1" strokeWidth="0.8" />
                     <text x="0" y="24" textAnchor="middle" fill="#c7d2fe" fontSize="6.5" fontWeight="bold">
-                      {pendingExplore.candidateTile.sectorNumber === 396 ? 'Ring I Return' : 'Empty Zone Return'}
+                      {pendingExplore.candidateTile.sectorNumber === 396
+                        ? l('Ring I Return', '第 I 环返航')
+                        : l('Empty Zone Return', '空白星域返航')}
                     </text>
                   </g>
                 )}

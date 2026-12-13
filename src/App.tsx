@@ -134,7 +134,13 @@ import {
 import { getCurrentUser, subscribeToUserSession } from './engine/rules/userSession';
 import { UserSession, RegisteredUserProfile } from './engine/types/user';
 import { LanguageProvider, useLanguage } from './i18n/LanguageContext';
-import { translateFactionName } from './i18n/catalogTranslations';
+import {
+  translateDiscoveryName,
+  translateFactionName,
+  translateResourceType,
+  translateShipType,
+} from './i18n/catalogTranslations';
+import { translateActionDescription } from './i18n/chronicleTranslator';
 
 const AppContent: React.FC = () => {
   const { l, language } = useLanguage();
@@ -527,7 +533,7 @@ const AppContent: React.FC = () => {
       setCurrentUser(u);
       if (currentSeat === 'all' && !canUserUseHotseat(u.role, state?.isLocalGame)) {
         setCurrentSeat(0);
-        showToast('Only administrators are allowed to use the hotseat function.');
+        showToast(l('Only administrators are allowed to use the hotseat function.', '仅管理员可使用热座功能。'));
       }
     });
   }, [currentSeat, state?.isLocalGame]);
@@ -538,7 +544,7 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     if (inGame && state.id && currentUser) {
       if (currentSeat === 'all' && !canUserUseHotseat(currentUser.role, state?.isLocalGame)) {
-        showToast('Only administrators are allowed to use the hotseat function.');
+        showToast(l('Only administrators are allowed to use the hotseat function.', '仅管理员可使用热座功能。'));
         setCurrentSeat(0);
         if (typeof window !== 'undefined') {
           const params = new URLSearchParams(window.location.search);
@@ -550,7 +556,10 @@ const AppContent: React.FC = () => {
 
       // Guest players in online games can only be spectators
       if (!state?.isLocalGame && currentUser.role === 'guest' && currentSeat !== 'spectator') {
-        showToast('Guest players can only join online multiplayer games as a spectator. Switched to Spectator.');
+        showToast(l(
+          'Guest players can only join online multiplayer games as a spectator. Switched to Spectator.',
+          '游客玩家只能以观战者身份加入联机对局，已切换为观战模式。'
+        ));
         setCurrentSeat('spectator');
         if (typeof window !== 'undefined') {
           const params = new URLSearchParams(window.location.search);
@@ -566,8 +575,12 @@ const AppContent: React.FC = () => {
       if (!state?.isLocalGame) {
         const seatCheck = isSeatTaken(members, currentSeat, currentUser.id);
         if (seatCheck.isTaken && seatCheck.occupant) {
+          const occName = seatCheck.occupant.username || seatCheck.occupant.name;
           showToast(
-            `Seat ${typeof currentSeat === 'number' ? currentSeat + 1 : currentSeat} is already taken by ${seatCheck.occupant.username || seatCheck.occupant.name}. Switched to Spectator.`
+            l(
+              `Seat ${typeof currentSeat === 'number' ? currentSeat + 1 : currentSeat} is already taken by ${occName}. Switched to Spectator.`,
+              `席位 ${typeof currentSeat === 'number' ? currentSeat + 1 : currentSeat} 已被 ${occName} 占用，已切换为观战模式。`
+            )
           );
           setCurrentSeat('spectator');
           if (typeof window !== 'undefined') {
@@ -1146,8 +1159,12 @@ const AppContent: React.FC = () => {
             if (!isNaN(sNum)) {
               const seatCheck = isSeatTaken(remote.members, sNum, currentUser.id);
               if (seatCheck.isTaken && seatCheck.occupant) {
+                const occName = seatCheck.occupant.username || seatCheck.occupant.name;
                 showToast(
-                  `Seat ${sNum + 1} is already taken by ${seatCheck.occupant.username || seatCheck.occupant.name}. Joined as Spectator.`
+                  l(
+                    `Seat ${sNum + 1} is already taken by ${occName}. Joined as Spectator.`,
+                    `席位 ${sNum + 1} 已被 ${occName} 占用，已作为观战者加入。`
+                  )
                 );
                 setCurrentSeat('spectator');
                 params.set('seat', 'spectator');
@@ -1168,8 +1185,12 @@ const AppContent: React.FC = () => {
         if (!isNaN(sNum)) {
           const seatCheck = isSeatTaken(state.members, sNum, currentUser.id);
           if (seatCheck.isTaken && seatCheck.occupant) {
+            const occName = seatCheck.occupant.username || seatCheck.occupant.name;
             showToast(
-              `Seat ${sNum + 1} is already taken by ${seatCheck.occupant.username || seatCheck.occupant.name}. Joined as Spectator.`
+              l(
+                `Seat ${sNum + 1} is already taken by ${occName}. Joined as Spectator.`,
+                `席位 ${sNum + 1} 已被 ${occName} 占用，已作为观战者加入。`
+              )
             );
             setCurrentSeat('spectator');
             params.set('seat', 'spectator');
@@ -1389,7 +1410,7 @@ const AppContent: React.FC = () => {
       }
     }
     if (!loaded) {
-      alert(`Table "${tableId}" does not exist.`);
+      alert(l(`Table "${tableId}" does not exist.`, `对局桌 “${tableId}” 不存在。`));
       return;
     }
 
@@ -1397,20 +1418,30 @@ const AppContent: React.FC = () => {
     const effectiveSeat = isLocal ? 'all' : seat;
 
     if (!isLocal && user.role === 'guest' && effectiveSeat !== 'spectator') {
-      alert('Guest players can only join online multiplayer games as a spectator. Please log in or register to take a player seat.');
+      alert(l(
+        'Guest players can only join online multiplayer games as a spectator. Please log in or register to take a player seat.',
+        '游客仅能以观战者身份加入联机对局。请先登录或注册后再入座。'
+      ));
       setIsUserModalOpen(true);
       return;
     }
 
     if (effectiveSeat === 'all' && !canUserUseHotseat(user.role, isLocal)) {
-      alert('Only administrators are allowed to use the hotseat function in online games.');
+      alert(l(
+        'Only administrators are allowed to use the hotseat function in online games.',
+        '仅管理员可在联机对局中使用热座功能。'
+      ));
       return;
     }
     if (typeof effectiveSeat === 'number') {
       const seatCheck = isSeatTaken(loaded.members, effectiveSeat, user.id);
       if (seatCheck.isTaken && seatCheck.occupant) {
+        const occName = seatCheck.occupant.username || seatCheck.occupant.name;
         alert(
-          `Seat ${effectiveSeat + 1} is already taken by ${seatCheck.occupant.username || seatCheck.occupant.name}.`
+          l(
+            `Seat ${effectiveSeat + 1} is already taken by ${occName}.`,
+            `席位 ${effectiveSeat + 1} 已被 ${occName} 占用。`
+          )
         );
         return;
       }
@@ -1475,29 +1506,39 @@ const AppContent: React.FC = () => {
     // Lock seats once an online game has started
     if (isGameRunning && !state.isLocalGame && !isAdmin) {
       if (typeof currentSeat === 'number' && !isEliminated && seat !== currentSeat) {
-        showToast('Seats are locked once the game has started.');
+        showToast(l('Seats are locked once the game has started.', '对局开始后席位已锁定。'));
         return;
       }
       if (currentSeat === 'spectator' && seat !== 'spectator') {
-        showToast('Seats are locked once the game has started.');
+        showToast(l('Seats are locked once the game has started.', '对局开始后席位已锁定。'));
         return;
       }
     }
 
     if (!state.isLocalGame && currentUser.role === 'guest' && seat !== 'spectator') {
-      showToast('Guest players can only join online multiplayer games as a spectator. Please log in or register.');
+      showToast(l(
+        'Guest players can only join online multiplayer games as a spectator. Please log in or register.',
+        '游客仅能以观战者身份加入联机对局。请先登录或注册。'
+      ));
       setIsUserModalOpen(true);
       return;
     }
     if (seat === 'all' && !canUserUseHotseat(currentUser.role, state.isLocalGame)) {
-      showToast('Only administrators are allowed to use the hotseat function in online games.');
+      showToast(l(
+        'Only administrators are allowed to use the hotseat function in online games.',
+        '仅管理员可在联机对局中使用热座功能。'
+      ));
       return;
     }
     if (typeof seat === 'number') {
       const seatCheck = isSeatTaken(state.members, seat, currentUser.id);
       if (seatCheck.isTaken && seatCheck.occupant && !isAdmin) {
+        const occName = seatCheck.occupant.username || seatCheck.occupant.name;
         showToast(
-          `Seat ${seat + 1} is already taken by ${seatCheck.occupant.username || seatCheck.occupant.name}.`
+          l(
+            `Seat ${seat + 1} is already taken by ${occName}.`,
+            `席位 ${seat + 1} 已被 ${occName} 占用。`
+          )
         );
         return;
       }
@@ -1541,7 +1582,10 @@ const AppContent: React.FC = () => {
       setState(nextState);
 
       if (isAdmin && typeof seat === 'number') {
-        showToast(`Seat ${seat + 1} taken over by Administrator (${currentUser.username}).`);
+        showToast(l(
+          `Seat ${seat + 1} taken over by Administrator (${currentUser.username}).`,
+          `管理员（${currentUser.username}）已接管席位 ${seat + 1}。`
+        ));
       }
 
       if (inGame && state.id) {
@@ -1582,7 +1626,7 @@ const AppContent: React.FC = () => {
     targetUser: RegisteredUserProfile
   ): Promise<{ success: boolean; error?: string }> => {
     if (currentUser.role !== 'admin') {
-      return { success: false, error: 'Administrator role required to reassign seats.' };
+      return { success: false, error: l('Administrator role required to reassign seats.', '需要管理员权限才能重新分配席位。') };
     }
     const res = await adminReassignTableSeat(
       state.id,
@@ -1602,15 +1646,18 @@ const AppContent: React.FC = () => {
       };
       saveGameState(nextState);
       setState(nextState);
-      showToast(`Seat ${seatIndex + 1} reassigned to ${targetUser.username}.`);
+      showToast(l(
+        `Seat ${seatIndex + 1} reassigned to ${targetUser.username}.`,
+        `席位 ${seatIndex + 1} 已重新分配给 ${targetUser.username}。`
+      ));
       return { success: true };
     }
-    return { success: false, error: res.error || 'Failed to reassign seat.' };
+    return { success: false, error: res.error || l('Failed to reassign seat.', '重新分配席位失败。') };
   };
 
   const handleAdminSendReminder = async (seatIndex: number) => {
     if (currentUser.role !== 'admin') {
-      return { success: false, error: 'Administrator role required to send manual reminders.' };
+      return { success: false, error: l('Administrator role required to send manual reminders.', '需要管理员权限才能发送提醒。') };
     }
     const res = await adminSendTableReminder(
       state.id,
@@ -1619,10 +1666,11 @@ const AppContent: React.FC = () => {
       state.isLocalGame
     );
     if (res.success) {
+      const seatLabel = res.username || l(`Seat ${seatIndex + 1}`, `席位 ${seatIndex + 1}`);
       showToast(
         res.mock
-          ? `Reminder logged (mock SMTP) for ${res.username || `Seat ${seatIndex + 1}`}`
-          : `Turn reminder sent to ${res.username || `Seat ${seatIndex + 1}`}${res.email ? ` (${res.email})` : ''}!`
+          ? l(`Reminder logged (mock SMTP) for ${seatLabel}`, `已为 ${seatLabel} 记录提醒（模拟 SMTP）`)
+          : l(`Turn reminder sent to ${seatLabel}${res.email ? ` (${res.email})` : ''}!`, `已向 ${seatLabel}${res.email ? ` (${res.email})` : ''} 发送回合提醒！`)
       );
     }
     return res;
@@ -1652,8 +1700,8 @@ const AppContent: React.FC = () => {
       setIsBlueprintOpen(false);
       showToast(
         target === 'current'
-          ? 'Table restored to start of current player turn!'
-          : 'Table restored to start of previous player turn!'
+          ? l('Table restored to start of current player turn!', '已恢复至当前玩家回合开始！')
+          : l('Table restored to start of previous player turn!', '已恢复至上一位玩家回合开始！')
       );
     }
     return res;
@@ -1662,7 +1710,7 @@ const AppContent: React.FC = () => {
   const handleAllocateArtifactReward = (resources: { money: number; science: number; materials: number }) => {
     if (!state.pendingArtifactReward) return;
     if (!canActForPlayer(state.pendingArtifactReward.playerId)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const result = executeAction(state, {
@@ -1674,14 +1722,14 @@ const AppContent: React.FC = () => {
       setState(result.newState);
       setErrorMessage(null);
     } else {
-      setErrorMessage(result.error || 'Failed to allocate artifact reward');
+      setErrorMessage(result.error || l('Failed to allocate artifact reward', '分配遗物奖励失败'));
     }
   };
 
   const handleEmergencyTradeBankruptcy = (from: 'materials' | 'science') => {
     if (!state.pendingBankruptcy) return;
     if (!canActForPlayer(state.pendingBankruptcy.playerId)) {
-      showToast('It is not your turn to resolve treasury deficit!');
+      showToast(l('It is not your turn to resolve treasury deficit!', '现在不是你解决财政赤字的回合！'));
       return;
     }
     const player =
@@ -1701,18 +1749,18 @@ const AppContent: React.FC = () => {
       const updated = result.newState;
       const updatedPlayer = updated.players.find((p) => p.id === player.id)!;
       if (updatedPlayer.resources.money >= 0) {
-        showToast('Treasury balanced! Bankruptcy averted.');
+        showToast(l('Treasury balanced! Bankruptcy averted.', '国库收支已平衡！破产危机解除。'));
       }
       setState(updated);
     } else {
-      showToast(result.error || 'Failed to trade resources.');
+      showToast(result.error || l('Failed to trade resources.', '资源兑换失败。'));
     }
   };
 
   const handleAbandonSectorBankruptcy = (sectorId: string) => {
     if (!state.pendingBankruptcy) return;
     if (!canActForPlayer(state.pendingBankruptcy.playerId)) {
-      showToast('It is not your turn to resolve treasury deficit!');
+      showToast(l('It is not your turn to resolve treasury deficit!', '现在不是你解决财政赤字的回合！'));
       return;
     }
     const result = executeAction(state, {
@@ -1775,7 +1823,7 @@ const AppContent: React.FC = () => {
   }) => {
     if (!state.pendingBankruptcy) return;
     if (!canActForPlayer(state.pendingBankruptcy.playerId)) {
-      showToast('It is not your turn to resolve treasury deficit!');
+      showToast(l('It is not your turn to resolve treasury deficit!', '现在不是你解决财政赤字的回合！'));
       return;
     }
     const playerId = state.pendingBankruptcy.playerId;
@@ -1795,7 +1843,7 @@ const AppContent: React.FC = () => {
       if (res.success) {
         currentState = res.newState;
       } else {
-        showToast(res.error || 'Failed to trade materials.');
+        showToast(res.error || l('Failed to trade materials.', '兑换材料失败。'));
         return;
       }
     }
@@ -1814,7 +1862,7 @@ const AppContent: React.FC = () => {
       if (res.success) {
         currentState = res.newState;
       } else {
-        showToast(res.error || 'Failed to trade science.');
+        showToast(res.error || l('Failed to trade science.', '兑换科研失败。'));
         return;
       }
     }
@@ -1830,14 +1878,14 @@ const AppContent: React.FC = () => {
       if (res.success) {
         currentState = res.newState;
       } else {
-        showToast(res.error || 'Failed to abandon sectors.');
+        showToast(res.error || l('Failed to abandon sectors.', '放弃星区失败。'));
         return;
       }
     }
 
     const updatedPlayer = currentState.players.find((p) => p.id === playerId);
     if (updatedPlayer && updatedPlayer.resources.money >= 0) {
-      showToast('Treasury balanced! Bankruptcy averted.');
+      showToast(l('Treasury balanced! Bankruptcy averted.', '国库收支已平衡！破产危机解除。'));
     }
 
     setStagedBankruptcyTrades({ materials: 0, science: 0 });
@@ -1888,7 +1936,7 @@ const AppContent: React.FC = () => {
     if (!currentDrafterId) return;
 
     if (!canActForPlayer(currentDrafterId)) {
-      showToast('It is not your turn to draft a faction!');
+      showToast(l('It is not your turn to draft a faction!', '现在不是你选择种族的回合！'));
       return;
     }
 
@@ -1899,16 +1947,16 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast('Faction drafted!');
+      showToast(l('Faction drafted!', '种族选择成功！'));
     } else {
-      showToast(res.error || 'Failed to draft faction.');
+      showToast(res.error || l('Failed to draft faction.', '选择种族失败。'));
     }
   };
 
   // Explore flow: User clicks an explorable hex on map -> persists drawn tile in state.pendingExplore immediately
   const handleExploreTarget = (fromCoord: HexCoord, targetCoord: HexCoord) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const isSecond = Boolean(state.pendingExploreActivations && state.pendingExploreActivations > 0);
@@ -1921,7 +1969,7 @@ const AppContent: React.FC = () => {
       useMidasTouch: !isSecond && useMidasTouchExplore ? true : undefined,
     });
     if (!res.success) {
-      showToast(res.error || 'Exploration failed.');
+      showToast(res.error || l('Exploration failed.', '探索失败。'));
       return;
     }
     setUseMidasTouchExplore(false);
@@ -1973,7 +2021,7 @@ const AppContent: React.FC = () => {
     if (!pendingExploreCoords) return;
     const actorId = state.pendingExplore?.playerId || activePlayer.id;
     if (!canActForPlayer(actorId)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const isSecond = Boolean(
@@ -2005,12 +2053,12 @@ const AppContent: React.FC = () => {
         setIsExploreMode(true);
         showToast(
           activePlayer.faction.id === 'legion_of_midas'
-            ? '🪙 Midas Touch: 1 Explore Activation remaining! Select an adjacent hex on the map.'
-            : '🌿 Planta Expansion: 1 Explore Activation remaining! Select an adjacent hex on the map.'
+            ? l('🪙 Midas Touch: 1 Explore Activation remaining! Select an adjacent hex on the map.', '🪙 点金手：还剩 1 次探索激活！请在星图上点击相邻星域格。')
+            : l('🌿 Planta Expansion: 1 Explore Activation remaining! Select an adjacent hex on the map.', '🌿 植物族特性：还剩 1 次探索激活！请在星图上点击相邻星域格。')
         );
       }
     } else {
-      showToast(res.error || 'Exploration failed.');
+      showToast(res.error || l('Exploration failed.', '探索失败。'));
     }
   };
 
@@ -2028,7 +2076,7 @@ const AppContent: React.FC = () => {
 
   const handleFinishExplore = () => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -2040,19 +2088,22 @@ const AppContent: React.FC = () => {
       setState(res.newState);
       saveGameState(res.newState);
       setIsExploreMode(false);
-      showToast('Finished exploration and passed turn.');
+      showToast(l('Finished exploration and passed turn.', '探索已完成并结束本回合。'));
     } else {
-      showToast(res.error || 'Could not finish exploration.');
+      showToast(res.error || l('Could not finish exploration.', '无法结束探索。'));
     }
   };
 
   const handleToggleExplore = () => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     if (state.pendingExploreActivations && state.pendingExploreActivations > 0) {
-      if (!window.confirm(`You have ${state.pendingExploreActivations} Explore activation remaining! Are you sure you want to finish exploration and give up the extra activation?`)) {
+      if (!window.confirm(l(
+        `You have ${state.pendingExploreActivations} Explore activation remaining! Are you sure you want to finish exploration and give up the extra activation?`,
+        `你还有 ${state.pendingExploreActivations} 次探索激活未使用！确定要结束探索并放弃剩余激活机会吗？`
+      ))) {
         return;
       }
       handleFinishExplore();
@@ -2074,7 +2125,7 @@ const AppContent: React.FC = () => {
     useMidasTouch?: boolean
   ) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     let researches: { techId: string; targetTrack?: 'military' | 'grid' | 'nano' }[];
@@ -2101,14 +2152,14 @@ const AppContent: React.FC = () => {
       setState(res.newState);
       setIsTechMarketOpen(false);
     } else {
-      showToast(res.error || 'Failed to research technology.');
+      showToast(res.error || l('Failed to research technology.', '研发科技失败。'));
     }
   };
 
   // Magellan Colony Ship Conversion
   const handleConvertColonyShip = (resource: 'money' | 'science' | 'materials', count?: number) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -2119,9 +2170,12 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast(`Converted ${count ?? 1} Colony Ship to ${count ?? 1} ${resource.toUpperCase()}`);
+      showToast(l(
+        `Converted ${count ?? 1} Colony Ship to ${count ?? 1} ${resource.toUpperCase()}`,
+        `已将 ${count ?? 1} 艘殖民船转化为 ${count ?? 1} 点${translateResourceType(resource, language)}`
+      ));
     } else {
-      showToast(res.error || 'Failed to convert colony ship.');
+      showToast(res.error || l('Failed to convert colony ship.', '转换殖民船失败。'));
     }
   };
 
@@ -2133,7 +2187,7 @@ const AppContent: React.FC = () => {
       state.activeCombat.lastRolls?.[rollIndex];
     if (!targetRoll) return;
     if (!canActForPlayer(targetRoll.shipOwner)) {
-      showToast('Spectators cannot reroll combat dice.');
+      showToast(l('Spectators cannot reroll combat dice.', '观战者无法重掷战斗骰。'));
       return;
     }
     const res = executeAction(state, {
@@ -2144,7 +2198,7 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
     } else {
-      showToast(res.error || 'Failed to reroll die.');
+      showToast(res.error || l('Failed to reroll die.', '重掷骰子失败。'));
     }
   };
 
@@ -2156,13 +2210,13 @@ const AppContent: React.FC = () => {
     jotunnDnTarget?: 'build' | 'move'
   ) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot modify ship blueprints.');
+      showToast(l('Spectators cannot modify ship blueprints.', '观战者无法修改飞船蓝图。'));
       return;
     }
     if (stagedJotunnPrimary && stagedJotunnPrimary.target === 'upgrade') {
       const dnUp = upgrades.find((u) => u.shipType === 'dreadnought');
       if (!dnUp) {
-        showToast('Dread Nought Upgrade must modify 1 slot on your Dreadnought blueprint.');
+        showToast(l('Dread Nought Upgrade must modify 1 slot on your Dreadnought blueprint.', '无畏雄心升级必须修改无畏舰蓝图上的 1 个槽位。'));
         return;
       }
       const bonusPayload = {
@@ -2195,7 +2249,7 @@ const AppContent: React.FC = () => {
         setBlueprintShipType(undefined);
         setStagedJotunnPrimary(null);
       } else {
-        showToast(res.error || 'Dread Nought action failed.');
+        showToast(res.error || l('Dread Nought action failed.', '无畏雄心行动失败。'));
       }
       return;
     }
@@ -2229,7 +2283,7 @@ const AppContent: React.FC = () => {
       setIsBlueprintOpen(false);
       setActivePulsarSectorId(null);
     } else {
-      showToast(res.error || 'Failed to save blueprint.');
+      showToast(res.error || l('Failed to save blueprint.', '保存蓝图失败。'));
     }
   };
 
@@ -2695,20 +2749,20 @@ const AppContent: React.FC = () => {
     jotunnDnTarget?: 'upgrade' | 'move'
   ) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     if (isJotunnMovePreBuildStep) {
       const dnItem = items.find((i) => i.itemType === 'dreadnought');
       if (!dnItem || items.length !== 1) {
-        showToast('Dread Nought Build must construct 1 Dreadnought or skip to Move.');
+        showToast(l('Dread Nought Build must construct 1 Dreadnought or skip to Move.', '无畏雄心建造必须建造 1 艘无畏舰，或点击跳过直接移动。'));
         return;
       }
       const createdShipId = `ship_${activePlayer.id}_dn_move_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
       const prepared = { sectorId: dnItem.sectorId, itemType: 'dreadnought' as const, createdShipId };
       const buildCheck = validateBuildItems(state, activePlayer, [prepared]);
       if (!buildCheck.valid) {
-        showToast(buildCheck.error || 'Dreadnought build selection is invalid.');
+        showToast(buildCheck.error || l('Dreadnought build selection is invalid.', '无畏舰建造选择无效。'));
         return;
       }
       setStagedJotunnMoveBuild(prepared);
@@ -2720,7 +2774,7 @@ const AppContent: React.FC = () => {
     if (stagedJotunnPrimary && stagedJotunnPrimary.target === 'build') {
       const dnItem = items.find((i) => i.itemType === 'dreadnought');
       if (!dnItem || items.length !== 1) {
-        showToast('Dread Nought Build must construct 1 Dreadnought.');
+        showToast(l('Dread Nought Build must construct 1 Dreadnought.', '无畏雄心建造必须建造 1 艘无畏舰。'));
         return;
       }
       const bonusPayload = {
@@ -2750,7 +2804,7 @@ const AppContent: React.FC = () => {
         setIsBuildOpen(false);
         setStagedJotunnPrimary(null);
       } else {
-        showToast(res.error || 'Dread Nought build failed.');
+        showToast(res.error || l('Dread Nought build failed.', '无畏雄心建造失败。'));
       }
       return;
     }
@@ -2767,7 +2821,7 @@ const AppContent: React.FC = () => {
       });
       const buildCheck = validateBuildItems(state, activePlayer, preparedItems);
       if (!buildCheck.valid) {
-        showToast(buildCheck.error || 'Construction selection is invalid.');
+        showToast(buildCheck.error || l('Construction selection is invalid.', '建造选择无效。'));
         return;
       }
       setStagedJotunnPrimary({
@@ -2786,13 +2840,13 @@ const AppContent: React.FC = () => {
     }
     if (isRaidBuildStep) {
       if (items.length !== 1) {
-        showToast('Select 1 item to build or skip Raid Build to proceed to Move.');
+        showToast(l('Select 1 item to build or skip Raid Build to proceed to Move.', '请选择 1 项进行建造，或跳过突袭建造直接进入移动。'));
         return;
       }
       const item = items[0]!;
       const raidCheck = validateBuildItems(state, activePlayer, [item]);
       if (!raidCheck.valid) {
-        showToast(raidCheck.error || 'Raid build selection is invalid.');
+        showToast(raidCheck.error || l('Raid build selection is invalid.', '突袭建造选择无效。'));
         return;
       }
       const createdShipId =
@@ -2809,7 +2863,7 @@ const AppContent: React.FC = () => {
     }
     if (isRegroupBuildStep) {
       if (!items || items.length === 0) {
-        showToast('Select at least 1 item to build.');
+        showToast(l('Select at least 1 item to build.', '请至少选择 1 项进行建造。'));
         return;
       }
       const timestamp = Date.now();
@@ -2824,7 +2878,7 @@ const AppContent: React.FC = () => {
       });
       const buildCheck = validateBuildItems(state, activePlayer, preparedItems);
       if (!buildCheck.valid) {
-        showToast(buildCheck.error || 'Regroup build selection is invalid.');
+        showToast(buildCheck.error || l('Regroup build selection is invalid.', '重整建造选择无效。'));
         return;
       }
       setStagedRegroupBuilds(preparedItems);
@@ -2847,7 +2901,7 @@ const AppContent: React.FC = () => {
       setIsBuildOpen(false);
       setActivePulsarSectorId(null);
     } else {
-      showToast(res.error || 'Construction failed.');
+      showToast(res.error || l('Construction failed.', '建造失败。'));
     }
   };
 
@@ -2860,7 +2914,7 @@ const AppContent: React.FC = () => {
 
   const handleSkipRegroupMove = () => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     if (!stagedRegroupBuilds || stagedRegroupBuilds.length === 0) {
@@ -2880,7 +2934,7 @@ const AppContent: React.FC = () => {
       setStagedRegroupBuilds(null);
       setActivePulsarSectorId(null);
     } else {
-      showToast(res.error || 'Construction failed.');
+      showToast(res.error || l('Construction failed.', '建造失败。'));
     }
   };
 
@@ -2893,7 +2947,7 @@ const AppContent: React.FC = () => {
 
   const handleSkipJotunnDreadnoughtBonus = () => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     if (!stagedJotunnPrimary) {
@@ -2934,7 +2988,7 @@ const AppContent: React.FC = () => {
       setJotunnMoveTarget('same');
       setActivePulsarSectorId(null);
     } else {
-      showToast(res.error || 'Action failed.');
+      showToast(res.error || l('Action failed.', '行动失败。'));
     }
   };
 
@@ -2947,7 +3001,7 @@ const AppContent: React.FC = () => {
     raidBuild?: { sectorId: string; itemType: ShipType | 'orbital' | 'monolith'; upgradeFromShipId?: string; createdShipId?: string }
   ) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     if (stagedJotunnPrimary && stagedJotunnPrimary.target === 'move') {
@@ -2976,7 +3030,7 @@ const AppContent: React.FC = () => {
         setStagedJotunnPrimary(null);
         setActivePulsarSectorId(null);
       } else {
-        showToast(res.error || 'Dread Nought maneuver failed.');
+        showToast(res.error || l('Dread Nought maneuver failed.', '无畏雄心机动失败。'));
       }
       return;
     }
@@ -3012,7 +3066,7 @@ const AppContent: React.FC = () => {
         setStagedRegroupBuilds(null);
         setActivePulsarSectorId(null);
       } else {
-        showToast(res.error || 'Build + Regroup maneuver failed.');
+        showToast(res.error || l('Build + Regroup maneuver failed.', '建造+重整行动失败。'));
       }
       return;
     }
@@ -3037,7 +3091,7 @@ const AppContent: React.FC = () => {
       setStagedJotunnMoveBuild(null);
       setActivePulsarSectorId(null);
     } else {
-      showToast(res.error || 'Movement maneuver failed.');
+      showToast(res.error || l('Movement maneuver failed.', '移动机动失败。'));
     }
   };
 
@@ -3094,7 +3148,7 @@ const AppContent: React.FC = () => {
     toResource: 'money' | 'science' | 'material' = 'money'
   ) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot trade resources.');
+      showToast(l('Spectators cannot trade resources.', '观战者无法交易资源。'));
       return;
     }
     const res = executeAction(state, {
@@ -3109,18 +3163,18 @@ const AppContent: React.FC = () => {
       setState(res.newState);
       setIsTradeOpen(false);
     } else {
-      showToast(res.error || 'Trade failed.');
+      showToast(res.error || l('Trade failed.', '资源兑换失败。'));
     }
   };
 
   // Pass turn
   const handlePass = (forceWithoutModal = false, enableAutoPass?: boolean, forceAutoPass?: boolean) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     if (state.pendingExploreActivations && state.pendingExploreActivations > 0) {
-      showToast('Please finish or cancel exploration before passing.');
+      showToast(l('Please finish or cancel exploration before passing.', '请在跳过回合前完成或取消剩余探索行动。'));
       return;
     }
 
@@ -3145,7 +3199,7 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
     } else {
-      showToast(res.error || 'Failed to pass turn.');
+      showToast(res.error || l('Failed to pass turn.', '跳过回合失败。'));
     }
   };
 
@@ -3360,7 +3414,7 @@ const AppContent: React.FC = () => {
   // Ambassador exchange
   const handleExchangeAmbassador = (targetPlayerId: string) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     setDiplomacyTargetPlayerId(targetPlayerId);
@@ -3369,7 +3423,7 @@ const AppContent: React.FC = () => {
   const handleProposeDiplomacy = (initiatorCube: PopulationResourceType) => {
     if (!diplomacyTargetPlayerId) return;
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const targetPlayer = state.players.find((p) => p.id === diplomacyTargetPlayerId);
@@ -3384,9 +3438,12 @@ const AppContent: React.FC = () => {
       persistTableToServer(res.newState).catch(() => {});
       setState(res.newState);
       setIsExploreMode(false);
-      showToast(`Alliance proposal sent to ${targetPlayer?.name || 'Commander'}!`);
+      showToast(l(
+        `Alliance proposal sent to ${targetPlayer?.name || 'Commander'}!`,
+        `已向 ${targetPlayer?.name || '指挥官'} 发送外交结盟提议！`
+      ));
     } else {
-      showToast(res.error || 'Failed to propose alliance.');
+      showToast(res.error || l('Failed to propose alliance.', '发送结盟提议失败。'));
     }
     setDiplomacyTargetPlayerId(null);
   };
@@ -3395,7 +3452,7 @@ const AppContent: React.FC = () => {
     if (!state.pendingDiplomacyProposal) return;
     const targetId = state.pendingDiplomacyProposal.targetId;
     if (!canActForPlayer(targetId)) {
-      showToast('Spectators cannot respond to diplomacy proposals.');
+      showToast(l('Spectators cannot respond to diplomacy proposals.', '观战者无法回应外交提议。'));
       return;
     }
     const res = executeAction(state, {
@@ -3409,12 +3466,12 @@ const AppContent: React.FC = () => {
       persistTableToServer(res.newState).catch(() => {});
       setState(res.newState);
       if (accept) {
-        showToast('Alliance established! Ambassadors exchanged (+1 VP each).');
+        showToast(l('Alliance established! Ambassadors exchanged (+1 VP each).', '外交结盟已建立！双方交换大使（各 +1 VP）。'));
       } else {
-        showToast('Alliance proposal declined.');
+        showToast(l('Alliance proposal declined.', '已拒绝外交结盟提议。'));
       }
     } else {
-      showToast(res.error || 'Failed to respond to alliance proposal.');
+      showToast(res.error || l('Failed to respond to alliance proposal.', '回应结盟提议失败。'));
     }
   };
 
@@ -3424,7 +3481,7 @@ const AppContent: React.FC = () => {
   ) => {
     if (!diplomacyTargetPlayerId) return;
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const targetPlayer = state.players.find((p) => p.id === diplomacyTargetPlayerId);
@@ -3439,10 +3496,13 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
       showToast(
-        `Diplomatic relations established with ${targetPlayer?.name || 'ally'}! Ambassadors exchanged (+1 VP each).`
+        l(
+          `Diplomatic relations established with ${targetPlayer?.name || 'ally'}! Ambassadors exchanged (+1 VP each).`,
+          `已与 ${targetPlayer?.name || '盟友'} 建立外交关系！交换大使（双方各 +1 VP）。`
+        )
       );
     } else {
-      showToast(res.error || 'Failed to exchange ambassadors.');
+      showToast(res.error || l('Failed to exchange ambassadors.', '交换大使失败。'));
     }
     setDiplomacyTargetPlayerId(null);
   };
@@ -3451,7 +3511,7 @@ const AppContent: React.FC = () => {
   const executeConfirmTurnAction = () => {
     if (!state.pendingActionConfirmation) return;
     if (!canActForPlayer(state.pendingActionConfirmation.playerId)) {
-      showToast('Spectators cannot confirm actions.');
+      showToast(l('Spectators cannot confirm actions.', '观战者无法确认行动。'));
       return;
     }
     const res = executeAction(state, {
@@ -3509,7 +3569,7 @@ const AppContent: React.FC = () => {
   ) => {
     if (!activePendingCubeReturn) return;
     if (!canActForPlayer(activePendingCubeReturn.playerId)) {
-      showToast('Only the owning commander can choose where to return this population cube.');
+      showToast(l('Only the owning commander can choose where to return this population cube.', '仅拥有该人口方块的指挥官可选择将其放回哪条人口轨。'));
       return;
     }
     const res = executeAction(state, {
@@ -3523,9 +3583,12 @@ const AppContent: React.FC = () => {
       saveGameState(res.newState);
       persistTableToServer(res.newState).catch(() => {});
       setState(res.newState);
-      showToast(`Ambassador cube returned to ${resource.toUpperCase()} track!`);
+      showToast(l(
+        `Ambassador cube returned to ${resource.toUpperCase()} track!`,
+        `大使方块已放回${translateResourceType(resource, language)}轨道！`
+      ));
     } else {
-      showToast(res.error || 'Failed to return Ambassador cube.');
+      showToast(res.error || l('Failed to return Ambassador cube.', '放回大使方块失败。'));
     }
   };
 
@@ -3534,7 +3597,7 @@ const AppContent: React.FC = () => {
     if (!state.pendingActionConfirmation) return;
     const conf = state.pendingActionConfirmation;
     if (!canActForPlayer(conf.playerId)) {
-      showToast('Spectators cannot revert actions.');
+      showToast(l('Spectators cannot revert actions.', '观战者无法撤回行动。'));
       return;
     }
     const res = executeAction(state, {
@@ -3547,14 +3610,14 @@ const AppContent: React.FC = () => {
       persistTableToServer(res.newState).catch(() => {});
       setState(res.newState);
       if (res.newState.pendingDiscovery) {
-        showToast('Reverted to discovery tile decision.');
+        showToast(l('Reverted to discovery tile decision.', '已撤回至探索发现板块选择。'));
       } else if (res.newState.pendingExplore) {
-        showToast('Exploration reverted to tile decision.');
+        showToast(l('Exploration reverted to tile decision.', '探索已撤回至板块放置决定。'));
       } else {
-        showToast('Action reverted.');
+        showToast(l('Action reverted.', '行动已撤回。'));
       }
     } else {
-      showToast(res.error || 'Failed to revert action.');
+      showToast(res.error || l('Failed to revert action.', '撤回行动失败。'));
     }
   };
 
@@ -3570,7 +3633,7 @@ const AppContent: React.FC = () => {
   ) => {
     if (!state.pendingDiscovery) return;
     if (!canActForPlayer(state.pendingDiscovery.playerId)) {
-      showToast('It is not your turn to resolve this Discovery Tile!');
+      showToast(l('It is not your turn to resolve this Discovery Tile!', '现在不是你结算此探索发现板块的回合！'));
       return;
     }
     const res = executeAction(state, {
@@ -3589,16 +3652,25 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
       if (equipShipType && equipSlotIndex !== undefined) {
-        showToast(`Ancient tech installed on ${equipShipType.toUpperCase()}!`);
+        showToast(l(
+          `Ancient tech installed on ${equipShipType.toUpperCase()}!`,
+          `远古科技已装配至${translateShipType(equipShipType, language)}！`
+        ));
       }
       if (colonizeOrbitalResource) {
-        showToast(`Ancient Orbital colonized with ${colonizeOrbitalResource.toUpperCase()}!`);
+        showToast(l(
+          `Ancient Orbital colonized with ${colonizeOrbitalResource.toUpperCase()}!`,
+          `远古轨道站已完成${translateResourceType(colonizeOrbitalResource, language)}殖民！`
+        ));
       }
       if (chosenResource) {
-        showToast(`Gained +3 Money and +3 ${chosenResource.toUpperCase()}!`);
+        showToast(l(
+          `Gained +3 Money and +3 ${chosenResource.toUpperCase()}!`,
+          `获得 +3 信用点与 +3 ${translateResourceType(chosenResource, language)}！`
+        ));
       }
     } else {
-      showToast(res.error || 'Failed to claim discovery.');
+      showToast(res.error || l('Failed to claim discovery.', '领取探索发现失败。'));
     }
   };
 
@@ -3606,7 +3678,7 @@ const AppContent: React.FC = () => {
   const handleExploreControl = (claimInfluence: boolean) => {
     if (!state.pendingExploreControl) return;
     if (!canActForPlayer(state.pendingExploreControl.playerId)) {
-      showToast('It is not your turn to decide sector control!');
+      showToast(l('It is not your turn to decide sector control!', '现在不是你决定星区控制权的回合！'));
       return;
     }
     const res = executeAction(state, {
@@ -3622,20 +3694,20 @@ const AppContent: React.FC = () => {
         setIsExploreMode(true);
         const prefix =
           activePlayer.faction.id === 'legion_of_midas'
-            ? '🪙 Midas Touch'
-            : '🌿 Planta Expansion';
+            ? l('🪙 Midas Touch', '🪙 点金手')
+            : l('🌿 Planta Expansion', '🌿 植物族特性');
         showToast(
           claimInfluence
-            ? `Influence Disc placed! ${prefix}: 1 Explore Activation remaining — select an adjacent hex on the map.`
-            : `Sector left uncontrolled. ${prefix}: 1 Explore Activation remaining — select an adjacent hex on the map.`
+            ? l(`Influence Disc placed! ${prefix}: 1 Explore Activation remaining — select an adjacent hex on the map.`, `已放置影响力圆片！${prefix}：还剩 1 次探索激活，请在星图点击相邻星域格。`)
+            : l(`Sector left uncontrolled. ${prefix}: 1 Explore Activation remaining — select an adjacent hex on the map.`, `已放弃控制该星区。${prefix}：还剩 1 次探索激活，请在星图点击相邻星域格。`)
         );
       } else if (claimInfluence) {
-        showToast('Influence Disc placed on sector!');
+        showToast(l('Influence Disc placed on sector!', '已在星区放置影响力圆片！'));
       } else {
-        showToast('Sector left uncontrolled.');
+        showToast(l('Sector left uncontrolled.', '已放弃控制该星区。'));
       }
     } else {
-      showToast(res.error || 'Failed to resolve sector control.');
+      showToast(res.error || l('Failed to resolve sector control.', '结算星区控制权失败。'));
     }
   };
 
@@ -3647,7 +3719,7 @@ const AppContent: React.FC = () => {
     useMidasTouch?: boolean
   ) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -3662,15 +3734,15 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
       setIsInfluenceOpen(false);
-      showToast('Influence Action executed successfully! Colony ships readied.');
+      showToast(l('Influence Action executed successfully! Colony ships readied.', '扩张行动已执行！殖民船已翻回就绪状态。'));
     } else {
-      showToast(res.error || 'Failed to execute Influence action.');
+      showToast(res.error || l('Failed to execute Influence action.', '执行扩张行动失败。'));
     }
   };
 
   const handleClaimInfluence = (sectorId: string) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -3680,15 +3752,15 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast('Influence Disc placed! Sector is now under your control.');
+      showToast(l('Influence Disc placed! Sector is now under your control.', '已放置影响力圆片！该星区现已受你控制。'));
     } else {
-      showToast(res.error || 'Failed to place influence disc.');
+      showToast(res.error || l('Failed to place influence disc.', '放置影响力圆片失败。'));
     }
   };
 
   const handleAbandonInfluence = (sectorId: string) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     if (state.pendingBankruptcy && state.pendingBankruptcy.playerId === activePlayer.id) {
@@ -3702,9 +3774,9 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast('Influence Disc retrieved.');
+      showToast(l('Influence Disc retrieved.', '已收回影响力圆片。'));
     } else {
-      showToast(res.error || 'Failed to abandon sector.');
+      showToast(res.error || l('Failed to abandon sector.', '放弃星区失败。'));
     }
   };
 
@@ -3718,7 +3790,7 @@ const AppContent: React.FC = () => {
     damageAssignments?: CombatDamageAssignment[]
   ) => {
     if (isSpectator) {
-      showToast('Spectators cannot command combat.');
+      showToast(l('Spectators cannot command combat.', '观战者无法指挥战斗。'));
       return;
     }
     if (!state.activeCombat) return;
@@ -3772,7 +3844,7 @@ const AppContent: React.FC = () => {
     }
 
     if (commandingPlayerId && !canActForPlayer(commandingPlayerId)) {
-      showToast('It is not your turn to command in combat.');
+      showToast(l('It is not your turn to command in combat.', '现在不是你在战斗中的指挥顺序。'));
       return;
     }
 
@@ -3790,10 +3862,10 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
       if (!res.newState.activeCombat) {
-        showToast('Combat engagement concluded.');
+        showToast(l('Combat engagement concluded.', '战斗交锋已结束。'));
       }
     } else {
-      showToast(res.error || 'Combat action failed.');
+      showToast(res.error || l('Combat action failed.', '战斗操作失败。'));
     }
   };
 
@@ -3819,7 +3891,7 @@ const AppContent: React.FC = () => {
   const handleClaimReputationTile = (selectedTileIndex?: number, replaceTrackIndex?: number) => {
     if (!state.pendingReputationDraw) return;
     if (!canActForPlayer(state.pendingReputationDraw.playerId)) {
-      showToast('Spectators cannot claim reputation tiles.');
+      showToast(l('Spectators cannot claim reputation tiles.', '观战者无法领取声望板块。'));
       return;
     }
     const res = executeAction(state, {
@@ -3831,7 +3903,7 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
     } else {
-      showToast(res.error || 'Failed to claim reputation tile.');
+      showToast(res.error || l('Failed to claim reputation tile.', '领取声望板块失败。'));
     }
   };
 
@@ -3839,7 +3911,7 @@ const AppContent: React.FC = () => {
   const handleChooseExilesOrbitalCube = (resource: 'money' | 'science') => {
     if (!state.pendingExilesOrbitalSetup) return;
     if (!canActForPlayer(state.pendingExilesOrbitalSetup.playerId)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -3849,9 +3921,12 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast(`Exiles starting Orbital populated with a ${resource.toUpperCase()} cube.`);
+      showToast(l(
+        `Exiles starting Orbital populated with a ${resource.toUpperCase()} cube.`,
+        `流亡者起始轨道站已放置 1 枚${translateResourceType(resource, language)}方块。`
+      ));
     } else {
-      showToast(res.error || 'Failed to place orbital population cube.');
+      showToast(res.error || l('Failed to place orbital population cube.', '放置轨道站人口方块失败。'));
     }
   };
 
@@ -3859,7 +3934,7 @@ const AppContent: React.FC = () => {
   const handleChooseRaArtifactCube = (resource: 'money' | 'science' | 'material') => {
     if (!state.pendingRaArtifactSetup) return;
     if (!canActForPlayer(state.pendingRaArtifactSetup.playerId)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -3869,9 +3944,12 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast(`Osiris Seth [A] Artifact slot populated with a ${resource.toUpperCase()} cube.`);
+      showToast(l(
+        `Osiris Seth [A] Artifact slot populated with a ${resource.toUpperCase()} cube.`,
+        `奥西里斯赛特 [A] 遗物格已放置 1 枚${translateResourceType(resource, language)}方块。`
+      ));
     } else {
-      showToast(res.error || 'Failed to place starting Artifact population cube.');
+      showToast(res.error || l('Failed to place starting Artifact population cube.', '放置起始遗物格人口方块失败。'));
     }
   };
 
@@ -3879,7 +3957,7 @@ const AppContent: React.FC = () => {
   const handleChooseSpiralStartingTech = (techId: string) => {
     if (!state.pendingSpiralTechSetup) return;
     if (!canActForPlayer(state.pendingSpiralTechSetup.playerId)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -3889,9 +3967,9 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast('Selected starting technology for The Spiral.');
+      showToast(l('Selected starting technology for The Spiral.', '已为螺旋一族选定起始科技。'));
     } else {
-      showToast(res.error || 'Failed to select starting technology.');
+      showToast(res.error || l('Failed to select starting technology.', '选择起始科技失败。'));
     }
   };
 
@@ -3899,7 +3977,7 @@ const AppContent: React.FC = () => {
   const handleChooseMidasStartingCube = (resource: 'money' | 'science' | 'material') => {
     if (!state.pendingMidasStartingCubeSetup) return;
     if (!canActForPlayer(state.pendingMidasStartingCubeSetup.playerId)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -3909,9 +3987,12 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast(`Sector 277 Gray planet populated with a ${resource.toUpperCase()} cube.`);
+      showToast(l(
+        `Sector 277 Gray planet populated with a ${resource.toUpperCase()} cube.`,
+        `277 号星区灰色行星已放置 1 枚${translateResourceType(resource, language)}方块。`
+      ));
     } else {
-      showToast(res.error || 'Failed to place starting Gray population cube.');
+      showToast(res.error || l('Failed to place starting Gray population cube.', '放置起始灰色行星人口方块失败。'));
     }
   };
 
@@ -3925,7 +4006,7 @@ const AppContent: React.FC = () => {
     const playerId = targetPlayerId || getPendingSpiralShiftPlayerId(state.players, state.sectors.find((s) => s.id === sectorId)!, state.activeCombat);
     if (!playerId) return;
     if (!canActForPlayer(playerId)) {
-      showToast('Only The Spiral commander can configure Shift Ports.');
+      showToast(l('Only The Spiral commander can configure Shift Ports.', '仅螺旋一族指挥官可配置转换接口。'));
       return;
     }
     const res = executeAction(state, {
@@ -3937,7 +4018,7 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
     } else {
-      showToast(res.error || 'Failed to configure Shift Ports.');
+      showToast(res.error || l('Failed to configure Shift Ports.', '配置转换接口失败。'));
     }
   };
 
@@ -3954,7 +4035,7 @@ const AppContent: React.FC = () => {
       (sec ? getPendingDivineInspirationPlayerId(state.players, sec, state.activeCombat) : null);
     if (!playerId) return;
     if (!canActForPlayer(playerId)) {
-      showToast('Only the Children of Light commander can choose Divine Inspiration.');
+      showToast(l('Only the Children of Light commander can choose Divine Inspiration.', '仅光明之子指挥官可选择神圣启迪效果。'));
       return;
     }
     const res = executeAction(state, {
@@ -3966,7 +4047,7 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
     } else {
-      showToast(res.error || 'Failed to set Divine Inspiration.');
+      showToast(res.error || l('Failed to set Divine Inspiration.', '设置神圣启迪失败。'));
     }
   };
 
@@ -3977,7 +4058,7 @@ const AppContent: React.FC = () => {
   ) => {
     if (!state.pendingTechnoMagesTechSetup) return;
     if (!canActForPlayer(state.pendingTechnoMagesTechSetup.playerId)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -3988,9 +4069,11 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast(techId ? 'Purchased starting technology for Techno-Mages.' : 'Skipped starting technology purchase.');
+      showToast(techId
+        ? l('Purchased starting technology for Techno-Mages.', '已为科技法师购买起始科技。')
+        : l('Skipped starting technology purchase.', '已跳过购买起始科技。'));
     } else {
-      showToast(res.error || 'Failed to resolve Techno-Mages starting technology.');
+      showToast(res.error || l('Failed to resolve Techno-Mages starting technology.', '结算科技法师起始科技失败。'));
     }
   };
 
@@ -4007,7 +4090,7 @@ const AppContent: React.FC = () => {
       (sec ? getPendingTechnoMagicPlayerId(state.players, sec, state.activeCombat) : null);
     if (!playerId) return;
     if (!canActForPlayer(playerId)) {
-      showToast('Only the Techno-Mages commander can configure Techno-Magic upgrades.');
+      showToast(l('Only the Techno-Mages commander can configure Techno-Magic upgrades.', '仅科技法师指挥官可配置科技魔法临时改装。'));
       return;
     }
     const res = executeAction(state, {
@@ -4019,7 +4102,7 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
     } else {
-      showToast(res.error || 'Failed to apply Techno-Magic upgrades.');
+      showToast(res.error || l('Failed to apply Techno-Magic upgrades.', '应用科技魔法改装失败。'));
     }
   };
 
@@ -4028,7 +4111,7 @@ const AppContent: React.FC = () => {
     if (isSpectator || !state.pendingHolyCommunion) return;
     const pid = state.pendingHolyCommunion.playerId;
     if (!canActForPlayer(pid)) {
-      showToast('Only the Children of Light commander can resolve Holy Communion.');
+      showToast(l('Only the Children of Light commander can resolve Holy Communion.', '仅光明之子指挥官可结算神圣共融。'));
       return;
     }
     const res = executeAction(state, {
@@ -4040,7 +4123,7 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
     } else {
-      showToast(res.error || 'Failed to resolve Holy Communion.');
+      showToast(res.error || l('Failed to resolve Holy Communion.', '结算神圣共融失败。'));
     }
   };
 
@@ -4078,7 +4161,7 @@ const AppContent: React.FC = () => {
   // Auto-Resolve Combat (per-player opt-in; finishes full battle when PvE or when all human combatants enable it)
   const handleAutoResolveCombat = (targetPlayerId?: string) => {
     if (isSpectator) {
-      showToast('Spectators cannot auto-resolve combat.');
+      showToast(l('Spectators cannot auto-resolve combat.', '观战者无法自动结算战斗。'));
       return;
     }
     if (!state.activeCombat) return;
@@ -4145,13 +4228,13 @@ const AppContent: React.FC = () => {
     }
     setState(res.newState);
     if (!res.newState.activeCombat) {
-      showToast('Combat engagement auto-resolved.');
+      showToast(l('Combat engagement auto-resolved.', '战斗交锋已自动结算。'));
     } else {
-      const actorName = state.players.find((p) => p.id === actorId)?.name || 'Commander';
+      const actorName = state.players.find((p) => p.id === actorId)?.name || l('Commander', '指挥官');
       showToast(
         !currentlyEnabled
-          ? `${actorName}: Auto-Resolve ON.`
-          : `${actorName}: Auto-Resolve OFF.`
+          ? l(`${actorName}: Auto-Resolve ON.`, `${actorName}：自动结算已开启。`)
+          : l(`${actorName}: Auto-Resolve OFF.`, `${actorName}：自动结算已关闭。`)
       );
     }
   };
@@ -4159,7 +4242,7 @@ const AppContent: React.FC = () => {
   const handleRerollBombardmentDie = (rollIndex: number) => {
     if (!state.pendingCombatConquest) return;
     if (!canActForPlayer(state.pendingCombatConquest.winnerPlayerId)) {
-      showToast('Spectators cannot reroll bombardment dice.');
+      showToast(l('Spectators cannot reroll bombardment dice.', '观战者无法重掷轰炸骰。'));
       return;
     }
     const res = executeAction(state, {
@@ -4171,14 +4254,14 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
     } else {
-      showToast(res.error || 'Failed to reroll bombardment die.');
+      showToast(res.error || l('Failed to reroll bombardment die.', '重掷轰炸骰子失败。'));
     }
   };
 
   const handleConfirmBombardment = () => {
     if (!state.pendingCombatConquest) return;
     if (!canActForPlayer(state.pendingCombatConquest.winnerPlayerId)) {
-      showToast('It is not your turn to resolve bombardment!');
+      showToast(l('It is not your turn to resolve bombardment!', '现在不是你结算轰炸的回合！'));
       return;
     }
     const res = executeAction(state, {
@@ -4189,14 +4272,14 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
     } else {
-      showToast(res.error || 'Failed to confirm bombardment.');
+      showToast(res.error || l('Failed to confirm bombardment.', '确认轰炸失败。'));
     }
   };
 
   const handleSelectBombardmentTargets = (targetPlanetIndices: number[]) => {
     if (!state.pendingCombatConquest) return;
     if (!canActForPlayer(state.pendingCombatConquest.winnerPlayerId)) {
-      showToast('Only the attacker can select bombardment targets!');
+      showToast(l('Only the attacker can select bombardment targets!', '仅攻方指挥官可选择轰炸目标！'));
       return;
     }
     const res = executeAction(state, {
@@ -4208,7 +4291,7 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
     } else {
-      showToast(res.error || 'Failed to destroy selected population targets.');
+      showToast(res.error || l('Failed to destroy selected population targets.', '摧毁所选人口目标失败。'));
     }
   };
 
@@ -4222,7 +4305,7 @@ const AppContent: React.FC = () => {
     );
     if (!entry) return;
     if (!canActForPlayer(entry.playerId)) {
-      showToast('Only the defending player can choose where to return this population cube.');
+      showToast(l('Only the defending player can choose where to return this population cube.', '仅守方玩家可选择将此人口方块放回哪条轨道。'));
       return;
     }
     const res = executeAction(state, {
@@ -4234,9 +4317,12 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast(`Destroyed cube placed in ${resource.toUpperCase()} Casualty Slot.`);
+      showToast(l(
+        `Destroyed cube placed in ${resource.toUpperCase()} Casualty Slot.`,
+        `被摧毁的人口方块已置入${translateResourceType(resource, language)}伤亡槽。`
+      ));
     } else {
-      showToast(res.error || 'Failed to choose population return track.');
+      showToast(res.error || l('Failed to choose population return track.', '选择人口返还轨道失败。'));
     }
   };
 
@@ -4248,7 +4334,7 @@ const AppContent: React.FC = () => {
   ) => {
     if (!state.pendingCombatConquest) return;
     if (!canActForPlayer(state.pendingCombatConquest.winnerPlayerId)) {
-      showToast('It is not your turn to resolve combat conquest!');
+      showToast(l('It is not your turn to resolve combat conquest!', '现在不是你结算战后占领的回合！'));
       return;
     }
     const res = executeAction(state, {
@@ -4262,17 +4348,18 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
       if (claimInfluence) {
-        showToast('Sector control secured!');
+        showToast(l('Sector control secured!', '星区控制权已确保！'));
       }
       if (colonizePlanetIndices.length > 0) {
         showToast(
-          `Colonized ${colonizePlanetIndices.length} habitat${
-            colonizePlanetIndices.length > 1 ? 's' : ''
-          }!`
+          l(
+            `Colonized ${colonizePlanetIndices.length} habitat${colonizePlanetIndices.length > 1 ? 's' : ''}!`,
+            `已殖民 ${colonizePlanetIndices.length} 处行星栖息格！`
+          )
         );
       }
     } else {
-      showToast(res.error || 'Failed to resolve combat conquest.');
+      showToast(res.error || l('Failed to resolve combat conquest.', '结算战后占领失败。'));
     }
   };
 
@@ -4281,7 +4368,7 @@ const AppContent: React.FC = () => {
     populationTrack?: 'money' | 'science' | 'material'
   ) => {
     if (!canActForPlayer(activePlayer.id)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -4292,16 +4379,16 @@ const AppContent: React.FC = () => {
     });
     if (res.success) {
       setState(res.newState);
-      showToast('Formed Diplomatic Relations with Minor Species!');
+      showToast(l('Formed Diplomatic Relations with Minor Species!', '已与次要物种建立外交关系！'));
     } else {
-      showToast(res.error || 'Failed to form Diplomatic Relations.');
+      showToast(res.error || l('Failed to form Diplomatic Relations.', '与次要物种建交失败。'));
     }
   };
 
   const handleReturnBlackHoleShip = (shipId: string, targetSectorId: string) => {
     const ownerId = selectedBlackHoleShipForReturn?.ownerId || activePlayer.id;
     if (!canActForPlayer(ownerId)) {
-      showToast('Spectators cannot perform actions.');
+      showToast(l('Spectators cannot perform actions.', '观战者无法执行操作。'));
       return;
     }
     const res = executeAction(state, {
@@ -4313,9 +4400,9 @@ const AppContent: React.FC = () => {
     if (res.success) {
       setState(res.newState);
       setSelectedBlackHoleShipForReturn(null);
-      showToast('Ship returned from Black Hole spacetime anomaly!');
+      showToast(l('Ship returned from Black Hole spacetime anomaly!', '舰船已从黑洞时空异常中返航！'));
     } else {
-      showToast(res.error || 'Failed to return ship from Black Hole.');
+      showToast(res.error || l('Failed to return ship from Black Hole.', '舰船从黑洞返航失败。'));
     }
   };
 
@@ -4624,10 +4711,13 @@ const AppContent: React.FC = () => {
             <div className="flex items-center gap-2">
               <span className="text-base">{isMidasExplore ? '🪙' : '🌿'}</span>
               <span className="font-bold text-white">
-                {isMidasExplore ? 'Midas Touch Exploration:' : 'Planta Exploration:'}
+                {isMidasExplore ? l('Midas Touch Exploration:', '点金手探索：') : l('Planta Exploration:', '植物族双重探索：')}
               </span>
               <span>
-                {state.pendingExploreActivations} Explore Activation{(state.pendingExploreActivations || 0) > 1 ? 's' : ''} remaining! Select an adjacent hex on the map to explore, or finish exploration.
+                {l(
+                  `${state.pendingExploreActivations} Explore Activation${(state.pendingExploreActivations || 0) > 1 ? 's' : ''} remaining! Select an adjacent hex on the map to explore, or finish exploration.`,
+                  `还剩 ${state.pendingExploreActivations} 次探索激活！请在星图上点击相邻星域格继续探索，或点击右侧完成探索。`
+                )}
               </span>
             </div>
             {!isTurnGated && (
@@ -4639,7 +4729,7 @@ const AppContent: React.FC = () => {
                     : 'hover:bg-emerald-800 text-emerald-300 hover:text-white border-emerald-700'
                 }`}
               >
-                Finish Explore
+                {l('Finish Explore', '完成探索')}
               </button>
             )}
           </div>
@@ -5126,11 +5216,14 @@ const AppContent: React.FC = () => {
               ? stagedJotunnPrimary.items
                   .map(
                     (it) =>
-                      `${it.itemType.toUpperCase()} @ Sector ${state.sectors.find((s) => s.id === it.sectorId)?.sectorNumber ?? it.sectorId}`
+                      `${translateShipType(it.itemType, language)} @ ${l('Sector', '星区')} ${state.sectors.find((s) => s.id === it.sectorId)?.sectorNumber ?? it.sectorId}`
                   )
                   .join(', ')
               : stagedJotunnPrimary?.kind === 'MOVE'
-              ? `${stagedJotunnPrimary.moves.length} Move step${stagedJotunnPrimary.moves.length > 1 ? 's' : ''}`
+              ? l(
+                  `${stagedJotunnPrimary.moves.length} Move step${stagedJotunnPrimary.moves.length > 1 ? 's' : ''}`,
+                  `${stagedJotunnPrimary.moves.length} 次移动步骤`
+                )
               : null
           }
           onSkipJotunnDreadnoughtBonus={
@@ -5179,9 +5272,15 @@ const AppContent: React.FC = () => {
           isJotunnMovePreBuild={isJotunnMovePreBuildStep}
           jotunnDreadnoughtBuildSourceLabel={
             stagedJotunnPrimary?.kind === 'UPGRADE'
-              ? `${stagedJotunnPrimary.upgrades.length} Upgrade modification${stagedJotunnPrimary.upgrades.length > 1 ? 's' : ''}`
+              ? l(
+                  `${stagedJotunnPrimary.upgrades.length} Upgrade modification${stagedJotunnPrimary.upgrades.length > 1 ? 's' : ''}`,
+                  `${stagedJotunnPrimary.upgrades.length} 项蓝图升级`
+                )
               : stagedJotunnPrimary?.kind === 'MOVE'
-              ? `${stagedJotunnPrimary.moves.length} Move step${stagedJotunnPrimary.moves.length > 1 ? 's' : ''}`
+              ? l(
+                  `${stagedJotunnPrimary.moves.length} Move step${stagedJotunnPrimary.moves.length > 1 ? 's' : ''}`,
+                  `${stagedJotunnPrimary.moves.length} 次移动步骤`
+                )
               : null
           }
           onSkipJotunnDreadnoughtBonus={
@@ -5229,7 +5328,7 @@ const AppContent: React.FC = () => {
           pulsarSectorId={activePulsarSectorId ?? undefined}
           raidBuildLabel={
             stagedRaidBuild
-              ? `${stagedRaidBuild.upgradeFromShipId ? 'Field-Upgrade → ' : ''}${stagedRaidBuild.itemType.toUpperCase()} in Sector ${state.sectors.find((s) => s.id === stagedRaidBuild.sectorId)?.sectorNumber ?? stagedRaidBuild.sectorId}`
+              ? `${stagedRaidBuild.upgradeFromShipId ? l('Field-Upgrade → ', '前线改装 → ') : ''}${translateShipType(stagedRaidBuild.itemType, language)} (${l('Sector', '星区')} ${state.sectors.find((s) => s.id === stagedRaidBuild.sectorId)?.sectorNumber ?? stagedRaidBuild.sectorId})`
               : null
           }
           regroupBuildLabel={
@@ -5237,7 +5336,7 @@ const AppContent: React.FC = () => {
               ? stagedRegroupBuilds
                   .map(
                     (it) =>
-                      `${it.itemType.toUpperCase()} @ Sector ${state.sectors.find((s) => s.id === it.sectorId)?.sectorNumber ?? it.sectorId}`
+                      `${translateShipType(it.itemType, language)} @ ${l('Sector', '星区')} ${state.sectors.find((s) => s.id === it.sectorId)?.sectorNumber ?? it.sectorId}`
                   )
                   .join(', ')
               : null
@@ -5246,19 +5345,25 @@ const AppContent: React.FC = () => {
           isJotunnDreadnoughtMove={stagedJotunnPrimary?.target === 'move'}
           jotunnPreBuildLabel={
             stagedJotunnMoveBuild
-              ? `DREADNOUGHT in Sector ${state.sectors.find((s) => s.id === stagedJotunnMoveBuild.sectorId)?.sectorNumber ?? stagedJotunnMoveBuild.sectorId}`
+              ? l(
+                  `DREADNOUGHT in Sector ${state.sectors.find((s) => s.id === stagedJotunnMoveBuild.sectorId)?.sectorNumber ?? stagedJotunnMoveBuild.sectorId}`,
+                  `${state.sectors.find((s) => s.id === stagedJotunnMoveBuild.sectorId)?.sectorNumber ?? stagedJotunnMoveBuild.sectorId} 号星区的无畏舰`
+                )
               : null
           }
           jotunnDreadnoughtMoveSourceLabel={
             stagedJotunnPrimary?.kind === 'BUILD'
-              ? `Build: ${stagedJotunnPrimary.items
+              ? `${l('Build:', '建造：')} ${stagedJotunnPrimary.items
                   .map(
                     (it) =>
-                      `${it.itemType.toUpperCase()} @ Sector ${state.sectors.find((s) => s.id === it.sectorId)?.sectorNumber ?? it.sectorId}`
+                      `${translateShipType(it.itemType, language)} @ ${l('Sector', '星区')} ${state.sectors.find((s) => s.id === it.sectorId)?.sectorNumber ?? it.sectorId}`
                   )
                   .join(', ')}`
               : stagedJotunnPrimary?.kind === 'UPGRADE'
-              ? `Upgrade: ${stagedJotunnPrimary.upgrades.length} slot${stagedJotunnPrimary.upgrades.length > 1 ? 's' : ''}`
+              ? l(
+                  `Upgrade: ${stagedJotunnPrimary.upgrades.length} slot${stagedJotunnPrimary.upgrades.length > 1 ? 's' : ''}`,
+                  `升级：${stagedJotunnPrimary.upgrades.length} 处格位`
+                )
               : null
           }
           onSkipJotunnDreadnoughtBonus={
@@ -5354,11 +5459,23 @@ const AppContent: React.FC = () => {
           <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 border border-slate-700/80 px-4 py-2 rounded-xl text-xs text-slate-300 shadow-xl backdrop-blur-md flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
             <span>
-              Commander{' '}
-              <strong className="text-cyan-300">
-                {state.players.find((p) => p.id === state.pendingReputationDraw!.playerId)?.name || 'Player'}
-              </strong>{' '}
-              is selecting a secret Reputation Tile from the bag...
+              {language === 'zh' ? (
+                <>
+                  指挥官{' '}
+                  <strong className="text-cyan-300">
+                    {state.players.find((p) => p.id === state.pendingReputationDraw!.playerId)?.name || '玩家'}
+                  </strong>{' '}
+                  正在从袋中选取秘密声望板块...
+                </>
+              ) : (
+                <>
+                  Commander{' '}
+                  <strong className="text-cyan-300">
+                    {state.players.find((p) => p.id === state.pendingReputationDraw!.playerId)?.name || 'Player'}
+                  </strong>{' '}
+                  is selecting a secret Reputation Tile from the bag...
+                </>
+              )}
             </span>
           </div>
         )
@@ -5377,11 +5494,23 @@ const AppContent: React.FC = () => {
           <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 border border-teal-700/80 px-4 py-2 rounded-xl text-xs text-slate-300 shadow-xl backdrop-blur-md flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse" />
             <span>
-              Commander{' '}
-              <strong className="text-teal-300">
-                {state.players.find((p) => p.id === state.pendingExilesOrbitalSetup!.playerId)?.name || 'The Exiles'}
-              </strong>{' '}
-              is choosing starting Orbital population cube...
+              {language === 'zh' ? (
+                <>
+                  指挥官{' '}
+                  <strong className="text-teal-300">
+                    {state.players.find((p) => p.id === state.pendingExilesOrbitalSetup!.playerId)?.name || '流亡者'}
+                  </strong>{' '}
+                  正在选择起始轨道站人口方块...
+                </>
+              ) : (
+                <>
+                  Commander{' '}
+                  <strong className="text-teal-300">
+                    {state.players.find((p) => p.id === state.pendingExilesOrbitalSetup!.playerId)?.name || 'The Exiles'}
+                  </strong>{' '}
+                  is choosing starting Orbital population cube...
+                </>
+              )}
             </span>
           </div>
         )
@@ -5405,11 +5534,23 @@ const AppContent: React.FC = () => {
           <div className={`fixed ${state.pendingExilesOrbitalSetup && !canActForPlayer(state.pendingExilesOrbitalSetup.playerId) ? 'bottom-32' : 'bottom-20'} left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 border border-pink-700/80 px-4 py-2 rounded-xl text-xs text-slate-300 shadow-xl backdrop-blur-md flex items-center gap-2`}>
             <span className="w-2 h-2 rounded-full bg-pink-400 animate-pulse" />
             <span>
-              Commander{' '}
-              <strong className="text-pink-300">
-                {state.players.find((p) => p.id === state.pendingRaArtifactSetup!.playerId)?.name || 'Remnants of Ra'}
-              </strong>{' '}
-              is choosing starting [A] Artifact population cube...
+              {language === 'zh' ? (
+                <>
+                  指挥官{' '}
+                  <strong className="text-pink-300">
+                    {state.players.find((p) => p.id === state.pendingRaArtifactSetup!.playerId)?.name || '拉之余晖'}
+                  </strong>{' '}
+                  正在选择起始 [A] 遗物格人口方块...
+                </>
+              ) : (
+                <>
+                  Commander{' '}
+                  <strong className="text-pink-300">
+                    {state.players.find((p) => p.id === state.pendingRaArtifactSetup!.playerId)?.name || 'Remnants of Ra'}
+                  </strong>{' '}
+                  is choosing starting [A] Artifact population cube...
+                </>
+              )}
             </span>
           </div>
         )
@@ -5437,11 +5578,23 @@ const AppContent: React.FC = () => {
           <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 border border-sky-600/80 px-4 py-2 rounded-xl text-xs text-slate-300 shadow-xl backdrop-blur-md flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
             <span>
-              Commander{' '}
-              <strong className="text-sky-300">
-                {state.players.find((p) => p.id === state.pendingSpiralTechSetup!.playerId)?.name || 'The Spiral'}
-              </strong>{' '}
-              is choosing starting cheapest Technology Tile...
+              {language === 'zh' ? (
+                <>
+                  指挥官{' '}
+                  <strong className="text-sky-300">
+                    {state.players.find((p) => p.id === state.pendingSpiralTechSetup!.playerId)?.name || '螺旋一族'}
+                  </strong>{' '}
+                  正在选取起始最低费用科技板块...
+                </>
+              ) : (
+                <>
+                  Commander{' '}
+                  <strong className="text-sky-300">
+                    {state.players.find((p) => p.id === state.pendingSpiralTechSetup!.playerId)?.name || 'The Spiral'}
+                  </strong>{' '}
+                  is choosing starting cheapest Technology Tile...
+                </>
+              )}
             </span>
           </div>
         )
@@ -5471,11 +5624,23 @@ const AppContent: React.FC = () => {
           <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 border border-amber-600/80 px-4 py-2 rounded-xl text-xs text-slate-300 shadow-xl backdrop-blur-md flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
             <span>
-              Commander{' '}
-              <strong className="text-amber-300">
-                {state.players.find((p) => p.id === state.pendingMidasStartingCubeSetup!.playerId)?.name || 'Legion of Midas'}
-              </strong>{' '}
-              is choosing starting Gray planet population cube...
+              {language === 'zh' ? (
+                <>
+                  指挥官{' '}
+                  <strong className="text-amber-300">
+                    {state.players.find((p) => p.id === state.pendingMidasStartingCubeSetup!.playerId)?.name || '迈达斯军团'}
+                  </strong>{' '}
+                  正在选择起始灰色行星人口方块...
+                </>
+              ) : (
+                <>
+                  Commander{' '}
+                  <strong className="text-amber-300">
+                    {state.players.find((p) => p.id === state.pendingMidasStartingCubeSetup!.playerId)?.name || 'Legion of Midas'}
+                  </strong>{' '}
+                  is choosing starting Gray planet population cube...
+                </>
+              )}
             </span>
           </div>
         )
@@ -5509,11 +5674,23 @@ const AppContent: React.FC = () => {
           <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 border border-violet-600/80 px-4 py-2 rounded-xl text-xs text-slate-300 shadow-xl backdrop-blur-md flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-violet-400 animate-pulse" />
             <span>
-              Commander{' '}
-              <strong className="text-violet-300">
-                {state.players.find((p) => p.id === state.pendingTechnoMagesTechSetup!.playerId)?.name || 'Techno-Mages'}
-              </strong>{' '}
-              is deciding on optional starting technology purchase...
+              {language === 'zh' ? (
+                <>
+                  指挥官{' '}
+                  <strong className="text-violet-300">
+                    {state.players.find((p) => p.id === state.pendingTechnoMagesTechSetup!.playerId)?.name || '科技法师'}
+                  </strong>{' '}
+                  正在决定是否购买起始科技...
+                </>
+              ) : (
+                <>
+                  Commander{' '}
+                  <strong className="text-violet-300">
+                    {state.players.find((p) => p.id === state.pendingTechnoMagesTechSetup!.playerId)?.name || 'Techno-Mages'}
+                  </strong>{' '}
+                  is deciding on optional starting technology purchase...
+                </>
+              )}
             </span>
           </div>
         )
@@ -5572,7 +5749,15 @@ const AppContent: React.FC = () => {
             <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 border border-fuchsia-600/80 px-4 py-2 rounded-xl text-xs text-slate-300 shadow-xl backdrop-blur-md flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-fuchsia-400 animate-pulse" />
               <span>
-                Commander <strong className="text-fuchsia-300">{communionPlayer.name}</strong> is resolving Holy Communion in Sector {targetSec.sectorNumber}...
+                {language === 'zh' ? (
+                  <>
+                    指挥官 <strong className="text-fuchsia-300">{communionPlayer.name}</strong> 正在星区 {targetSec.sectorNumber} 结算神圣共融...
+                  </>
+                ) : (
+                  <>
+                    Commander <strong className="text-fuchsia-300">{communionPlayer.name}</strong> is resolving Holy Communion in Sector {targetSec.sectorNumber}...
+                  </>
+                )}
               </span>
             </div>
           );
@@ -5634,8 +5819,17 @@ const AppContent: React.FC = () => {
             <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 border border-purple-500/80 shadow-2xl rounded-2xl px-5 py-3 flex items-center gap-3 backdrop-blur text-sm text-slate-200 pointer-events-none animate-bounce">
               <Sparkles className="w-5 h-5 text-purple-400 shrink-0" />
               <span>
-                Waiting for <strong className="text-purple-300">{targetPlayer.name}</strong> to choose which Population Track receives their destroyed{' '}
-                {pendingPop.isOrbital ? 'Orbital' : 'Wild'} cube from Sector {pendingPop.sectorNumber}...
+                {language === 'zh' ? (
+                  <>
+                    正在等待 <strong className="text-purple-300">{targetPlayer.name}</strong> 选择将星区 {pendingPop.sectorNumber} 被毁的
+                    {pendingPop.isOrbital ? '轨道站' : '万能'}人口方块放回哪条人口轨...
+                  </>
+                ) : (
+                  <>
+                    Waiting for <strong className="text-purple-300">{targetPlayer.name}</strong> to choose which Population Track receives their destroyed{' '}
+                    {pendingPop.isOrbital ? 'Orbital' : 'Wild'} cube from Sector {pendingPop.sectorNumber}...
+                  </>
+                )}
               </span>
             </div>
           );
@@ -5662,11 +5856,23 @@ const AppContent: React.FC = () => {
           <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 border border-indigo-500/80 shadow-2xl rounded-2xl px-5 py-3 flex items-center gap-3 backdrop-blur text-sm text-slate-200 pointer-events-none animate-bounce">
             <Sparkles className="w-5 h-5 text-indigo-400 shrink-0" />
             <span>
-              Waiting for{' '}
-              <strong className="text-indigo-300">
-                {state.players.find((p) => p.id === state.pendingDiscovery!.playerId)?.name || 'Commander'}
-              </strong>{' '}
-              to resolve Discovery Tile ({state.pendingDiscovery.discovery.name})...
+              {language === 'zh' ? (
+                <>
+                  正在等待{' '}
+                  <strong className="text-indigo-300">
+                    {state.players.find((p) => p.id === state.pendingDiscovery!.playerId)?.name || '指挥官'}
+                  </strong>{' '}
+                  处理探索发现板块（{translateDiscoveryName(state.pendingDiscovery.discovery.id, state.pendingDiscovery.discovery.name, language)}）...
+                </>
+              ) : (
+                <>
+                  Waiting for{' '}
+                  <strong className="text-indigo-300">
+                    {state.players.find((p) => p.id === state.pendingDiscovery!.playerId)?.name || 'Commander'}
+                  </strong>{' '}
+                  to resolve Discovery Tile ({state.pendingDiscovery.discovery.name})...
+                </>
+              )}
             </span>
           </div>
         )
@@ -5697,11 +5903,23 @@ const AppContent: React.FC = () => {
           <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 border border-amber-600/80 px-4 py-2 rounded-xl text-xs text-slate-300 shadow-xl backdrop-blur-md flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
             <span>
-              Waiting for Commander{' '}
-              <strong className="text-amber-300">
-                {state.players.find((p) => p.id === state.pendingArtifactReward!.playerId)?.name || 'Active Player'}
-              </strong>{' '}
-              to allocate Artifact Key bounty...
+              {language === 'zh' ? (
+                <>
+                  正在等待指挥官{' '}
+                  <strong className="text-amber-300">
+                    {state.players.find((p) => p.id === state.pendingArtifactReward!.playerId)?.name || '当前玩家'}
+                  </strong>{' '}
+                  分配遗物密钥奖励...
+                </>
+              ) : (
+                <>
+                  Waiting for Commander{' '}
+                  <strong className="text-amber-300">
+                    {state.players.find((p) => p.id === state.pendingArtifactReward!.playerId)?.name || 'Active Player'}
+                  </strong>{' '}
+                  to allocate Artifact Key bounty...
+                </>
+              )}
             </span>
           </div>
         )
@@ -6012,13 +6230,13 @@ const AppContent: React.FC = () => {
               </div>
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                  New Round Commenced
+                  {l('New Round Commenced', '新轮次开始')}
                 </div>
                 <div className="text-base font-extrabold font-display">
-                  ROUND {newRoundHint.round} OF {state.maxRounds}
+                  {l(`ROUND ${newRoundHint.round} OF ${state.maxRounds}`, `第 ${newRoundHint.round} / ${state.maxRounds} 轮`)}
                 </div>
                 <div className="text-[11px] text-slate-300">
-                  Action Phase is active. All influence discs and colony ships refreshed!
+                  {l('Action Phase is active. All influence discs and colony ships refreshed!', '行动阶段已激活，所有影响力圆片与殖民船已刷新！')}
                 </div>
               </div>
             </div>
@@ -6181,10 +6399,13 @@ const AppContent: React.FC = () => {
               <span className="text-2xl shrink-0">⚠️</span>
               <div>
                 <span className="text-xs font-black tracking-wider text-rose-300 uppercase block">
-                  Hostile Invasion Detected!
+                  {l('Hostile Invasion Detected!', '检测到敌对入侵！')}
                 </span>
                 <span className="text-[11px] text-slate-300 leading-tight block">
-                  Enemy ships entered your territory. Auto-pass has paused so you can react (Upgrade, Build, Move, or Pass).
+                  {l(
+                    'Enemy ships entered your territory. Auto-pass has paused so you can react (Upgrade, Build, Move, or Pass).',
+                    '敌方舰船已进入你的星区领地。自动跳过已暂停，请做出响应（升级、建造、移动或跳过）。'
+                  )}
                 </span>
               </div>
             </div>
@@ -6205,10 +6426,10 @@ const AppContent: React.FC = () => {
                 <span className="text-lg shrink-0">✨</span>
                 <div className="min-w-0">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
-                    Galaxy Intel Update
+                    {l('Galaxy Intel Update', '银河情报更新')}
                   </div>
                   <div className="text-xs font-semibold leading-tight text-slate-100">
-                    {state.lastConfirmedAction.summary}
+                    {translateActionDescription(state.lastConfirmedAction.summary, language)}
                   </div>
                 </div>
               </div>
@@ -6216,7 +6437,7 @@ const AppContent: React.FC = () => {
                 type="button"
                 onClick={() => setDismissedIntelTimestamp(state.lastConfirmedAction!.timestamp)}
                 className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0 cursor-pointer"
-                title="Close Intel"
+                title={l('Close Intel', '关闭情报')}
               >
                 <X className="w-4 h-4" />
               </button>

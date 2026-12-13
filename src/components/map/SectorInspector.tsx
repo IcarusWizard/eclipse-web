@@ -62,6 +62,8 @@ import {
 import { NeutralShipBlueprintLayout } from '../blueprints/NeutralShipBlueprintLayout';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
+  translateDiscoveryDesc,
+  translateDiscoveryName,
   translateNeutralBlueprintSummary,
   translateResourceType,
   translateShipType,
@@ -1308,14 +1310,14 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
                   <>
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-amber-300 font-bold text-xs">
-                        ★ {sector.discoveryTile.name}
+                        ★ {translateDiscoveryName(sector.discoveryTile.id, sector.discoveryTile.name, language)}
                       </span>
                       <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-950/60 text-emerald-300 font-mono border border-emerald-800">
                         {l('Claimed', '已领取')}
                       </span>
                     </div>
                     <div className="text-[10px] text-slate-400">
-                      {sector.discoveryTile.description}
+                      {translateDiscoveryDesc(sector.discoveryTile.id, sector.discoveryTile.description, language, sector.discoveryTile.name)}
                     </div>
                   </>
                 ) : (

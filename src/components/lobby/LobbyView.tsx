@@ -92,8 +92,9 @@ import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import type { BotDifficulty } from '../../engine/types/player';
 import { isSupportedBotFaction } from '../../engine/ai/terranBot';
 import {
-  translateFactionName,
+  translateExpansionDesc,
   translateExpansionName,
+  translateFactionName,
   translateGamePhase,
 } from '../../i18n/catalogTranslations';
 
@@ -486,7 +487,10 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   const handleCreateNewTableImmediately = (mode: 'normal' | 'local' = 'normal') => {
     const isLocal = mode === 'local';
     if (!isLocal && currentUser.role === 'guest') {
-      alert('To start or host an online multiplayer game, you must first log in or register an account so you can reconnect to your table later.');
+      alert(l(
+        'To start or host an online multiplayer game, you must first log in or register an account so you can reconnect to your table later.',
+        '要创建或主持联机多人对局，请先登录或注册账号，以便后续重连回到你的对局桌。'
+      ));
       setShowUserModal(true);
       return;
     }
@@ -494,7 +498,10 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
     const effectiveSeat = isLocal ? 'all' : 0;
 
     if (effectiveSeat === 'all' && !canUserUseHotseat(currentUser.role, isLocal)) {
-      alert('Only administrators are allowed to use the hotseat function in online games.');
+      alert(l(
+        'Only administrators are allowed to use the hotseat function in online games.',
+        '仅管理员可在联机对局中使用热座功能。'
+      ));
       return;
     }
 
@@ -1465,7 +1472,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                           />
                           <div className="min-w-0">
                             <div className="text-xs font-bold text-slate-200">{translateExpansionName(exp.id, exp.name, language)}</div>
-                            <div className="text-[10px] text-slate-400 mt-0.5 leading-snug">{exp.description}</div>
+                            <div className="text-[10px] text-slate-400 mt-0.5 leading-snug">{translateExpansionDesc(exp.id, exp.description, language)}</div>
                           </div>
                         </div>
                       );
@@ -1809,7 +1816,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                                     <span
                                       key={expId}
                                       className="px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-950/70 border border-purple-700/60 text-purple-300"
-                                      title={def?.description || expId}
+                                      title={def ? translateExpansionDesc(def.id, def.description, language) : expId}
                                     >
                                       {def ? translateExpansionName(def.id, def.name, language) : expId}
                                     </span>

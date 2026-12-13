@@ -62,6 +62,9 @@ import {
 import { areSectorsConnected } from '../../engine/rules/hexMath';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
+  translateDiplomacyReason,
+  translateDiscoveryDesc,
+  translateDiscoveryName,
   translateFactionName,
   translateFactionTrait,
   translateResourceType,
@@ -863,7 +866,9 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                       other.id
                     );
                     const canExchange = check.canExchange;
-                    const reason = isAllied ? l('Allied (+1 VP)', '已结盟 (+1 VP)') : (check.reason || l('Not eligible for diplomacy', '暂不可外交'));
+                    const reason = isAllied
+                      ? l('Allied (+1 VP)', '已结盟 (+1 VP)')
+                      : (check.reason ? translateDiplomacyReason(check.reason, language) : l('Not eligible for diplomacy', '暂不可外交'));
                     const otherFactionName = translateFactionName(other.faction.id, other.faction.name, language);
 
                     return (
@@ -943,10 +948,12 @@ export const PhysicalPlayerBoardModal: React.FC<PhysicalPlayerBoardModalProps> =
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-amber-200 truncate">
-                            {tile.name}
+                            {translateDiscoveryName(tile.id, tile.name, language)}
                           </div>
                           <div className="text-[10px] text-slate-400 truncate">
-                            {tile.description || l('Ancient Artifact Cache', '远古遗物宝库')}
+                            {tile.description
+                              ? translateDiscoveryDesc(tile.id, tile.description, language, tile.name)
+                              : l('Ancient Artifact Cache', '远古遗物宝库')}
                           </div>
                         </div>
                         <span className="text-xs font-mono font-bold text-amber-400 px-1.5 py-0.5 rounded bg-amber-900/50 border border-amber-700/60 shrink-0">

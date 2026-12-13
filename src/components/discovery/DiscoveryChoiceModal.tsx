@@ -9,6 +9,8 @@ import { ShipBlueprintSlotsLayout } from '../blueprints/ShipBlueprintSlotsLayout
 import { ShipPartTileIconography } from '../common/PhysicalTileIconography';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
+  translateDiscoveryDesc,
+  translateDiscoveryName,
   translateTechName,
   translateTechCategory,
   translatePartName,
@@ -55,6 +57,8 @@ export const DiscoveryChoiceModal: React.FC<DiscoveryChoiceModalProps> = ({
   }, [discovery.id, discoveryOptions]);
 
   const activeDiscovery = options.find((o) => o.id === chosenDiscoveryId) || discovery;
+  const activeDiscoveryName = translateDiscoveryName(activeDiscovery.id, activeDiscovery.name, language);
+  const activeDiscoveryDesc = translateDiscoveryDesc(activeDiscovery.id, activeDiscovery.description, language, activeDiscovery.name);
   const part = activeDiscovery.shipPartId ? SHIP_PARTS[activeDiscovery.shipPartId] : null;
 
   const sector = sectors?.find((s) => s.id === sectorId);
@@ -173,7 +177,7 @@ export const DiscoveryChoiceModal: React.FC<DiscoveryChoiceModalProps> = ({
             <Trophy className="w-4 h-4 text-amber-400" />
           )}
           <span className="font-bold text-xs sm:text-sm tracking-wide text-amber-300 font-display">
-            {l(`ANCIENT DISCOVERY: ${activeDiscovery.name} (${player.name})`, `远古探索发现：${activeDiscovery.name}（${player.name}）`)}
+            {l(`ANCIENT DISCOVERY: ${activeDiscovery.name} (${player.name})`, `远古探索发现：${activeDiscoveryName}（${player.name}）`)}
           </span>
           <div className="h-4 w-px bg-slate-800" />
           <button
@@ -223,7 +227,7 @@ export const DiscoveryChoiceModal: React.FC<DiscoveryChoiceModalProps> = ({
         </div>
 
         <h2 className="text-2xl font-black text-white tracking-wide mb-1 font-display">
-          {activeDiscovery.name}
+          {activeDiscoveryName}
         </h2>
         <div className="text-xs text-slate-400 mb-3 font-medium">
           {l('Commander', '指挥官')} <span className="font-bold text-slate-200">{player.name}</span> {l('must decide how to utilize this ancient artifact.', '必须决定如何利用此远古发现。')}
@@ -261,10 +265,10 @@ export const DiscoveryChoiceModal: React.FC<DiscoveryChoiceModalProps> = ({
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-bold truncate">
-                        #{idx + 1}: {opt.name}
+                        #{idx + 1}: {translateDiscoveryName(opt.id, opt.name, language)}
                       </div>
                       <div className="text-[10px] text-slate-400 line-clamp-2 leading-tight">
-                        {opt.description}
+                        {translateDiscoveryDesc(opt.id, opt.description, language, opt.name)}
                       </div>
                     </div>
                   </button>
@@ -277,7 +281,7 @@ export const DiscoveryChoiceModal: React.FC<DiscoveryChoiceModalProps> = ({
         {/* Tile Details Card */}
         <div className="w-full bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 mb-4 text-left">
           <p className="text-xs text-slate-300 leading-relaxed mb-2.5">
-            {activeDiscovery.description}
+            {activeDiscoveryDesc}
           </p>
 
           {part && (

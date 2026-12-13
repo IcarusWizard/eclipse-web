@@ -33,8 +33,12 @@ import { ShipTypeIcon } from '../common/ShipTypeIcon';
 import { PlayerPresenceIcon, isPlayerSeatOnline } from '../common/PlayerPresenceIcon';
 import { HoloCombatPlanIcon } from '../common/HoloCombatPlanIcon';
 import {
+  translateDiplomacyReason,
+  translateDiscoveryName,
   translateFactionName,
+  translateMinorSpeciesAbility,
   translateMinorSpeciesName,
+  translateMinorSpeciesVpDesc,
   translateShipType,
   translateTechCategory,
   translateTechDesc,
@@ -751,6 +755,8 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                   const ms = ALL_MINOR_SPECIES_TILES.find((t) => t.id === id);
                   if (!ms) return null;
                   const msName = translateMinorSpeciesName(ms.id, ms.name, language);
+                  const msVpDesc = translateMinorSpeciesVpDesc(ms.id, ms.vpDescription, language);
+                  const msAbility = translateMinorSpeciesAbility(ms.id, ms.abilityDescription, language);
                   const msCubeIconEl = renderResourceCubeIcon(player.ambassadorCubes?.[ms.id], `ambassador-cube-${ms.id}`);
                   return (
                     <div
@@ -758,13 +764,13 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                       className="flex items-center justify-between px-2 py-1 rounded bg-emerald-950/50 border border-emerald-700/60 text-[10.5px] transition-colors"
                       title={l(
                         `Minor Species Ambassador: ${ms.name} • ${ms.abilityDescription} • +${ms.vp} VP`,
-                        `次要物种大使：${msName} • ${ms.abilityDescription} • +${ms.vp} VP`
+                        `次要物种大使：${msName} • ${msAbility} • +${ms.vp} VP`
                       )}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-xs">🌿</span>
                         <span className="font-bold text-emerald-200 truncate">{msName}</span>
-                        <span className="text-[9px] text-emerald-400/80 truncate">({ms.vpDescription})</span>
+                        <span className="text-[9px] text-emerald-400/80 truncate">({msVpDesc})</span>
                       </div>
                       <span className="font-mono text-[9.5px] text-emerald-300 font-bold flex items-center gap-1 shrink-0">
                         {msCubeIconEl}
@@ -878,6 +884,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
 
                   const isOtherTraitor = other.id === traitorPlayerId;
                   const otherTraitorPenalty = getTraitorTilePenalty(other);
+                  const localizedReason = check.reason ? translateDiplomacyReason(check.reason, language) : '';
                   return (
                     <div
                       key={other.id}
@@ -886,7 +893,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                           ? 'bg-rose-950/40 border-rose-800/70 text-rose-200 opacity-90'
                           : 'bg-slate-950/40 border-slate-900/60 text-slate-600 opacity-60'
                       }`}
-                      title={check.reason || l('Not eligible for diplomacy', '暂不可外交')}
+                      title={localizedReason || l('Not eligible for diplomacy', '暂不可外交')}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span
@@ -902,7 +909,9 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                         </span>
                       ) : (
                         <span className="text-[9px] text-slate-600 truncate max-w-[130px] font-mono">
-                          {check.reason ? (check.reason.length > 22 ? `${check.reason.slice(0, 20)}…` : check.reason) : l('Ineligible', '不可交换')}
+                          {localizedReason
+                            ? (localizedReason.length > 22 ? `${localizedReason.slice(0, 20)}…` : localizedReason)
+                            : l('Ineligible', '不可交换')}
                         </span>
                       )}
                     </div>
@@ -1118,7 +1127,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
           (player.unlockedAncientParts && player.unlockedAncientParts.length > 0)) && (
           <div
             className="px-2 py-1 bg-amber-950/30 border border-amber-800/40 rounded-lg flex flex-col gap-0.5 text-[9.5px]"
-            title={player.keptDiscoveryTiles?.map((t) => `${t.name} (+2 VP)`).join('\n')}
+            title={player.keptDiscoveryTiles?.map((t) => `${translateDiscoveryName(t.id, t.name, language)} (+2 VP)`).join('\n')}
           >
             <div className="flex items-center justify-between">
               <span className="text-amber-400 font-semibold flex items-center gap-1">
@@ -1130,7 +1139,7 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
             </div>
             {player.keptDiscoveryTiles && player.keptDiscoveryTiles.length > 0 && (
               <div className="text-[8.5px] text-amber-200/70 truncate">
-                {player.keptDiscoveryTiles.map((t) => t.name).join(', ')}
+                {player.keptDiscoveryTiles.map((t) => translateDiscoveryName(t.id, t.name, language)).join(', ')}
               </div>
             )}
           </div>

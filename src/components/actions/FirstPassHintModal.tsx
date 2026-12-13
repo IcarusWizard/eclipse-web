@@ -65,6 +65,11 @@ export const FirstPassHintModal: React.FC<FirstPassHintModalProps> = ({
               {language === 'zh' ? (
                 <>
                   跳过将结束你在第 {round} 轮的常规行动。但当其他玩家继续行动时，轮到你时仍会进入<strong className="text-slate-100">响应回合</strong>（可执行 1 处升级、1 项建造或跳过），直到所有玩家连续跳过为止。
+                  {firstPassGold === 1 && (
+                    <span className="block mt-1 text-amber-300 font-semibold">
+                      闪耀皆有代价：迈达斯军团首位跳过仅获得 1 金钱（而非 2 金钱）。
+                    </span>
+                  )}
                 </>
               ) : (
                 <>

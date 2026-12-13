@@ -41004,6 +41004,182 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(appSrc).toContain('humanTurnReminder');
       expect(appSrc).toContain('YOUR TURN — Eclipse: Second Dawn');
     });
+
+    it('369. ensures complete Chinese (zh) translations across catalogs, UI components, tooltips, and Chronicle logs', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { ALL_FACTIONS } = await import('../rules/setup');
+      const { ALL_TECH_CATALOG } = await import('../rules/techData');
+      const { SHIP_PARTS } = await import('../rules/partData');
+      const { ALL_MINOR_SPECIES_TILES } = await import('../rules/minorSpecies');
+      const { AVAILABLE_EXPANSIONS } = await import('../rules/expansions');
+      const { ALL_DISCOVERY_TILES } = await import('../rules/sectorData');
+      const {
+        translateFactionName,
+        translateFactionTrait,
+        translateTechName,
+        translateTechDesc,
+        translatePartName,
+        translateMinorSpeciesName,
+        translateMinorSpeciesVpDesc,
+        translateMinorSpeciesAbility,
+        translateExpansionName,
+        translateExpansionShortName,
+        translateExpansionDesc,
+        translateDiscoveryName,
+        translateDiscoveryDesc,
+      } = await import('../../i18n/catalogTranslations');
+      const { translateChronicleMessage } = await import('../../i18n/chronicleTranslator');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { PlayerBoard } = await import('../../components/dashboard/PlayerBoard');
+      const { DiscoveryChoiceModal } = await import('../../components/discovery/DiscoveryChoiceModal');
+      const { getPartTooltip, TechHoverTooltip } = await import('../../components/common/PhysicalTileIconography');
+      const { Header } = await import('../../components/layout/Header');
+      const { UserLoginModal } = await import('../../components/auth/UserLoginModal');
+
+      const hasCjk = (s: string) => /[\u4e00-\u9fff]/.test(s);
+
+      // 1. Catalog coverage checks: 100% ZH translations for all factions, techs, ship parts, minor species, expansions, and discovery tiles
+      for (const f of ALL_FACTIONS) {
+        expect(hasCjk(translateFactionName(f.id, f.name, 'zh'))).toBe(true);
+        expect(hasCjk(translateFactionTrait(f.id, f.traitDescription, 'zh'))).toBe(true);
+      }
+      for (const t of ALL_TECH_CATALOG) {
+        expect(hasCjk(translateTechName(t.id, t.name, 'zh'))).toBe(true);
+        expect(hasCjk(translateTechDesc(t.id, t.description, 'zh'))).toBe(true);
+      }
+      for (const p of Object.values(SHIP_PARTS)) {
+        expect(hasCjk(translatePartName(p.id, p.name, 'zh'))).toBe(true);
+      }
+      for (const m of ALL_MINOR_SPECIES_TILES) {
+        expect(hasCjk(translateMinorSpeciesName(m.id, m.name, 'zh'))).toBe(true);
+        expect(hasCjk(translateMinorSpeciesVpDesc(m.id, m.vpDescription, 'zh'))).toBe(true);
+        expect(hasCjk(translateMinorSpeciesAbility(m.id, m.abilityDescription, 'zh'))).toBe(true);
+      }
+      for (const e of AVAILABLE_EXPANSIONS) {
+        expect(hasCjk(translateExpansionName(e.id, e.name, 'zh'))).toBe(true);
+        expect(hasCjk(translateExpansionShortName(e.id, e.name, 'zh'))).toBe(true);
+        expect(hasCjk(translateExpansionDesc(e.id, e.description, 'zh'))).toBe(true);
+      }
+      for (const d of ALL_DISCOVERY_TILES) {
+        expect(hasCjk(translateDiscoveryName(d.id, d.name, 'zh'))).toBe(true);
+        expect(hasCjk(translateDiscoveryDesc(d.id, d.description, 'zh', d.name))).toBe(true);
+      }
+
+      // 2. UI components render translated Discovery Tiles, Minor Species descriptions, tooltips, Header, and Admin UI in zh
+      const game = createInitialGame(4, ['terran_federation', 'orion_hegemony', 'the_spiral', 'jotunn'], ['minor_species']);
+      const p1 = game.players[0]!;
+      const ancientTechDisc = ALL_DISCOVERY_TILES.find((d) => d.id === 'disc_ancient_tech_1')!;
+      p1.keptDiscoveryTiles = [ancientTechDisc];
+      p1.ambassadorTiles = ['minor_species_reputation_vp'];
+
+      const boardZhHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(PlayerBoard, {
+            player: p1,
+            isActive: true,
+            sectors: game.sectors,
+            allPlayers: game.players,
+            hasMinorSpeciesExpansion: true,
+            minorSpeciesSupply: game.minorSpeciesSupply,
+            onOpenBlueprints: () => {},
+            onOpenTechMarket: () => {},
+            onOpenTrade: () => {},
+          })
+        )
+      );
+      expect(boardZhHtml).toContain('远古科技');
+      expect(boardZhHtml).not.toContain('>Ancient Tech<');
+      expect(boardZhHtml).toContain('终局时声望轨每有 1 枚声望板块得 1 VP');
+      expect(boardZhHtml).not.toContain('1 VP per Reputation Tile on your track at end of game');
+      expect(boardZhHtml).toContain('双方须控制相邻或通过虫洞/折跃门连通的星区方可建交。');
+      expect(boardZhHtml).not.toContain('Players must control adjacent or connected sectors');
+
+      const discModalZhHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(DiscoveryChoiceModal, {
+            discovery: ancientTechDisc,
+            player: p1,
+            techSupply: game.techSupply,
+            sectors: game.sectors,
+            onChoice: () => {},
+          })
+        )
+      );
+      expect(discModalZhHtml).toContain('远古科技');
+      expect(discModalZhHtml).toContain('免费拿取科技供应盘中印刷费用最低的常规科技板块');
+
+      expect(getPartTooltip(SHIP_PARTS.shift_port!, 'zh')).toContain('转换接口');
+      const techTooltipZhHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(TechHoverTooltip, {
+            tech: ALL_TECH_CATALOG[0]!,
+          })
+        )
+      );
+      expect(techTooltipZhHtml).toContain('基础费用：');
+      expect(techTooltipZhHtml).not.toContain('Base Cost:');
+
+      const headerZhHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(Header, {
+            state: game,
+            currentSeat: 0,
+            selectedViewIndex: 0,
+            initialDrawerOpen: true,
+            onSelectActiveViewPlayer: () => {},
+            onNewGame: () => {},
+          })
+        )
+      );
+      expect(headerZhHtml).toContain('行动阶段');
+      expect(headerZhHtml).not.toContain('ACTION PHASE');
+      expect(headerZhHtml).toContain('当前席位：');
+      expect(headerZhHtml).not.toContain('Current Seat:');
+
+      const adminZhHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(UserLoginModal, {
+            currentUser: { id: 'admin_1', name: 'admin', username: 'admin', role: 'admin' },
+            onUserChanged: () => {},
+            onClose: () => {},
+            defaultTab: 'admin',
+          })
+        )
+      );
+      expect(adminZhHtml).toContain('管理员权限已激活');
+      expect(adminZhHtml).not.toContain('Administrator Access Active');
+
+      // 3. Verify newly added Chronicle translator rules
+      expect(translateChronicleMessage('Orion Hegemony enabled Combat Auto-Resolve.', 'zh')).toBe(
+        'Orion Hegemony 已开启战斗自动结算。'
+      );
+      expect(translateChronicleMessage('All commanders have passed! Proceeding to Combat Phase.', 'zh')).toBe(
+        '所有指挥官均已连续跳过！进入战斗阶段。'
+      );
+      expect(
+        translateChronicleMessage(
+          '🛠️ Dread Nought (+1 UPG): Jotunn installed Plasma Cannon on DREADNOUGHT (replaced Ion Cannon).',
+          'zh'
+        )
+      ).toContain('无畏雄心（+1 升级）');
+      expect(
+        translateChronicleMessage(
+          '✨ Midas Touch (Legion of Midas): spent 4 Gold for +1 EXPLORE activation.',
+          'zh'
+        )
+      ).toContain('点金手');
+    });
   });
 });
 

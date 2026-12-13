@@ -35,6 +35,7 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import {
   translateFactionName,
   translateNeutralBlueprintTitle,
+  translatePartName,
   translateShipType,
 } from '../../i18n/catalogTranslations';
 
@@ -1514,11 +1515,11 @@ export const CombatModal: React.FC<CombatModalProps> = ({
                                       }`}
                                       title={
                                         isAllowed
-                                          ? getPartTooltip(part)
-                                          : `${part.name}: ${candStats.errors.join(' ') || l('Cannot install on selected slot', '无法安装至当前格位')}`
+                                          ? `${translatePartName(part.id, part.name, language)}`
+                                          : `${translatePartName(part.id, part.name, language)}: ${candStats.errors.join(' ') || l('Cannot install on selected slot', '无法安装至当前格位')}`
                                       }
                                     >
-                                      <span className="sr-only">{part.name}</span>
+                                      <span className="sr-only">{translatePartName(part.id, part.name, language)}</span>
                                       <ShipPartSlotGraphic part={part} size="md" className="w-full h-full" />
                                     </button>
                                   );

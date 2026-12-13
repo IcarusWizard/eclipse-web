@@ -4,6 +4,14 @@ import { Technology } from '../../engine/types/tech';
 import { ShipPart } from '../../engine/types/blueprints';
 import { SHIP_PARTS } from '../../engine/rules/partData';
 import { ECLIPSE_COLOR_PALETTE } from '../../engine/rules/setup';
+import { useLanguage, AppLanguage } from '../../i18n/LanguageContext';
+import {
+  translatePartCategory,
+  translatePartName,
+  translateTechCategory,
+  translateTechDesc,
+  translateTechName,
+} from '../../i18n/catalogTranslations';
 
 // ============================================================================
 // 1. STARBURST HIT PIP (Official Eclipse 8-pointed starburst explosion)
@@ -1762,6 +1770,7 @@ export const ShipPartTileIconography: React.FC<{
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }> = ({ part, compact = false, size, className = '' }) => {
+  const { language } = useLanguage();
   const effectiveSize: 'sm' | 'md' | 'lg' = size || (compact ? 'sm' : 'md');
   const sizeDims =
     effectiveSize === 'sm'
@@ -1772,7 +1781,7 @@ export const ShipPartTileIconography: React.FC<{
 
   return (
     <div
-      title={getPartTooltip(part)}
+      title={getPartTooltip(part, language)}
       className={`relative aspect-square ${sizeDims} mx-auto rounded-xl bg-gradient-to-b from-slate-800/90 via-slate-900 to-slate-950 border border-slate-700/90 overflow-hidden shadow-md shadow-black/60 select-none ${className}`}
     >
       {/* Subtle Horizontal Scanline Texture matching physical tiles */}
@@ -1954,13 +1963,14 @@ export const ShipPartSlotGraphic: React.FC<{
   showInitiative?: boolean;
   className?: string;
 }> = ({ part, size = 'sm', showInitiative = true, className = '' }) => {
+  const { language } = useLanguage();
   const isReactor =
     part.category === 'reactor' ||
     (part.powerProduced > 0 && part.category !== 'drive' && part.category !== 'shield');
 
   return (
     <div
-      title={getPartTooltip(part)}
+      title={getPartTooltip(part, language)}
       className={`relative w-full h-full flex items-center justify-center overflow-hidden select-none ${className}`}
     >
       {/* Top Left: Initiative Badge for ship parts granting Initiative */}
@@ -2081,42 +2091,60 @@ export const ShipPartSlotGraphic: React.FC<{
 // ============================================================================
 // 18. PART TOOLTIP FORMATTER
 // ============================================================================
-export const getPartTooltip = (p: ShipPart): string => {
-  const lines: string[] = [`${p.name} (${p.category.toUpperCase()})`];
-  if (p.powerProduced > 0) lines.push(`⚡ Power Produced: +${p.powerProduced}`);
-  if (p.powerConsumed > 0) lines.push(`⚡ Power Consumed: -${p.powerConsumed}`);
+export const getPartTooltip = (p: ShipPart, language: AppLanguage = 'en'): string => {
+  const isZh = language === 'zh';
+  const partName = translatePartName(p.id, p.name, language);
+  const partCat = translatePartCategory(p.category, language);
+  const lines: string[] = [`${partName} (${partCat})`];
+  if (p.powerProduced > 0) {
+    lines.push(isZh ? `⚡ 产能: +${p.powerProduced}` : `⚡ Power Produced: +${p.powerProduced}`);
+  }
+  if (p.powerConsumed > 0) {
+    lines.push(isZh ? `⚡ 耗能: -${p.powerConsumed}` : `⚡ Power Consumed: -${p.powerConsumed}`);
+  }
   if (p.dice && p.dice.length > 0) {
+    const colorZh: Record<string, string> = { yellow: '黄骰', orange: '橙骰', blue: '蓝骰', red: '红骰', purple: '紫骰' };
     lines.push(
-      `🎲 Weapons: ` +
+      (isZh ? '🎲 武器: ' : '🎲 Weapons: ') +
         p.dice
           .map((d) =>
-            d.color === 'purple'
+            isZh
+              ? d.color === 'purple'
+                ? `${d.count} 紫骰（裂隙）`
+                : `${d.count} ${colorZh[d.color] || d.color}（每命中 ${d.damagePerHit} 伤）`
+              : d.color === 'purple'
               ? `${d.count} Purple (Rift)`
               : `${d.count} ${d.color.toUpperCase()} (${d.damagePerHit} DMG/hit)`
           )
-          .join(', ')
+          .join(isZh ? '、' : ', ')
     );
   }
-  if (p.driveSpeed) lines.push(`🚀 Drive Speed: ${p.driveSpeed}`);
+  if (p.driveSpeed) lines.push(isZh ? `🚀 航速: ${p.driveSpeed}` : `🚀 Drive Speed: ${p.driveSpeed}`);
   if (p.initiativeBonus !== 0) {
-    lines.push(`Initiative: ${p.initiativeBonus > 0 ? `+${p.initiativeBonus}` : p.initiativeBonus}`);
+    lines.push(`${isZh ? '先攻' : 'Initiative'}: ${p.initiativeBonus > 0 ? `+${p.initiativeBonus}` : p.initiativeBonus}`);
   }
-  if (p.computerBonus > 0) lines.push(`🎯 Computer: +${p.computerBonus}`);
-  if (p.shieldBonus > 0) lines.push(`🛡️ Shield: -${p.shieldBonus}`);
-  if (p.hullBonus > 0) lines.push(`❤️ Hull: +${p.hullBonus} HP`);
+  if (p.computerBonus > 0) lines.push(isZh ? `🎯 命中: +${p.computerBonus}` : `🎯 Computer: +${p.computerBonus}`);
+  if (p.shieldBonus > 0) lines.push(isZh ? `🛡️ 护盾: -${p.shieldBonus}` : `🛡️ Shield: -${p.shieldBonus}`);
+  if (p.hullBonus > 0) lines.push(isZh ? `❤️ 船体: +${p.hullBonus} HP` : `❤️ Hull: +${p.hullBonus} HP`);
   if (p.isJumpDrive) {
     lines.push(
-      `✨ Special: Jump Traverse (Non-standard component) - Once per Move activation, this ship may move to any adjacent sector regardless of wormhole connections (even if there are no connecting wormholes between the sectors, or across sectors with closed borders). Requires 2 Power consumed to equip.`
+      isZh
+        ? '✨ 特殊效果：跳跃穿行（非标准配件）- 每次移动激活期间，该舰可无视虫洞连接跳至任意相邻星区（包括无虫洞边界与封锁线）。装备需消耗 2 能量。'
+        : `✨ Special: Jump Traverse (Non-standard component) - Once per Move activation, this ship may move to any adjacent sector regardless of wormhole connections (even if there are no connecting wormholes between the sectors, or across sectors with closed borders). Requires 2 Power consumed to equip.`
     );
   }
   if (p.id === 'morph_shield' || p.morphShield) {
     lines.push(
-      `✨ Special: Morph Regeneration (Non-standard component) - In addition to -${p.shieldBonus} Shield reducing enemy hit rolls, this ship automatically removes 1 damage cube at the end of each Engagement Round in battle (surviving ships heal 1 HP per round during active combat).`
+      isZh
+        ? `✨ 特殊效果：变形再生（非标准配件）- 除了提供 -${p.shieldBonus} 护盾降低敌方命中外，每轮常规交战结束时自动移除 1 枚伤害方块（战斗中存活时每轮回复 1 HP）。`
+        : `✨ Special: Morph Regeneration (Non-standard component) - In addition to -${p.shieldBonus} Shield reducing enemy hit rolls, this ship automatically removes 1 damage cube at the end of each Engagement Round in battle (surviving ships heal 1 HP per round during active combat).`
     );
   }
   if (p.id === 'regenerative_hull' || p.regenerativeHull) {
     lines.push(
-      `✨ Special: Regenerative Hull (Vorlons) - Provides +1 Hull and automatically removes 1 damage cube at the end of each Engagement Round except when fighting Ancients (works against Guardians, GCDS, and other players).`
+      isZh
+        ? '✨ 特殊效果：再生装甲（沃隆人）- 提供 +1 船体，除对抗远古舰外每轮交战结束自动回复 1 点损伤（对守护者、GCDS 与其他玩家均有效）。'
+        : `✨ Special: Regenerative Hull (Vorlons) - Provides +1 Hull and automatically removes 1 damage cube at the end of each Engagement Round except when fighting Ancients (works against Guardians, GCDS, and other players).`
     );
   }
   return lines.join('\n');
@@ -2139,6 +2167,11 @@ export const TechHoverTooltip: React.FC<TechHoverTooltipProps> = ({
   verticalPlacement = 'bottom-[calc(100%+8px)]',
   className = '',
 }) => {
+  const { language, l } = useLanguage();
+  const techName = translateTechName(tech.id, tech.name, language);
+  const techCat = translateTechCategory(tech.category, language);
+  const techDesc = translateTechDesc(tech.id, tech.description, language);
+
   return (
     <div
       role="tooltip"
@@ -2146,21 +2179,21 @@ export const TechHoverTooltip: React.FC<TechHoverTooltipProps> = ({
       className={`hidden group-hover:block absolute ${horizontalPlacement} ${verticalPlacement} z-50 w-72 max-w-[calc(100vw-2rem)] p-3 bg-slate-950 border-2 border-amber-500/90 rounded-xl shadow-2xl shadow-black text-xs text-slate-100 pointer-events-none animate-in fade-in zoom-in-95 duration-150 text-left select-none ${className}`}
     >
       <div className="flex items-center justify-between pb-1.5 border-b border-slate-800 mb-1.5">
-        <span className="font-bold text-amber-300 text-sm font-display">{tech.name}</span>
+        <span className="font-bold text-amber-300 text-sm font-display">{techName}</span>
         <span className="text-[10px] text-cyan-300 font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700">
-          {tech.category}
+          {techCat}
         </span>
       </div>
       <p className="text-slate-200 text-xs leading-relaxed mb-2 font-normal">
-        {tech.description}
+        {techDesc}
       </p>
       <div className="pt-1.5 border-t border-slate-800 flex items-center justify-between text-[10px] text-slate-400 font-mono">
         <span className="flex items-center gap-1">
-          Base Cost: {tech.baseCost}
+          {l('Base Cost:', '基础费用：')} {tech.baseCost}
           <FlaskConical className="w-3 h-3 text-pink-400 inline" />
         </span>
         <span className="flex items-center gap-1">
-          Min Cost: {tech.minCost}
+          {l('Min Cost:', '最低费用：')} {tech.minCost}
           <FlaskConical className="w-3 h-3 text-pink-400 inline" />
         </span>
         {tech.victoryPoints ? (

@@ -25,49 +25,12 @@ import {
   Orbit,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { translateMinorSpeciesName, translateResourceType } from '../../i18n/catalogTranslations';
-
-const MINOR_SPECIES_ZH: Record<
-  MinorSpeciesId,
-  { vpDescription: string; abilityDescription: string }
-> = {
-  minor_species_reputation_vp: {
-    vpDescription: '终局时你声望轨上每有 1 枚声望板块获得 1 VP',
-    abilityDescription: '游戏结束时，你声望轨上的每枚声望板块记 1 点胜利分。',
-  },
-  minor_species_ambassador_vp: {
-    vpDescription: '终局时每有 1 枚大使板块（含本板块）获得 1 VP',
-    abilityDescription: '游戏结束时，每枚大使板块（包括本板块自身）记 1 点胜利分。',
-  },
-  minor_species_flat_vp: {
-    vpDescription: '终局获得 3 VP',
-    abilityDescription: '游戏结束时提供 3 点胜利分。',
-  },
-  minor_species_population_cube: {
-    vpDescription: '终局获得 1 VP',
-    abilityDescription: '立即从你任选的一条人口轨上拿取 1 枚人口方块放置于此板块。终局记 1 VP。',
-  },
-  minor_species_cruiser_discount: {
-    vpDescription: '终局获得 1 VP',
-    abilityDescription: '建造巡洋舰时费用 -1 材料。终局记 1 VP。',
-  },
-  minor_species_dreadnought_discount: {
-    vpDescription: '终局获得 1 VP',
-    abilityDescription: '建造无畏舰时费用 -2 材料。终局记 1 VP。',
-  },
-  minor_species_orbital_discount: {
-    vpDescription: '终局获得 1 VP',
-    abilityDescription: '建造轨道站时费用 -1 材料。终局记 1 VP。',
-  },
-  minor_species_monolith_discount: {
-    vpDescription: '终局获得 1 VP',
-    abilityDescription: '建造纪念碑时费用 -2 材料。终局记 1 VP。',
-  },
-  minor_species_tech_discount: {
-    vpDescription: '终局获得 1 VP',
-    abilityDescription: '研发科技时费用 -1 科研（仍需满足该科技的最低科研费用）。终局记 1 VP。',
-  },
-};
+import {
+  translateMinorSpeciesAbility,
+  translateMinorSpeciesName,
+  translateMinorSpeciesVpDesc,
+  translateResourceType,
+} from '../../i18n/catalogTranslations';
 
 export interface MinorSpeciesModalProps {
   state: GameState;
@@ -233,7 +196,6 @@ export const MinorSpeciesModal: React.FC<MinorSpeciesModalProps> = ({
                 const hasSlots = availableSlots > 0;
                 const alreadyHas = playerHasMinorSpecies(activePlayer, tile.id);
                 const canAlly = !readOnly && isCurrentTurn && canAfford && hasSlots && !alreadyHas;
-                const zhTile = MINOR_SPECIES_ZH[tile.id];
 
                 return (
                   <div
@@ -255,14 +217,14 @@ export const MinorSpeciesModal: React.FC<MinorSpeciesModalProps> = ({
                           </h4>
                           <span className="text-[11px] font-semibold text-indigo-400 flex items-center gap-1 mt-0.5">
                             <Trophy className="w-3 h-3" />
-                            {language === 'zh' && zhTile ? zhTile.vpDescription : tile.vpDescription}
+                            {translateMinorSpeciesVpDesc(tile.id, tile.vpDescription, language)}
                           </span>
                         </div>
                       </div>
                     </div>
 
                     <p className="text-xs text-slate-300 leading-relaxed bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
-                      {language === 'zh' && zhTile ? zhTile.abilityDescription : tile.abilityDescription}
+                      {translateMinorSpeciesAbility(tile.id, tile.abilityDescription, language)}
                     </p>
 
                     {/* Population Track selection for Population Cube tile */}
@@ -356,7 +318,6 @@ export const MinorSpeciesModal: React.FC<MinorSpeciesModalProps> = ({
                   .map((id) => {
                     const tile = ALL_MINOR_SPECIES_TILES.find((m) => m.id === id);
                     if (!tile) return null;
-                    const zhTile = MINOR_SPECIES_ZH[tile.id];
                     return (
                       <div
                         key={`${p.id}_${id}`}
@@ -369,7 +330,7 @@ export const MinorSpeciesModal: React.FC<MinorSpeciesModalProps> = ({
                               {translateMinorSpeciesName(tile.id, tile.name, language)}
                             </div>
                             <div className="text-[10px] text-slate-400">
-                              {language === 'zh' && zhTile ? zhTile.vpDescription : tile.vpDescription}
+                              {translateMinorSpeciesVpDesc(tile.id, tile.vpDescription, language)}
                             </div>
                           </div>
                         </div>

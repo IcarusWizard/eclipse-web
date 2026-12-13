@@ -322,8 +322,9 @@ export const Header: React.FC<HeaderProps> = ({
               const passIdx = state.passedPlayerIds?.indexOf(p.id) ?? -1;
               const nextTile = passIdx !== -1 ? passIdx + 1 : null;
               const seatOccupant = (state.members || []).find((m) => m.seat === idx);
+              const occupantName = seatOccupant ? (seatOccupant.username || seatOccupant.name) : '';
               const occupantTag = seatOccupant
-                ? ` [Commander: ${seatOccupant.username || seatOccupant.name}]`
+                ? l(` [Commander: ${occupantName}]`, ` [指挥官：${occupantName}]`)
                 : '';
               const isSeatOnline = isPlayerSeatOnline({
                 isLocalGame: state.isLocalGame,
@@ -332,18 +333,33 @@ export const Header: React.FC<HeaderProps> = ({
                 currentUserId: currentUser?.id,
                 onlineByUserId,
               });
-              const presenceTag = state.isLocalGame || p.isBot ? '' : (isSeatOnline ? ' • Online' : ' • Offline');
+              const presenceTag =
+                state.isLocalGame || p.isBot
+                  ? ''
+                  : isSeatOnline
+                  ? l(' • Online', ' • 在线')
+                  : l(' • Offline', ' • 离线');
               const displayName = getPlayerDisplayName(p);
               const isPassed = Boolean(p.hasPassed || passIdx !== -1);
               const isNextStartPlayer = Boolean(
                 p.isFirstPasser || (state as any).firstPlayerPassedThisRound === p.id || passIdx === 0
               );
               const isTraitor = state.traitorPlayerId === p.id;
-              const traitorTag = isTraitor ? ' [TRAITOR]' : '';
-              const passedTag = isPassed ? (isNextStartPlayer ? ' [PASSED 1st • NEXT START]' : ' [PASSED]') : '';
+              const traitorTag = isTraitor ? l(' [TRAITOR]', ' [背叛者]') : '';
+              const passedTag = isPassed
+                ? isNextStartPlayer
+                  ? l(' [PASSED 1st • NEXT START]', ' [首位跳过 • 下轮先手]')
+                  : l(' [PASSED]', ' [已跳过]')
+                : '';
               const titleText = isSecretRep
-                ? `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag} (${repSummary.knownTotalVP} + ${repSummary.repTileCount}? VP • Range: ${repSummary.minTotalVP}–${repSummary.maxTotalVP} VP from ${repSummary.repTileCount} secret reputation ${repSummary.repTileCount === 1 ? 'tile' : 'tiles'})${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`
-                : `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag} (${b?.total ?? 0} VP)${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`;
+                ? l(
+                    `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag} (${repSummary.knownTotalVP} + ${repSummary.repTileCount}? VP • Range: ${repSummary.minTotalVP}–${repSummary.maxTotalVP} VP from ${repSummary.repTileCount} secret reputation ${repSummary.repTileCount === 1 ? 'tile' : 'tiles'})${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`,
+                    `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag}（${repSummary.knownTotalVP} + ${repSummary.repTileCount}? VP • 区间：${repSummary.minTotalVP}–${repSummary.maxTotalVP} VP，含 ${repSummary.repTileCount} 枚暗置声望板块）${nextTile ? ` [下轮顺位 #${nextTile}]` : ''}`
+                  )
+                : l(
+                    `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag} (${b?.total ?? 0} VP)${nextTile ? ` [Next Round Tile #${nextTile}]` : ''}`,
+                    `${displayName}${occupantTag}${traitorTag}${passedTag}${presenceTag}（${b?.total ?? 0} VP）${nextTile ? ` [下轮顺位 #${nextTile}]` : ''}`
+                  );
 
               return (
                 <button
@@ -548,7 +564,7 @@ export const Header: React.FC<HeaderProps> = ({
                         }}
                         className="text-[11px] font-bold text-cyan-400 hover:text-cyan-300 underline cursor-pointer"
                       >
-                        Switch
+                        {l('Switch', '切换')}
                       </button>
                     </div>
 
@@ -556,7 +572,7 @@ export const Header: React.FC<HeaderProps> = ({
                     <div className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-1.5 text-slate-400">
                         <User className="w-3.5 h-3.5 text-cyan-400" />
-                        <span>Current Seat:</span>
+                        <span>{l('Current Seat:', '当前席位：')}</span>
                       </div>
                       {(() => {
                         const isGameRunning = Boolean(

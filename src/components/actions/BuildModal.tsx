@@ -936,7 +936,11 @@ export const BuildModal: React.FC<BuildModalProps> = ({
                                 : 'bg-slate-900 border-indigo-900/60 hover:border-indigo-500 text-indigo-200'
                             }`}
                           >
-                            <span className="uppercase">{cand.shipType.slice(0, 3)} → {cand.targetType.slice(0, 3)}</span>
+                            {language === 'zh' ? (
+                              <span>{translateShipType(cand.shipType, language)} → {translateShipType(cand.targetType, language)}</span>
+                            ) : (
+                              <span className="uppercase">{cand.shipType.slice(0, 3)} → {cand.targetType.slice(0, 3)}</span>
+                            )}
                             <span className="text-slate-400 font-mono">
                               @{l(`Sec ${cand.sectorNumber}`, `星区${cand.sectorNumber}`)}
                             </span>

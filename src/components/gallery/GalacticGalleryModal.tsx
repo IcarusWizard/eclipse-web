@@ -69,6 +69,8 @@ import {
 } from 'lucide-react';
 import { useLanguage, AppLanguage } from '../../i18n/LanguageContext';
 import {
+  translateDiscoveryDesc,
+  translateDiscoveryName,
   translateTechName,
   translateTechDesc,
   translateTechCategory,
@@ -77,6 +79,9 @@ import {
   translateFactionTrait,
   translateExpansionName,
   translateMinorSpeciesName,
+  translateMinorSpeciesVpDesc,
+  translateMinorSpeciesAbility,
+  translateNeutralBlueprintSummary,
   translateNeutralBlueprintTitle,
   translateResourceType,
   translateShipType,
@@ -522,11 +527,15 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
         discoveryCategory === 'all' ||
         (discoveryCategory === 'expansion' ? Boolean(exp) : discoveryCategory === cat);
       const q = searchQuery.toLowerCase().trim();
+      const zhName = translateDiscoveryName(tile.id, tile.name, 'zh').toLowerCase();
+      const zhDesc = translateDiscoveryDesc(tile.id, tile.description, 'zh', tile.name).toLowerCase();
       const matchesSearch =
         !q ||
         tile.name.toLowerCase().includes(q) ||
         tile.description.toLowerCase().includes(q) ||
-        (exp && (exp.name.toLowerCase().includes(q) || 'expansion'.includes(q)));
+        zhName.includes(q) ||
+        zhDesc.includes(q) ||
+        (exp && (exp.name.toLowerCase().includes(q) || translateExpansionName(exp.id, exp.name, 'zh').toLowerCase().includes(q) || 'expansion'.includes(q)));
       return matchesCat && matchesSearch;
     });
   }, [groupedDiscoveries, discoveryCategory, searchQuery]);
@@ -1801,7 +1810,7 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
                         <div className="flex items-start justify-between gap-2 mb-2">
                           <h4 className="text-sm font-bold text-slate-100 flex items-center gap-1.5">
                             <Award className={`w-4 h-4 shrink-0 ${exp ? 'text-purple-400' : 'text-cyan-400'}`} />
-                            <span>{tile.name}</span>
+                            <span>{translateDiscoveryName(tile.id, tile.name, language)}</span>
                           </h4>
                           <div className="flex flex-col items-end gap-1 shrink-0">
                             {exp && (
@@ -1820,7 +1829,7 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
                         </div>
 
                       <p className="text-xs text-slate-300 leading-relaxed mb-3">
-                        {tile.description}
+                        {translateDiscoveryDesc(tile.id, tile.description, language, tile.name)}
                       </p>
                     </div>
 
@@ -2105,7 +2114,7 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
                                   {localizedBpName}
                                 </div>
                                 <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                                  {bp.summary}
+                                  {translateNeutralBlueprintSummary(bp, language)}
                                 </div>
                               </div>
                               <span
@@ -2188,10 +2197,18 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
                           </span>
                         </div>
                         <div className="text-[11px] font-semibold text-indigo-400 mb-2">
-                          {language === 'zh' && zhDetails ? zhDetails.vp : tile.vpDescription}
+                          {translateMinorSpeciesVpDesc(
+                            tile.id,
+                            zhDetails ? tile.vpDescription : tile.vpDescription,
+                            language
+                          )}
                         </div>
                         <p className="text-[11px] text-slate-300 leading-relaxed bg-slate-950/60 p-2.5 rounded-lg border border-slate-800/60">
-                          {language === 'zh' && zhDetails ? zhDetails.ability : tile.abilityDescription}
+                          {translateMinorSpeciesAbility(
+                            tile.id,
+                            zhDetails ? tile.abilityDescription : tile.abilityDescription,
+                            language
+                          )}
                         </p>
                       </div>
                       <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500 font-mono">
