@@ -42306,12 +42306,17 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         )
       ).replace(/<!-- -->/g, '');
 
-      // 1. Mini-disc track & mini-income track exist above economic cards and show next-step deltas (+1, +3, +5) + markers
+      // 1. Mini-disc track & mini-income track exist above economic cards and show next-step cost deltas (-1, -3, -5) + markers
+      const discTrack = html.slice(
+        html.indexOf('data-testid="playerboard-mini-disc-track"'),
+        html.indexOf('data-testid="playerboard-mini-income-track"')
+      );
       expect(html).toContain('data-testid="playerboard-mini-disc-track"');
       expect(html).toContain('data-testid="playerboard-mini-income-track"');
-      expect(html).toContain('+1');
-      expect(html).toContain('+3');
-      expect(html).toContain('+5');
+      expect(discTrack).toContain('>-1<');
+      expect(discTrack).toContain('>-3<');
+      expect(discTrack).toContain('>-5<');
+      expect(discTrack).not.toContain('>+1<');
       expect(html).toContain('data-testid="mini-income-marker-money"');
       expect(html).toContain('data-testid="mini-income-marker-science"');
       expect(html).toContain('data-testid="mini-income-marker-material"');

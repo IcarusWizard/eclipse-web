@@ -517,14 +517,15 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                 const stepFromDiscEdge = discsOnTrack - slotIndex; // 1, 2, 3 for next covered discs
                 const isNextStepHint = isCovered && stepFromDiscEdge >= 1 && stepFromDiscEdge <= 3;
                 const stepDelta = Math.max(0, upkeepAtSlot - currentUpkeep);
+                const stepCostLabel = stepDelta > 0 ? `-${stepDelta}` : '0';
 
                 return (
                   <div
                     key={`mini_disc_${slotIndex}`}
                     className="flex flex-col items-center min-w-0"
                     title={l(
-                      `Upkeep ${upkeepAtSlot}${isCovered ? ` (+${stepDelta} after ${stepFromDiscEdge} act)` : isCurrentUpkeepSlot ? ' (Current Upkeep)' : ''}`,
-                      `维护费 ${upkeepAtSlot}${isCovered ? `（再行动 ${stepFromDiscEdge} 次后 +${stepDelta}）` : isCurrentUpkeepSlot ? '（当前维护费）' : ''}`
+                      `Upkeep ${upkeepAtSlot}${isCovered ? ` (${stepCostLabel} after ${stepFromDiscEdge} act)` : isCurrentUpkeepSlot ? ' (Current Upkeep)' : ''}`,
+                      `维护费 ${upkeepAtSlot}${isCovered ? `（再行动 ${stepFromDiscEdge} 次后 ${stepCostLabel}）` : isCurrentUpkeepSlot ? '（当前维护费）' : ''}`
                     )}
                   >
                     <div
@@ -542,10 +543,10 @@ export const PlayerBoard: React.FC<PlayerBoardProps> = ({
                       {isNextStepHint && (
                         <span
                           className={`text-[7.5px] font-mono leading-none font-bold ${
-                            stepDelta > 0 ? 'text-amber-300' : 'text-slate-500'
+                            stepDelta > 0 ? 'text-rose-400' : 'text-slate-500'
                           }`}
                         >
-                          +{stepDelta}
+                          {stepCostLabel}
                         </span>
                       )}
                     </div>
