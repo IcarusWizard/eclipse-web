@@ -62,7 +62,7 @@ export interface HexMapMoveMode {
     driveSpeed?: number;
     targetSubsector?: 1 | 2 | 3;
   }[];
-  onSelectShipSector: (sectorId: string) => void;
+  onSelectShipSector: (sectorId: string, subsector?: 1 | 2 | 3) => void;
   onSelectDestinationSector: (sectorId: string, targetSubsector?: 1 | 2 | 3) => void;
   onRemovePlannedMove?: (index: number) => void;
 }
@@ -70,7 +70,8 @@ export interface HexMapMoveMode {
 interface HexGalaxyMapProps {
   state: GameState;
   selectedSectorId: string | null;
-  onSelectSector: (sector: SectorTile) => void;
+  selectedSubsector?: 1 | 2 | 3 | null;
+  onSelectSector: (sector: SectorTile, subsector?: 1 | 2 | 3) => void;
   onExploreTarget?: (fromCoord: HexCoord, targetCoord: HexCoord) => void;
   isExploreMode?: boolean;
   onColonizePlanet?: (
@@ -118,6 +119,29 @@ export function getPlanetSlotOffset(pIdx: number, totalPlanets: number): { offse
   const offsetX = (col - (countInRow - 1) / 2) * spacingX;
   const offsetY = isRow0 ? -10 : 11;
   return { offsetX, offsetY };
+}
+
+export function getNebulaShipSubsector(ship: SectorShip): 1 | 2 | 3 {
+  if (ship.subsector === 2) return 2;
+  if (ship.subsector === 3) return 3;
+  if (ship.ownerId === 'ancient') return 3;
+  return 1;
+}
+
+function getNebulaWedgeAnchor(
+  hexCenter: { x: number; y: number },
+  subsector: 1 | 2 | 3,
+  rotation: number = 0
+): { cx: number; cy: number; isUpper: boolean } {
+  const raw = getSubsectorCenterPixel(hexCenter, subsector, rotation);
+  const isUpper = raw.y < hexCenter.y - 16;
+  return {
+    cx: raw.x,
+    cy: isUpper
+      ? Math.max(raw.y, hexCenter.y - 24)
+      : Math.min(raw.y, hexCenter.y + 22),
+    isUpper,
+  };
 }
 
 // Deterministic pseudorandom generator for authentic starfield
@@ -174,6 +198,7 @@ const SPIRAL_ARMS = [
 export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
   state,
   selectedSectorId,
+  selectedSubsector = null,
   onSelectSector,
   onExploreTarget,
   isExploreMode = false,
@@ -1073,7 +1098,7 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
               ? '4.5'
               : isActionHighlight
               ? '3.5'
-              : isSelected
+              : isSelected && !(sector.isNebula && selectedSubsector)
               ? '3'
               : isStagedAbandon
               ? '3'
@@ -1101,9 +1126,11 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                 hexStroke = '#10b981';
                 hexStrokeWidth = '3.2';
               } else if (isMoveOrigin) {
-                hexFill = 'rgba(6, 182, 212, 0.22)';
-                hexStroke = '#06b6d4';
-                hexStrokeWidth = '3.5';
+                if (!sector.isNebula) {
+                  hexFill = 'rgba(6, 182, 212, 0.22)';
+                  hexStroke = '#06b6d4';
+                  hexStrokeWidth = '3.5';
+                }
               } else if (hasMoveableShips) {
                 hexStroke = '#38bdf8';
                 hexStrokeWidth = '2.5';
@@ -1858,77 +1885,191 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                 {sector.isNebula && (() => {
                   const sub1HasDisc = sector.subsectors ? Boolean(sector.subsectors[0]?.discoveryTile) : true;
                   const sub2HasDisc = sector.subsectors ? Boolean(sector.subsectors[1]?.discoveryTile) : true;
-                  const sub3HasAncient = sector.ships.some((s) => s.ownerId === 'ancient' && (s.subsector === 3 || !s.subsector));
-                  const rotDeg = ((sector.rotation || 0) * 60);
-                  const sub1Ships = sector.ships.filter((s) => (s.subsector || 1) === 1);
-                  const sub2Ships = sector.ships.filter((s) => s.subsector === 2);
-                  const sub3Ships = sector.ships.filter((s) => s.subsector === 3);
+                  const sub3HasAncient = sector.ships.some((s) => s.ownerId === 'ancient' && getNebulaShipSubsector(s) === 3);
+                  const rot = sector.rotation || 0;
+                  const rotDeg = rot * 60;
+                  const wr = HEX_RADIUS - 3;
                   const curSub = isMoveOrigin && moveMode ? (moveMode.currentSimSubsector ?? 1) : null;
+                  const activeSelectedSub = isSelected && selectedSubsector ? selectedSubsector : null;
+                  const subConfigs: {
+                    sub: 1 | 2 | 3;
+                    polygon: string;
+                    hasDisc: boolean;
+                    hasAncient: boolean;
+                  }[] = [
+                    {
+                      sub: 1,
+                      polygon: `0,0 ${(-wr * 0.866).toFixed(2)},${(-wr * 0.5).toFixed(2)} 0,${(-wr).toFixed(2)} ${(wr * 0.866).toFixed(2)},${(-wr * 0.5).toFixed(2)}`,
+                      hasDisc: sub1HasDisc,
+                      hasAncient: false,
+                    },
+                    {
+                      sub: 2,
+                      polygon: `0,0 0,${wr.toFixed(2)} ${(-wr * 0.866).toFixed(2)},${(wr * 0.5).toFixed(2)} ${(-wr * 0.866).toFixed(2)},${(-wr * 0.5).toFixed(2)}`,
+                      hasDisc: sub2HasDisc,
+                      hasAncient: false,
+                    },
+                    {
+                      sub: 3,
+                      polygon: `0,0 ${(wr * 0.866).toFixed(2)},${(-wr * 0.5).toFixed(2)} ${(wr * 0.866).toFixed(2)},${(wr * 0.5).toFixed(2)} 0,${wr.toFixed(2)}`,
+                      hasDisc: false,
+                      hasAncient: sub3HasAncient,
+                    },
+                  ];
+                  const handleWedgeClick = (e: React.MouseEvent, sub: 1 | 2 | 3) => {
+                    e.stopPropagation();
+                    if (blackHoleReturnMode && blackHoleReturnMode.legalSectorIds.includes(sector.id)) {
+                      blackHoleReturnMode.onSelectSector?.(sector.id);
+                      onSelectSector(sector, sub);
+                      return;
+                    }
+                    if (buildMode && isBuildEligible) {
+                      buildMode.onSelectSector(sector.id);
+                      return;
+                    }
+                    if (moveMode) {
+                      if (curSub && curSub !== sub) {
+                        moveMode.onSelectDestinationSector(sector.id, sub);
+                        return;
+                      }
+                      if (isMoveConnectedDest) {
+                        moveMode.onSelectDestinationSector(sector.id, sub);
+                        return;
+                      }
+                      if (hasMoveableShips) {
+                        moveMode.onSelectShipSector(sector.id, sub);
+                        return;
+                      }
+                    }
+                    onSelectSector(sector, sub);
+                  };
                   return (
-                    <g transform={`translate(${x}, ${y}) rotate(${rotDeg})`} className="pointer-events-none">
-                      <line x1="0" y1="0" x2={HEX_RADIUS * 0.866} y2={-HEX_RADIUS * 0.5} stroke="#10b981" strokeWidth="1" strokeDasharray="3 2" opacity="0.6" />
-                      <line x1="0" y1="0" x2="0" y2={HEX_RADIUS * 0.9} stroke="#10b981" strokeWidth="1" strokeDasharray="3 2" opacity="0.6" />
-                      <line x1="0" y1="0" x2={-HEX_RADIUS * 0.866} y2={-HEX_RADIUS * 0.5} stroke="#10b981" strokeWidth="1" strokeDasharray="3 2" opacity="0.6" />
-                      <g
-                        transform={`translate(0, -28) rotate(${-rotDeg})`}
-                        className={curSub && curSub !== 1 ? "pointer-events-auto cursor-pointer group" : "pointer-events-none"}
-                        onClick={curSub && curSub !== 1 ? (e) => { e.stopPropagation(); moveMode?.onSelectDestinationSector(sector.id, 1); } : undefined}
-                      >
-                        <rect
-                          x="-21"
-                          y="-6"
-                          width="42"
-                          height="12"
-                          rx="3"
-                          fill={curSub === 1 ? "#065f46" : "rgba(6, 78, 59, 0.9)"}
-                          stroke={curSub && curSub !== 1 ? "#34d399" : "#10b981"}
-                          strokeWidth={curSub === 1 ? "1.5" : "0.8"}
-                          strokeDasharray={curSub && curSub !== 1 ? "2 1" : "none"}
-                        />
-                        <text x="0" y="2.5" textAnchor="middle" fill="#a7f3d0" fontSize="6.5" fontWeight="bold">
-                          {`Sub 1 ${sub1HasDisc ? '❓' : '✓'}${sub1Ships.length > 0 ? ` (${sub1Ships.length})` : ''}`}
-                        </text>
+                    <g>
+                      {/* Rotated independently clickable 1/3 wedge polygons & Y-divider lines */}
+                      <g transform={`translate(${x}, ${y}) rotate(${rotDeg})`}>
+                        {subConfigs.map(({ sub, polygon, hasDisc, hasAncient }) => {
+                          const isMoveTarget = Boolean(curSub && curSub !== sub);
+                          const isSubSelected = activeSelectedSub === sub;
+                          const isSubMoveOrigin = curSub === sub;
+                          const fill = isSubSelected
+                            ? 'rgba(6, 182, 212, 0.24)'
+                            : isMoveTarget
+                            ? 'rgba(16, 185, 129, 0.16)'
+                            : isSubMoveOrigin
+                            ? 'rgba(6, 182, 212, 0.22)'
+                            : hasAncient
+                            ? 'rgba(136, 19, 55, 0.16)'
+                            : hasDisc
+                            ? 'rgba(16, 185, 129, 0.08)'
+                            : 'rgba(15, 23, 42, 0.05)';
+                          return (
+                            <polygon
+                              key={`wedge-bg-${sub}`}
+                              data-testid={`nebula-sub-${sub}-wedge-hit`}
+                              points={polygon}
+                              fill={fill}
+                              className="pointer-events-auto cursor-pointer transition-colors hover:brightness-125"
+                              onClick={(e) => handleWedgeClick(e, sub)}
+                            />
+                          );
+                        })}
+                        <line x1="0" y1="0" x2={HEX_RADIUS * 0.866} y2={-HEX_RADIUS * 0.5} stroke="#10b981" strokeWidth="1.2" strokeDasharray="3 2" opacity="0.75" className="pointer-events-none" />
+                        <line x1="0" y1="0" x2="0" y2={HEX_RADIUS * 0.9} stroke="#10b981" strokeWidth="1.2" strokeDasharray="3 2" opacity="0.75" className="pointer-events-none" />
+                        <line x1="0" y1="0" x2={-HEX_RADIUS * 0.866} y2={-HEX_RADIUS * 0.5} stroke="#10b981" strokeWidth="1.2" strokeDasharray="3 2" opacity="0.75" className="pointer-events-none" />
+                        {/* Crisp border overlay for ONLY the selected 1/3 subsector */}
+                        {subConfigs.map(({ sub, polygon }) => {
+                          if (activeSelectedSub !== sub && curSub !== sub) return null;
+                          return (
+                            <polygon
+                              key={`wedge-sel-${sub}`}
+                              data-testid={`nebula-sub-${sub}-selected`}
+                              points={polygon}
+                              fill="none"
+                              stroke={activeSelectedSub === sub ? '#22d3ee' : '#06b6d4'}
+                              strokeWidth={activeSelectedSub === sub ? '2.6' : '2.2'}
+                              strokeLinejoin="round"
+                              className="pointer-events-none"
+                            />
+                          );
+                        })}
                       </g>
-                      <g
-                        transform={`translate(-25, 18) rotate(${-rotDeg})`}
-                        className={curSub && curSub !== 2 ? "pointer-events-auto cursor-pointer group" : "pointer-events-none"}
-                        onClick={curSub && curSub !== 2 ? (e) => { e.stopPropagation(); moveMode?.onSelectDestinationSector(sector.id, 2); } : undefined}
-                      >
-                        <rect
-                          x="-21"
-                          y="-6"
-                          width="42"
-                          height="12"
-                          rx="3"
-                          fill={curSub === 2 ? "#065f46" : "rgba(6, 78, 59, 0.9)"}
-                          stroke={curSub && curSub !== 2 ? "#34d399" : "#10b981"}
-                          strokeWidth={curSub === 2 ? "1.5" : "0.8"}
-                          strokeDasharray={curSub && curSub !== 2 ? "2 1" : "none"}
-                        />
-                        <text x="0" y="2.5" textAnchor="middle" fill="#a7f3d0" fontSize="6.5" fontWeight="bold">
-                          {`Sub 2 ${sub2HasDisc ? '❓' : '✓'}${sub2Ships.length > 0 ? ` (${sub2Ships.length})` : ''}`}
-                        </text>
-                      </g>
-                      <g
-                        transform={`translate(25, 18) rotate(${-rotDeg})`}
-                        className={curSub && curSub !== 3 ? "pointer-events-auto cursor-pointer group" : "pointer-events-none"}
-                        onClick={curSub && curSub !== 3 ? (e) => { e.stopPropagation(); moveMode?.onSelectDestinationSector(sector.id, 3); } : undefined}
-                      >
-                        <rect
-                          x="-21"
-                          y="-6"
-                          width="42"
-                          height="12"
-                          rx="3"
-                          fill={curSub === 3 ? "#065f46" : (sub3HasAncient ? 'rgba(88, 28, 28, 0.9)' : 'rgba(6, 78, 59, 0.9)')}
-                          stroke={curSub && curSub !== 3 ? "#34d399" : (sub3HasAncient ? '#f43f5e' : '#10b981')}
-                          strokeWidth={curSub === 3 ? "1.5" : "0.8"}
-                          strokeDasharray={curSub && curSub !== 3 ? "2 1" : "none"}
-                        />
-                        <text x="0" y="2.5" textAnchor="middle" fill={sub3HasAncient ? '#fca5a5' : '#a7f3d0'} fontSize="6.5" fontWeight="bold">
-                          {`Sub 3 ${sub3HasAncient ? '👾' : '✓'}${sub3Ships.length > 0 ? ` (${sub3Ships.length})` : ''}`}
-                        </text>
-                      </g>
+
+                      {/* Upright per-subsector labels (Sub 1/2/3) & golden Discovery diamonds */}
+                      {subConfigs.map(({ sub, hasDisc, hasAncient }) => {
+                        const subShips = sector.ships.filter((s) => getNebulaShipSubsector(s) === sub);
+                        const hasFleets = subShips.length > 0;
+                        const { cx, cy } = getNebulaWedgeAnchor({ x, y }, sub, rot);
+                        const isMoveTarget = Boolean(curSub && curSub !== sub);
+                        const isSubSelected = activeSelectedSub === sub;
+                        const headerY = hasDisc && hasFleets ? -12 : (hasDisc || hasFleets ? -8 : 0);
+                        const discY = hasFleets ? 0 : 5;
+                        return (
+                          <g
+                            key={`wedge-ui-${sub}`}
+                            data-testid={`nebula-sub-${sub}-wedge`}
+                            transform={`translate(${cx}, ${cy})`}
+                            className="pointer-events-auto cursor-pointer"
+                            onClick={(e) => handleWedgeClick(e, sub)}
+                          >
+                            <g transform={`translate(0, ${headerY})`}>
+                              <rect
+                                x="-17"
+                                y="-5.5"
+                                width="34"
+                                height="11"
+                                rx="3"
+                                fill={
+                                  isSubSelected || curSub === sub
+                                    ? 'rgba(8, 51, 68, 0.95)'
+                                    : hasAncient
+                                    ? 'rgba(88, 28, 28, 0.9)'
+                                    : 'rgba(6, 78, 59, 0.9)'
+                                }
+                                stroke={
+                                  isSubSelected || curSub === sub
+                                    ? '#22d3ee'
+                                    : isMoveTarget
+                                    ? '#34d399'
+                                    : hasAncient
+                                    ? '#f43f5e'
+                                    : '#10b981'
+                                }
+                                strokeWidth={isSubSelected || curSub === sub ? '1.4' : '0.8'}
+                                strokeDasharray={isMoveTarget ? '2 1' : 'none'}
+                              />
+                              <text
+                                x="0"
+                                y="2.2"
+                                textAnchor="middle"
+                                fill={isSubSelected || curSub === sub ? '#a5f3fc' : hasAncient ? '#fca5a5' : '#a7f3d0'}
+                                fontSize="6.5"
+                                fontWeight="bold"
+                              >
+                                {`Sub ${sub}`}
+                              </text>
+                            </g>
+
+                            {hasDisc && (
+                              <g data-testid={`nebula-sub-${sub}-discovery`} transform={`translate(0, ${discY})`}>
+                                <rect
+                                  x="-5.5"
+                                  y="-5.5"
+                                  width="11"
+                                  height="11"
+                                  rx="2"
+                                  transform="rotate(45)"
+                                  fill="#f59e0b"
+                                  stroke="#fbbf24"
+                                  strokeWidth="1.2"
+                                />
+                                <text x="0" y="2.8" textAnchor="middle" fill="#78350f" fontSize="7" fontWeight="900">
+                                  ★
+                                </text>
+                              </g>
+                            )}
+                          </g>
+                        );
+                      })}
                     </g>
                   );
                 })()}
@@ -2121,82 +2262,262 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                   );
                 })()}
 
-                {/* Ships and Fleet Badges: Grouped by Owner with Ship Class and Counts */}
+                {/* Ships and Fleet Badges: Grouped by Owner with Ship Class and Counts (per subsector wedge for Nebula) */}
                 {sector.ships.length > 0 && (() => {
-                  const ownerMap = new Map<string, SectorShip[]>();
-                  for (const ship of sector.ships) {
-                    const list = ownerMap.get(ship.ownerId) || [];
-                    list.push(ship);
-                    ownerMap.set(ship.ownerId, list);
-                  }
+                  const buildFleetGroups = (shipsList: SectorShip[]) => {
+                    const ownerMap = new Map<string, SectorShip[]>();
+                    for (const ship of shipsList) {
+                      const list = ownerMap.get(ship.ownerId) || [];
+                      list.push(ship);
+                      ownerMap.set(ship.ownerId, list);
+                    }
 
-                  const fleetGroups: {
-                    ownerId: string;
-                    ownerName: string;
-                    ownerColor: string;
-                    ownerFactionId?: string;
-                    isNpc: boolean;
-                    typeCounts: { type: string; count: number; label: string }[];
-                    totalDamage: number;
-                    totalShips: number;
-                  }[] = [];
+                    const groups: {
+                      ownerId: string;
+                      ownerName: string;
+                      ownerColor: string;
+                      ownerFactionId?: string;
+                      isNpc: boolean;
+                      typeCounts: { type: string; count: number; label: string }[];
+                      totalDamage: number;
+                      totalShips: number;
+                    }[] = [];
 
-                  for (const [ownerId, ships] of ownerMap.entries()) {
-                    let ownerName = 'Commander';
-                    let ownerColor = '#38bdf8';
-                    let ownerFactionId: string | undefined;
-                    let isNpc = false;
+                    for (const [ownerId, ships] of ownerMap.entries()) {
+                      let ownerName = 'Commander';
+                      let ownerColor = '#38bdf8';
+                      let ownerFactionId: string | undefined;
+                      let isNpc = false;
 
-                    if (ownerId === 'ancient') {
-                      ownerName = 'Ancient';
-                      ownerColor = '#f43f5e';
-                      isNpc = true;
-                    } else if (ownerId === 'gcds') {
-                      ownerName = 'GCDS';
-                      ownerColor = '#fb7185';
-                      isNpc = true;
-                    } else if (ownerId === 'guardian') {
-                      ownerName = 'Guardian';
-                      ownerColor = '#ec4899';
-                      isNpc = true;
-                    } else {
-                      const pl = state.players.find((p) => p.id === ownerId);
-                      if (pl) {
-                        ownerName = getPlayerShortName(pl);
-                        ownerColor = pl.color;
-                        ownerFactionId = pl.faction?.id;
+                      if (ownerId === 'ancient') {
+                        ownerName = 'Ancient';
+                        ownerColor = '#f43f5e';
+                        isNpc = true;
+                      } else if (ownerId === 'gcds') {
+                        ownerName = 'GCDS';
+                        ownerColor = '#fb7185';
+                        isNpc = true;
+                      } else if (ownerId === 'guardian') {
+                        ownerName = 'Guardian';
+                        ownerColor = '#ec4899';
+                        isNpc = true;
+                      } else {
+                        const pl = state.players.find((p) => p.id === ownerId);
+                        if (pl) {
+                          ownerName = getPlayerShortName(pl);
+                          ownerColor = pl.color;
+                          ownerFactionId = pl.faction?.id;
+                        }
                       }
+
+                      const countMap: Record<string, number> = {};
+                      let totalDamage = 0;
+                      for (const s of ships) {
+                        countMap[s.type] = (countMap[s.type] || 0) + 1;
+                        totalDamage += s.damage;
+                      }
+
+                      const typeCounts: { type: string; count: number; label: string }[] = [];
+                      if (countMap.interceptor) typeCounts.push({ type: 'interceptor', count: countMap.interceptor, label: 'Int' });
+                      if (countMap.cruiser) typeCounts.push({ type: 'cruiser', count: countMap.cruiser, label: 'Cru' });
+                      if (countMap.dreadnought) typeCounts.push({ type: 'dreadnought', count: countMap.dreadnought, label: 'Dre' });
+                      if (countMap.starbase) typeCounts.push({ type: 'starbase', count: countMap.starbase, label: 'Sta' });
+                      if (countMap.orbital) typeCounts.push({ type: 'orbital', count: countMap.orbital, label: 'Orb' });
+                      if (countMap.ancient) typeCounts.push({ type: 'ancient', count: countMap.ancient, label: 'Anc' });
+                      if (countMap.gcds) typeCounts.push({ type: 'gcds', count: countMap.gcds, label: 'GCDS' });
+                      if (countMap.guardian) typeCounts.push({ type: 'guardian', count: countMap.guardian, label: 'Grd' });
+
+                      groups.push({
+                        ownerId,
+                        ownerName,
+                        ownerColor,
+                        ownerFactionId,
+                        isNpc,
+                        typeCounts,
+                        totalDamage,
+                        totalShips: ships.length,
+                      });
                     }
+                    return groups;
+                  };
 
-                    const countMap: Record<string, number> = {};
-                    let totalDamage = 0;
-                    for (const s of ships) {
-                      countMap[s.type] = (countMap[s.type] || 0) + 1;
-                      totalDamage += s.damage;
-                    }
-
-                    const typeCounts: { type: string; count: number; label: string }[] = [];
-                    if (countMap.interceptor) typeCounts.push({ type: 'interceptor', count: countMap.interceptor, label: 'Int' });
-                    if (countMap.cruiser) typeCounts.push({ type: 'cruiser', count: countMap.cruiser, label: 'Cru' });
-                    if (countMap.dreadnought) typeCounts.push({ type: 'dreadnought', count: countMap.dreadnought, label: 'Dre' });
-                    if (countMap.starbase) typeCounts.push({ type: 'starbase', count: countMap.starbase, label: 'Sta' });
-                    if (countMap.orbital) typeCounts.push({ type: 'orbital', count: countMap.orbital, label: 'Orb' });
-                    if (countMap.ancient) typeCounts.push({ type: 'ancient', count: countMap.ancient, label: 'Anc' });
-                    if (countMap.gcds) typeCounts.push({ type: 'gcds', count: countMap.gcds, label: 'GCDS' });
-                    if (countMap.guardian) typeCounts.push({ type: 'guardian', count: countMap.guardian, label: 'Grd' });
-
-                    fleetGroups.push({
-                      ownerId,
-                      ownerName,
-                      ownerColor,
-                      ownerFactionId,
-                      isNpc,
-                      typeCounts,
-                      totalDamage,
-                      totalShips: ships.length,
+                  const renderFleetBadge = (
+                    group: ReturnType<typeof buildFleetGroups>[number],
+                    offsetY: number,
+                    isContested: boolean,
+                    compact: boolean = false
+                  ) => {
+                    const isBlackFleet = group.ownerColor === '#18181b' || group.ownerColor === '#000000';
+                    const isWhiteFleet = group.ownerColor === '#f8fafc' || group.ownerColor === '#ffffff';
+                    const pillFill = isBlackFleet ? '#475569' : 'rgba(10, 15, 30, 0.94)';
+                    const pillStroke = isBlackFleet ? '#cbd5e1' : group.ownerColor;
+                    const dotFill = isBlackFleet ? '#09090b' : group.ownerColor;
+                    const dotStroke = isWhiteFleet ? '#475569' : '#e2e8f0';
+                    const shipFill = isBlackFleet ? '#09090b' : isWhiteFleet ? '#ffffff' : group.ownerColor;
+                    const shipStroke = isBlackFleet ? '#cbd5e1' : isWhiteFleet ? '#ffffff' : group.ownerColor;
+                    const shipFillOpacity = isBlackFleet ? 0.98 : isWhiteFleet ? 0.85 : 0.35;
+                    const shipStrokeWidth = isBlackFleet ? 1.3 : 1.6;
+                    const shipTextFill = isBlackFleet ? '#0f172a' : shipFill;
+                    const unitScale = compact ? 7.5 / 25 : 9 / 25;
+                    const segmentGap = compact ? 3.5 : 5;
+                    const pillH = compact ? 13 : 16;
+                    const countFontSize = compact ? 8 : 9;
+                    const labelFontSize = compact ? 7 : 8;
+                    const dotR = compact ? 2.8 : 3.5;
+                    let cursorX = 0;
+                    const segments = group.typeCounts.map((t) => {
+                      const showIcon = shouldShowShipTypeIcon(t.type, group.ownerFactionId);
+                      const iconLayout = getShipIconBoxes(t.type, group.ownerFactionId);
+                      const iconW = showIcon ? iconLayout.width * unitScale : t.label.length * (compact ? 4.3 : 5.0);
+                      const iconH = iconLayout.height * unitScale;
+                      const countW = String(t.count).length * (compact ? 4.8 : 5.6);
+                      const segStart = cursorX;
+                      const iconX = segStart + countW + (showIcon ? 1.5 : 0.5);
+                      cursorX = iconX + iconW + segmentGap;
+                      return {
+                        ...t,
+                        showIcon,
+                        segStart,
+                        iconX,
+                        iconW,
+                        iconH,
+                      };
                     });
+                    const contentWidth = Math.max(0, cursorX - segmentGap);
+                    const minW = compact ? 32 : 46;
+                    const padW = compact ? 15 : 20;
+                    const badgeWidth = Math.max(minW, Math.ceil(contentWidth + padW + (group.totalDamage > 0 ? 5 : 0)));
+                    const startX = -badgeWidth / 2 + (compact ? 10.5 : 13);
+
+                    return (
+                      <g key={group.ownerId} transform={`translate(0, ${offsetY})`}>
+                        {/* Fleet Background Pill */}
+                        <rect
+                          x={-badgeWidth / 2}
+                          y={-pillH / 2}
+                          width={badgeWidth}
+                          height={pillH}
+                          rx={compact ? 3.5 : 4}
+                          fill={pillFill}
+                          stroke={pillStroke}
+                          strokeWidth={isContested ? '1.6' : '1.2'}
+                          className={isContested ? 'animate-pulse' : ''}
+                        />
+
+                        {/* Owner Color Dot */}
+                        <circle
+                          cx={-badgeWidth / 2 + (compact ? 5.5 : 7)}
+                          cy="0"
+                          r={dotR}
+                          fill={dotFill}
+                          stroke={dotStroke}
+                          strokeWidth="0.9"
+                        />
+
+                        {/* Ship Type Breakdown: count + blueprint-shaped box icon */}
+                        {segments.map((seg) => (
+                          <g key={seg.type} transform={`translate(${startX + seg.segStart}, 0)`}>
+                            <text
+                              x={0}
+                              y={compact ? 2.6 : 3}
+                              textAnchor="start"
+                              fill="#ffffff"
+                              fontSize={countFontSize}
+                              fontWeight="bold"
+                              fontFamily="monospace"
+                            >
+                              {seg.count}
+                            </text>
+                            {seg.showIcon ? (
+                              <ShipTypeSvgBoxes
+                                shipType={seg.type}
+                                factionId={group.ownerFactionId}
+                                x={seg.iconX - seg.segStart}
+                                y={-seg.iconH / 2}
+                                height={seg.iconH}
+                                fill={shipFill}
+                                stroke={shipStroke}
+                                fillOpacity={shipFillOpacity}
+                                strokeWidth={shipStrokeWidth}
+                              />
+                            ) : (
+                              <text
+                                x={seg.iconX - seg.segStart}
+                                y={compact ? 2.6 : 3}
+                                textAnchor="start"
+                                fill={shipTextFill}
+                                stroke={isBlackFleet ? '#e2e8f0' : 'none'}
+                                strokeWidth={isBlackFleet ? '0.6' : undefined}
+                                paintOrder="stroke"
+                                fontSize={labelFontSize}
+                                fontWeight="bold"
+                                fontFamily="monospace"
+                              >
+                                {seg.label}
+                              </text>
+                            )}
+                          </g>
+                        ))}
+
+                        {/* Damage indicator pip if any ship in fleet took damage */}
+                        {group.totalDamage > 0 && (
+                          <circle
+                            cx={badgeWidth / 2 - (compact ? 4 : 5)}
+                            cy={compact ? -3.5 : -4}
+                            r={compact ? 2.1 : 2.5}
+                            fill="#f43f5e"
+                            stroke="#ffffff"
+                            strokeWidth="0.5"
+                          />
+                        )}
+                      </g>
+                    );
+                  };
+
+                  if (sector.isNebula) {
+                    const rot = sector.rotation || 0;
+                    const sub1HasDisc = sector.subsectors ? Boolean(sector.subsectors[0]?.discoveryTile) : true;
+                    const sub2HasDisc = sector.subsectors ? Boolean(sector.subsectors[1]?.discoveryTile) : true;
+                    return (
+                      <>
+                        {([1, 2, 3] as const).map((sub) => {
+                          const allSubShips = sector.ships.filter((s) => getNebulaShipSubsector(s) === sub);
+                          if (allSubShips.length === 0) return null;
+                          const allSubGroups = buildFleetGroups(allSubShips);
+                          const isPeacefulCoexistenceOnly =
+                            allSubGroups.length === 2 &&
+                            allSubGroups.some((g) => g.ownerId === 'ancient') &&
+                            allSubGroups.some((g) => g.ownerFactionId === 'descendants_of_draco' || g.ownerFactionId === 'children_of_light');
+                          const isContested = allSubGroups.length > 1 && !isPeacefulCoexistenceOnly;
+                          const hasDiscIcon = (sub === 1 && sub1HasDisc) || (sub === 2 && sub2HasDisc);
+                          const { cx, cy } = getNebulaWedgeAnchor({ x, y }, sub, rot);
+                          const fleetBaseY = hasDiscIcon ? 14 : 6;
+                          return (
+                            <g
+                              key={`nebula-fleets-${sub}`}
+                              data-testid={`nebula-sub-${sub}-fleets`}
+                              transform={`translate(${cx}, ${cy + fleetBaseY})`}
+                              className="pointer-events-none"
+                            >
+                              {allSubGroups.map((group, gIdx) => {
+                                const offsetY = (gIdx - (allSubGroups.length - 1) / 2) * 14;
+                                return (
+                                  <g
+                                    key={group.ownerId}
+                                    data-testid={group.ownerId === 'ancient' ? `nebula-sub-${sub}-ancient` : undefined}
+                                  >
+                                    {renderFleetBadge(group, offsetY, isContested, true)}
+                                  </g>
+                                );
+                              })}
+                            </g>
+                          );
+                        })}
+                      </>
+                    );
                   }
 
+                  const fleetGroups = buildFleetGroups(sector.ships);
                   const isPeacefulCoexistenceOnly =
                     fleetGroups.length === 2 &&
                     fleetGroups.some((g) => g.ownerId === 'ancient') &&
@@ -2207,125 +2528,7 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                     <g transform={`translate(${x}, ${y + (isCenter ? 38 : 34)})`}>
                       {fleetGroups.map((group, gIdx) => {
                         const offsetY = (gIdx - (fleetGroups.length - 1) / 2) * 17;
-                        const isBlackFleet = group.ownerColor === '#18181b' || group.ownerColor === '#000000';
-                        const isWhiteFleet = group.ownerColor === '#f8fafc' || group.ownerColor === '#ffffff';
-                        const pillFill = isBlackFleet ? '#475569' : 'rgba(10, 15, 30, 0.94)';
-                        const pillStroke = isBlackFleet ? '#cbd5e1' : group.ownerColor;
-                        const dotFill = isBlackFleet ? '#09090b' : group.ownerColor;
-                        const dotStroke = isWhiteFleet ? '#475569' : '#e2e8f0';
-                        const shipFill = isBlackFleet ? '#09090b' : isWhiteFleet ? '#ffffff' : group.ownerColor;
-                        const shipStroke = isBlackFleet ? '#cbd5e1' : isWhiteFleet ? '#ffffff' : group.ownerColor;
-                        const shipFillOpacity = isBlackFleet ? 0.98 : isWhiteFleet ? 0.85 : 0.35;
-                        const shipStrokeWidth = isBlackFleet ? 1.3 : 1.6;
-                        const shipTextFill = isBlackFleet ? '#0f172a' : shipFill;
-                        const unitScale = 9 / 25;
-                        const segmentGap = 5;
-                        let cursorX = 0;
-                        const segments = group.typeCounts.map((t) => {
-                          const showIcon = shouldShowShipTypeIcon(t.type, group.ownerFactionId);
-                          const iconLayout = getShipIconBoxes(t.type, group.ownerFactionId);
-                          const iconW = showIcon ? iconLayout.width * unitScale : t.label.length * 5.0;
-                          const iconH = iconLayout.height * unitScale;
-                          const countW = String(t.count).length * 5.6;
-                          const segStart = cursorX;
-                          const iconX = segStart + countW + (showIcon ? 1.5 : 0.5);
-                          cursorX = iconX + iconW + segmentGap;
-                          return {
-                            ...t,
-                            showIcon,
-                            segStart,
-                            iconX,
-                            iconW,
-                            iconH,
-                          };
-                        });
-                        const contentWidth = Math.max(0, cursorX - segmentGap);
-                        const badgeWidth = Math.max(46, Math.ceil(contentWidth + 20 + (group.totalDamage > 0 ? 6 : 0)));
-                        const startX = -badgeWidth / 2 + 13;
-
-                        return (
-                          <g key={group.ownerId} transform={`translate(0, ${offsetY})`}>
-                            {/* Fleet Background Pill */}
-                            <rect
-                              x={-badgeWidth / 2}
-                              y="-8"
-                              width={badgeWidth}
-                              height="16"
-                              rx="4"
-                              fill={pillFill}
-                              stroke={pillStroke}
-                              strokeWidth={isContested ? "1.6" : "1.2"}
-                              className={isContested ? "animate-pulse" : ""}
-                            />
-
-                            {/* Owner Color Dot */}
-                            <circle
-                              cx={-badgeWidth / 2 + 7}
-                              cy="0"
-                              r="3.5"
-                              fill={dotFill}
-                              stroke={dotStroke}
-                              strokeWidth="0.9"
-                            />
-
-                            {/* Ship Type Breakdown: count + blueprint-shaped box icon */}
-                            {segments.map((seg) => (
-                              <g key={seg.type} transform={`translate(${startX + seg.segStart}, 0)`}>
-                                <text
-                                  x={0}
-                                  y="3"
-                                  textAnchor="start"
-                                  fill="#ffffff"
-                                  fontSize="9"
-                                  fontWeight="bold"
-                                  fontFamily="monospace"
-                                >
-                                  {seg.count}
-                                </text>
-                                {seg.showIcon ? (
-                                  <ShipTypeSvgBoxes
-                                    shipType={seg.type}
-                                    factionId={group.ownerFactionId}
-                                    x={seg.iconX - seg.segStart}
-                                    y={-seg.iconH / 2}
-                                    height={seg.iconH}
-                                    fill={shipFill}
-                                    stroke={shipStroke}
-                                    fillOpacity={shipFillOpacity}
-                                    strokeWidth={shipStrokeWidth}
-                                  />
-                                ) : (
-                                  <text
-                                    x={seg.iconX - seg.segStart}
-                                    y="3"
-                                    textAnchor="start"
-                                    fill={shipTextFill}
-                                    stroke={isBlackFleet ? '#e2e8f0' : 'none'}
-                                    strokeWidth={isBlackFleet ? '0.6' : undefined}
-                                    paintOrder="stroke"
-                                    fontSize="8"
-                                    fontWeight="bold"
-                                    fontFamily="monospace"
-                                  >
-                                    {seg.label}
-                                  </text>
-                                )}
-                              </g>
-                            ))}
-
-                            {/* Damage indicator pip if any ship in fleet took damage */}
-                            {group.totalDamage > 0 && (
-                              <circle
-                                cx={badgeWidth / 2 - 5}
-                                cy="-4"
-                                r="2.5"
-                                fill="#f43f5e"
-                                stroke="#ffffff"
-                                strokeWidth="0.5"
-                              />
-                            )}
-                          </g>
-                        );
+                        return renderFleetBadge(group, offsetY, isContested, false);
                       })}
                     </g>
                   );

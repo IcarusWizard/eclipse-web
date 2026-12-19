@@ -6928,7 +6928,13 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
             } else if (planet.isOrbital) {
               placedRes = player.population.money.cubesOnBoard > 0 ? 'money' : 'science';
             } else if (planet.resource === 'any') {
-              placedRes = player.population.money.cubesOnBoard > 0 ? 'money' : player.population.science.cubesOnBoard > 0 ? 'science' : 'material';
+              const candidates: Array<'money' | 'science' | 'material'> = ['money', 'science', 'material'];
+              const eligibleAdv = planet.isAdvanced
+                ? candidates.find(
+                    (r) => player.population[r].cubesOnBoard > 0 && playerHasAdvancedPlanetTech(player, planet, r)
+                  )
+                : undefined;
+              placedRes = eligibleAdv || candidates.find((r) => player.population[r].cubesOnBoard > 0) || 'material';
             } else {
               placedRes = planet.resource as 'money' | 'science' | 'material';
             }

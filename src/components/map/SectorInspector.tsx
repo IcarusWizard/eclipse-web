@@ -25,7 +25,7 @@ export function getSubsectorEdgesDescription(subIdx: 1 | 2 | 3, rotation: number
 }
 import { calculateBlueprintStats, inferModularExternalGroup } from '../../engine/rules/shipValidation';
 import { getEffectiveShipPart } from '../../engine/rules/partData';
-import { getPlayerDisplayName } from '../../engine/rules/gameReducer';
+import { getPlayerDisplayName, getPlayerShortName } from '../../engine/rules/gameReducer';
 import { getAllowedReturnTracksForPlanet, getFlexibleColonizedPlanets } from '../../engine/rules/economyEngine';
 import { ShipTypeIcon, shouldShowShipTypeIcon } from '../common/ShipTypeIcon';
 import { ShipBlueprintSlotsLayout } from '../blueprints/ShipBlueprintSlotsLayout';
@@ -98,6 +98,8 @@ interface SectorInspectorProps {
   blackHoleDelayedShips?: import('../../engine/rules/galacticEvents').BlackHoleDelayedShip[];
   onReturnBlackHoleShip?: (ship: import('../../engine/rules/galacticEvents').BlackHoleDelayedShip) => void;
   onOpenCombatSimulatorForSector?: (sectorSelectionKey: string) => void;
+  selectedSubsector?: 1 | 2 | 3 | null;
+  onSelectSubsector?: (sub: 1 | 2 | 3) => void;
 }
 
 export const SectorInspector: React.FC<SectorInspectorProps> = ({
@@ -122,6 +124,8 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
   blackHoleDelayedShips = [],
   onReturnBlackHoleShip,
   onOpenCombatSimulatorForSector,
+  selectedSubsector = null,
+  onSelectSubsector,
 }) => {
   const { language, l } = useLanguage();
   const isStagedForAbandonment = stagedAbandonedSectorIds.includes(sector.id);
@@ -189,9 +193,16 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
     return links;
   }, [warpedUniverse, sector, allSectors]);
 
-  // Group ships by owner
+  const getNebulaShipSub = (s: SectorShip): 1 | 2 | 3 =>
+    s.subsector === 2 ? 2 : s.subsector === 3 ? 3 : s.ownerId === 'ancient' ? 3 : 1;
+  const activeSub: 1 | 2 | 3 | null = isNebula && selectedSubsector ? selectedSubsector : null;
+  const displayedShips = activeSub
+    ? sector.ships.filter((s) => getNebulaShipSub(s) === activeSub)
+    : sector.ships;
+
+  // Group ships by owner (scoped to the selected 1/3 subsector when inspecting a Nebula wedge)
   const shipsByOwner = new Map<string, SectorShip[]>();
-  for (const ship of sector.ships) {
+  for (const ship of displayedShips) {
     const list = shipsByOwner.get(ship.ownerId) || [];
     list.push(ship);
     shipsByOwner.set(ship.ownerId, list);
@@ -221,16 +232,20 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
 
   const contestedSubsectors: (1 | 2 | 3)[] = isNebula
     ? ([1, 2, 3] as const).filter((sub) =>
-        isShipGroupContested(sector.ships.filter((s) => (s.subsector || 1) === sub), false)
+        isShipGroupContested(sector.ships.filter((s) => getNebulaShipSub(s) === sub), false)
       )
     : [];
 
   const hasBattle = isNebula
-    ? contestedSubsectors.length > 0
+    ? activeSub
+      ? contestedSubsectors.includes(activeSub)
+      : contestedSubsectors.length > 0
     : isShipGroupContested(sector.ships, true);
 
   const primaryBattleSelectionKey = isNebula
-    ? contestedSubsectors.length > 0
+    ? activeSub && contestedSubsectors.includes(activeSub)
+      ? `${sector.id}__sub_${activeSub}`
+      : contestedSubsectors.length > 0
       ? `${sector.id}__sub_${contestedSubsectors[0]}`
       : sector.id
     : sector.id;
@@ -267,6 +282,14 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
               <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 font-mono font-bold">
                 {l('SEC', '星区')} {sector.sectorNumber}
               </span>
+              {activeSub && (
+                <span
+                  data-testid="inspector-selected-subsector"
+                  className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-950 border border-cyan-500/70 text-cyan-300 font-mono font-bold"
+                >
+                  {l(`SUB ${activeSub}`, `子区 ${activeSub}`)}
+                </span>
+              )}
             </div>
             <div className="text-[10px] text-slate-400">
               {l(
@@ -567,77 +590,133 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
             <div className="flex items-center justify-between">
               <span className="text-emerald-300 font-bold flex items-center gap-1.5 text-xs">
                 <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                {l('Nebula Sector (3 Subsectors)', '星云星区（3 个子星区）')}
+                {activeSub
+                  ? l(`Subsector ${activeSub} (Nebula)`, `子星区 ${activeSub}（星云）`)
+                  : l('Nebula Sector (3 Subsectors)', '星云星区（3 个子星区）')}
               </span>
               <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-200 font-mono font-bold border border-emerald-600 uppercase">
                 {l('Internal Wormholes', '内部虫洞')}
               </span>
             </div>
+            {onSelectSubsector && (
+              <div className="grid grid-cols-3 gap-1.5">
+                {([1, 2, 3] as const).map((sub) => {
+                  const isTabActive = activeSub === sub;
+                  const subCount = sector.ships.filter((s) => getNebulaShipSub(s) === sub).length;
+                  const hasDisc = sub === 1
+                    ? (sector.subsectors ? Boolean(sector.subsectors[0]?.discoveryTile) : true)
+                    : sub === 2
+                    ? (sector.subsectors ? Boolean(sector.subsectors[1]?.discoveryTile) : true)
+                    : false;
+                  const hasAnc = sub === 3 && sector.ships.some((s) => s.ownerId === 'ancient' && getNebulaShipSub(s) === 3);
+                  return (
+                    <button
+                      key={sub}
+                      type="button"
+                      data-testid={`inspector-sub-tab-${sub}`}
+                      onClick={() => onSelectSubsector(sub)}
+                      className={`px-2 py-1 rounded-lg border text-[10px] font-mono font-bold transition-colors cursor-pointer flex items-center justify-center gap-1 ${
+                        isTabActive
+                          ? 'bg-cyan-950/80 border-cyan-400 text-cyan-200 shadow-sm shadow-cyan-500/20'
+                          : 'bg-slate-900/80 border-slate-700/80 text-slate-300 hover:border-emerald-500/60 hover:text-emerald-200'
+                      }`}
+                    >
+                      <span>{l(`Sub ${sub}`, `子区 ${sub}`)}</span>
+                      {hasDisc && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />}
+                      {hasAnc && <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />}
+                      {subCount > 0 && <span className="text-[9px] text-slate-400">({subCount})</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="text-[11px] text-slate-300 space-y-1.5">
-              <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between">
-                <div>
-                  <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                    <span className="text-emerald-400 font-mono font-bold">{l('Subsector 1', '子星区 1')}</span>
-                    <span className="text-[10px] text-slate-400">({getSubsectorEdgesDescription(1, sector.rotation)})</span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    {sector.subsectors ? (
-                      sector.subsectors[0]?.discoveryTile ? (
-                        <span className="text-amber-300 font-semibold">{l('❓ Discovery Tile Present', '❓ 存在探索板块')}</span>
-                      ) : (
-                        <span className="text-slate-500 italic">{l('Discovery Tile Claimed', '探索板块已被拿取')}</span>
-                      )
-                    ) : (
-                      <span className="text-amber-300 font-semibold">{l('❓ Discovery Tile Present', '❓ 存在探索板块')}</span>
+              {([1, 2, 3] as const).map((sub) => {
+                if (activeSub && activeSub !== sub) return null;
+                const subShips = sector.ships.filter((s) => getNebulaShipSub(s) === sub);
+                const hasDisc = sub === 1
+                  ? (sector.subsectors ? Boolean(sector.subsectors[0]?.discoveryTile) : true)
+                  : sub === 2
+                  ? (sector.subsectors ? Boolean(sector.subsectors[1]?.discoveryTile) : true)
+                  : false;
+                const hasAncient = sub === 3 && subShips.some((s) => s.ownerId === 'ancient');
+                const byOwner = new Map<string, { color: string; label: string; count: number }>();
+                for (const sh of subShips) {
+                  const key = sh.ownerId;
+                  const existing = byOwner.get(key);
+                  if (existing) {
+                    existing.count += 1;
+                    continue;
+                  }
+                  if (sh.ownerId === 'ancient') {
+                    byOwner.set(key, { color: '#f43f5e', label: l('Ancient', '远古舰'), count: 1 });
+                  } else if (sh.ownerId === 'gcds') {
+                    byOwner.set(key, { color: '#fb7185', label: 'GCDS', count: 1 });
+                  } else if (sh.ownerId === 'guardian') {
+                    byOwner.set(key, { color: '#ec4899', label: l('Guardian', '守卫'), count: 1 });
+                  } else {
+                    const pl = players.find((p) => p.id === sh.ownerId);
+                    byOwner.set(key, {
+                      color: pl?.color || '#38bdf8',
+                      label: pl ? getPlayerShortName(pl) : sh.ownerId,
+                      count: 1,
+                    });
+                  }
+                }
+                const isCardSelected = activeSub === sub;
+                return (
+                  <div
+                    key={sub}
+                    data-testid={`inspector-nebula-sub-${sub}`}
+                    onClick={onSelectSubsector && !isCardSelected ? () => onSelectSubsector(sub) : undefined}
+                    className={`p-2 rounded-lg border space-y-1 transition-colors ${
+                      isCardSelected
+                        ? 'bg-cyan-950/35 border-cyan-500/70'
+                        : `bg-slate-900/80 border-slate-800 ${onSelectSubsector ? 'cursor-pointer hover:border-slate-600' : ''}`
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="font-bold text-slate-200 flex items-center gap-1.5">
+                          <span className={isCardSelected ? 'text-cyan-300 font-mono font-bold' : 'text-emerald-400 font-mono font-bold'}>
+                            {l(`Subsector ${sub}`, `子星区 ${sub}`)}
+                          </span>
+                          <span className="text-[10px] text-slate-400">({getSubsectorEdgesDescription(sub, sector.rotation)})</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 mt-0.5">
+                          {sub === 3 ? (
+                            hasAncient ? (
+                              <span className="text-rose-400 font-semibold">{l('Ancient Ship Stationed', '远古巡洋舰驻守')}</span>
+                            ) : (
+                              <span className="text-slate-500 italic">{l('Ancient Defeated', '远古舰已被击败')}</span>
+                            )
+                          ) : hasDisc ? (
+                            <span className="text-amber-300 font-semibold">{l('Discovery Tile Present', '存在探索板块')}</span>
+                          ) : (
+                            <span className="text-slate-500 italic">{l('Discovery Tile Claimed', '探索板块已被拿取')}</span>
+                          )}
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 shrink-0">
+                        {subShips.length} {l('ship(s)', '艘飞船')}
+                      </span>
+                    </div>
+                    {byOwner.size > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {Array.from(byOwner.entries()).map(([ownerKey, info]) => (
+                          <span
+                            key={ownerKey}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono bg-slate-950/80 border border-slate-700/80 text-slate-200"
+                          >
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: info.color }} />
+                            <span>{info.label} ×{info.count}</span>
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-                  {sector.ships.filter((s) => (s.subsector || 1) === 1).length} {l('ship(s)', '艘飞船')}
-                </span>
-              </div>
-
-              <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between">
-                <div>
-                  <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                    <span className="text-emerald-400 font-mono font-bold">{l('Subsector 2', '子星区 2')}</span>
-                    <span className="text-[10px] text-slate-400">({getSubsectorEdgesDescription(2, sector.rotation)})</span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    {sector.subsectors ? (
-                      sector.subsectors[1]?.discoveryTile ? (
-                        <span className="text-amber-300 font-semibold">{l('❓ Discovery Tile Present', '❓ 存在探索板块')}</span>
-                      ) : (
-                        <span className="text-slate-500 italic">{l('Discovery Tile Claimed', '探索板块已被拿取')}</span>
-                      )
-                    ) : (
-                      <span className="text-amber-300 font-semibold">{l('❓ Discovery Tile Present', '❓ 存在探索板块')}</span>
-                    )}
-                  </div>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-                  {sector.ships.filter((s) => s.subsector === 2).length} {l('ship(s)', '艘飞船')}
-                </span>
-              </div>
-
-              <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between">
-                <div>
-                  <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                    <span className="text-emerald-400 font-mono font-bold">{l('Subsector 3', '子星区 3')}</span>
-                    <span className="text-[10px] text-slate-400">({getSubsectorEdgesDescription(3, sector.rotation)})</span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    {sector.ships.some((s) => s.ownerId === 'ancient' && (s.subsector === 3 || !s.subsector)) ? (
-                      <span className="text-rose-400 font-semibold">{l('👾 Ancient Ship Stationed', '👾 远古巡洋舰驻守')}</span>
-                    ) : (
-                      <span className="text-slate-500 italic">{l('Ancient Defeated', '远古舰已被击败')}</span>
-                    )}
-                  </div>
-                </div>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-                  {sector.ships.filter((s) => s.subsector === 3).length} {l('ship(s)', '艘飞船')}
-                </span>
-              </div>
+                );
+              })}
             </div>
 
             {/* Dedicated Nebula Rules Card */}
@@ -670,7 +749,7 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
             </div>
             {hasBattle && onOpenCombatSimulatorForSector && (
               <div className="flex items-center gap-1 shrink-0">
-                {isNebula && contestedSubsectors.length > 1 ? (
+                {isNebula && !activeSub && contestedSubsectors.length > 1 ? (
                   contestedSubsectors.map((sub) => (
                     <button
                       key={sub}
@@ -712,16 +791,23 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
           <div className="flex items-center justify-between mb-2">
             <h4 className="font-bold text-slate-200 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
               <Rocket className="w-3.5 h-3.5 text-cyan-400" />
-              {l(
-                `Stationed Fleets (${sector.ships.length} ${sector.ships.length === 1 ? 'Ship' : 'Ships'})`,
-                `驻守舰队（共 ${sector.ships.length} 艘）`
-              )}
+              {activeSub
+                ? l(
+                    `Sub ${activeSub} Fleets (${displayedShips.length} ${displayedShips.length === 1 ? 'Ship' : 'Ships'})`,
+                    `子星区 ${activeSub} 驻守舰队（共 ${displayedShips.length} 艘）`
+                  )
+                : l(
+                    `Stationed Fleets (${displayedShips.length} ${displayedShips.length === 1 ? 'Ship' : 'Ships'})`,
+                    `驻守舰队（共 ${displayedShips.length} 艘）`
+                  )}
             </h4>
           </div>
 
-          {sector.ships.length === 0 ? (
+          {displayedShips.length === 0 ? (
             <div className="p-3 bg-slate-900/40 border border-slate-900 rounded-xl text-center text-slate-500 text-[11px] italic">
-              {l('No ships currently stationed in this sector.', '该星区当前无驻守飞船。')}
+              {activeSub
+                ? l(`No ships currently stationed in Subsector ${activeSub}.`, `子星区 ${activeSub} 当前无驻守飞船。`)
+                : l('No ships currently stationed in this sector.', '该星区当前无驻守飞船。')}
             </div>
           ) : (
             <div className="space-y-2.5">

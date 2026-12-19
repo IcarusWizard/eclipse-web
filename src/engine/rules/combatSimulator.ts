@@ -1262,13 +1262,24 @@ export function runCombatSimulation(
  * pending combat, opposing fleets, or NPC encounters.
  * Supports Nebula subsector division (subsector 1, 2, 3).
  */
-export function findSectorsWithPendingCombat(gameState: GameState): {
+function getNebulaShipSubsector(ship: { subsector?: number; ownerId: string }): 1 | 2 | 3 {
+  if (ship.subsector === 2) return 2;
+  if (ship.subsector === 3) return 3;
+  if (ship.ownerId === 'ancient') return 3;
+  return 1;
+}
+
+export function findSectorsWithPendingCombat(
+  gameState: GameState,
+  options?: { includeEmptyNebulaSubsectors?: boolean }
+): {
   sector: SectorTile;
   sectorNumber: number | string;
   subsector?: 1 | 2 | 3;
   description: string;
   hasCombat: boolean;
   participants: string[];
+  isEmpty?: boolean;
 }[] {
   const results: {
     sector: SectorTile;
@@ -1277,13 +1288,15 @@ export function findSectorsWithPendingCombat(gameState: GameState): {
     description: string;
     hasCombat: boolean;
     participants: string[];
+    isEmpty?: boolean;
   }[] = [];
 
   for (const sector of gameState.sectors) {
-    if (sector.isNebula) {
-      // Nebula hexes have 3 subsectors (1, 2, 3)
+    const isNebulaSector = Boolean(sector.isNebula || sector.sectorNumber === 295 || sector.sectorNumber === 395);
+    if (isNebulaSector) {
+      // Nebula hexes are split into 3 independent subsectors (1, 2, 3)
       for (const subIdx of [1, 2, 3] as const) {
-        const subShips = (sector.ships || []).filter((s) => (s.subsector ?? 1) === subIdx);
+        const subShips = (sector.ships || []).filter((s) => getNebulaShipSubsector(s) === subIdx);
         const playerShipOwnerIds = Array.from(
           new Set(subShips.map((s) => s.ownerId).filter((id) => id.startsWith('player_')))
         );
@@ -1317,10 +1330,13 @@ export function findSectorsWithPendingCombat(gameState: GameState): {
             gameState.activeCombat.sectorId === sector.id &&
             (gameState.activeCombat.subsector ?? 1) === subIdx);
 
-        if (subShips.length > 0 || hasAncients || hasGuardian || hasGcds) {
-          const desc = isPendingCombat
-            ? `⚔️ Sector ${sector.sectorNumber} (Nebula Subsector ${subIdx}): ${participantNames.join(' vs ')}`
-            : `Sector ${sector.sectorNumber} (Nebula Subsector ${subIdx}): ${participantNames.join(', ')}`;
+        const hasUnits = subShips.length > 0 || hasAncients || hasGuardian || hasGcds;
+        if (hasUnits || options?.includeEmptyNebulaSubsectors) {
+          const desc = !hasUnits
+            ? `Sector ${sector.sectorNumber} · Sub ${subIdx}: Empty`
+            : isPendingCombat
+            ? `⚔️ Sector ${sector.sectorNumber} · Sub ${subIdx}: ${participantNames.join(' vs ')}`
+            : `Sector ${sector.sectorNumber} · Sub ${subIdx}: ${participantNames.join(', ')}`;
 
           results.push({
             sector,
@@ -1329,6 +1345,7 @@ export function findSectorsWithPendingCombat(gameState: GameState): {
             description: desc,
             hasCombat: Boolean(isPendingCombat),
             participants: participantNames,
+            isEmpty: !hasUnits,
           });
         }
       }
@@ -1382,10 +1399,12 @@ export function findSectorsWithPendingCombat(gameState: GameState): {
     }
   }
 
-  // Sort so sectors with pending combat appear first
+  // Sort so sectors with pending combat appear first, keeping Nebula subsectors ordered 1 -> 2 -> 3
   results.sort((a, b) => {
     if (a.hasCombat !== b.hasCombat) return a.hasCombat ? -1 : 1;
-    return Number(a.sectorNumber) - Number(b.sectorNumber);
+    const secDiff = Number(a.sectorNumber) - Number(b.sectorNumber);
+    if (secDiff !== 0) return secDiff;
+    return (a.subsector ?? 0) - (b.subsector ?? 0);
   });
 
   return results;
@@ -1407,27 +1426,28 @@ export function loadBattleFromSector(
   const sector = gameState.sectors.find((s) => s.id === sectorId);
   if (!sector) return null;
 
+  const isNebulaSector = Boolean(sector.isNebula || sector.sectorNumber === 295 || sector.sectorNumber === 395);
   let targetSubsector = subsector;
-  if (sector.isNebula && !targetSubsector) {
+  if (isNebulaSector && !targetSubsector) {
     if (gameState.activeCombat && gameState.activeCombat.sectorId === sector.id && gameState.activeCombat.subsector) {
       targetSubsector = gameState.activeCombat.subsector;
     } else {
       targetSubsector = ([1, 2, 3] as const).find((sub) =>
-        (sector.ships || []).some((s) => (s.subsector ?? 1) === sub)
+        (sector.ships || []).some((s) => getNebulaShipSubsector(s) === sub)
       ) || 1;
     }
   }
 
   const allSectorShips = sector.ships || [];
-  const relevantShips = sector.isNebula
-    ? allSectorShips.filter((s) => (s.subsector ?? 1) === targetSubsector)
+  const relevantShips = isNebulaSector
+    ? allSectorShips.filter((s) => getNebulaShipSubsector(s) === targetSubsector)
     : allSectorShips;
 
-  const hasAncients = sector.isNebula
+  const hasAncients = isNebulaSector
     ? relevantShips.some((s) => s.ownerId === 'ancient')
     : (sector.ancientsCount || 0) > 0 || relevantShips.some((s) => s.ownerId === 'ancient');
   const hasGuardian = relevantShips.some((s) => s.ownerId === 'guardian' || s.type === 'guardian');
-  const hasGcds = sector.isNebula
+  const hasGcds = isNebulaSector
     ? relevantShips.some((s) => s.ownerId === 'gcds' || s.type === 'gcds')
     : Boolean(sector.hasGCDS) || relevantShips.some((s) => s.ownerId === 'gcds' || s.type === 'gcds');
 

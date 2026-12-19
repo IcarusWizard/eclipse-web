@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { GameState, PendingCombatConquest } from '../../engine/types/state';
-import { canColonizePlanetSlot, getColonizeColonyShipCost } from '../../engine/rules/gameReducer';
+import {
+  canColonizePlanetSlot,
+  getColonizeColonyShipCost,
+  playerHasAdvancedPlanetTech,
+} from '../../engine/rules/gameReducer';
 import {
   Trophy,
   CircleDot,
@@ -166,21 +170,30 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
   const readyColonyShips = winner.colonyShips.ready;
   const isTechnoMages = winner.faction.id === 'techno_mages';
 
+  const getDefaultPlanetResource = (
+    p: (typeof sector.planets)[number]
+  ): 'money' | 'science' | 'material' => {
+    if (p.isOrbital) {
+      return winner.population.money.cubesOnBoard > 0 ? 'money' : 'science';
+    }
+    if (p.resource === 'any') {
+      const candidates: Array<'money' | 'science' | 'material'> = ['money', 'science', 'material'];
+      if (p.isAdvanced) {
+        const eligibleWithTech = candidates.find(
+          (r) => winner.population[r].cubesOnBoard > 0 && playerHasAdvancedPlanetTech(winner, p, r)
+        );
+        if (eligibleWithTech) return eligibleWithTech;
+      }
+      return candidates.find((r) => winner.population[r].cubesOnBoard > 0) || 'money';
+    }
+    return p.resource as 'money' | 'science' | 'material';
+  };
+
   const getPlannedPlanetResource = (pIdx: number): 'money' | 'science' | 'material' | undefined => {
     const p = sector.planets[pIdx];
     if (!p) return undefined;
-    if (p.isOrbital) {
-      return planetResourceChoices[pIdx] || (winner.population.money.cubesOnBoard > 0 ? 'money' : 'science');
-    }
-    if (p.resource === 'any') {
-      return (
-        planetResourceChoices[pIdx] ||
-        (winner.population.money.cubesOnBoard > 0
-          ? 'money'
-          : winner.population.science.cubesOnBoard > 0
-          ? 'science'
-          : 'material')
-      );
+    if (p.isOrbital || p.resource === 'any') {
+      return planetResourceChoices[pIdx] || getDefaultPlanetResource(p);
     }
     return p.resource as 'money' | 'science' | 'material';
   };
@@ -198,8 +211,12 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
       setSelectedPlanetIndices(selectedPlanetIndices.filter((i) => i !== idx));
     } else {
       const p = sector.planets[idx];
-      const cost = p ? getColonizeColonyShipCost(winner, p, getPlannedPlanetResource(idx)) : 1;
+      const plannedRes = getPlannedPlanetResource(idx);
+      const cost = p ? getColonizeColonyShipCost(winner, p, plannedRes) : 1;
       if (remainingColonyShips >= cost) {
+        if (p && (p.isOrbital || p.resource === 'any') && plannedRes && !planetResourceChoices[idx]) {
+          setPlanetResourceChoices((prev) => ({ ...prev, [idx]: plannedRes }));
+        }
         setSelectedPlanetIndices([...selectedPlanetIndices, idx]);
       }
     }
@@ -209,10 +226,19 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
     if (!canControl) return;
     // If not claiming influence or cannot claim, clear planet colonization
     const effectivePlanets = canClaim && (claimInfluence || alreadyControls) ? selectedPlanetIndices : [];
+    const effectiveResourceChoices: Record<number, 'money' | 'science' | 'material'> = {
+      ...planetResourceChoices,
+    };
+    for (const idx of effectivePlanets) {
+      const p = sector.planets[idx];
+      if (p && (p.isOrbital || p.resource === 'any') && !effectiveResourceChoices[idx]) {
+        effectiveResourceChoices[idx] = getDefaultPlanetResource(p);
+      }
+    }
     onConfirm(
       canClaim && !alreadyControls ? claimInfluence : false,
       effectivePlanets,
-      planetResourceChoices
+      effectiveResourceChoices
     );
   };
 
@@ -784,17 +810,9 @@ export const CombatConquestModal: React.FC<CombatConquestModalProps> = ({
                         const isSelected = selectedPlanetIndices.includes(pIdx);
                         const isWild = planet.resource === 'any';
                         const isOrb = !!planet.isOrbital;
-                        const defaultRes: 'money' | 'science' | 'material' = isOrb
-                          ? winner.population.money.cubesOnBoard > 0
-                            ? 'money'
-                            : 'science'
-                          : winner.population.money.cubesOnBoard > 0
-                          ? 'money'
-                          : winner.population.science.cubesOnBoard > 0
-                          ? 'science'
-                          : 'material';
-                        const chosenRes = planetResourceChoices[pIdx] || defaultRes;
-                        const displayResource = isWild || isOrb ? chosenRes : planet.resource;
+                        const defaultRes = getDefaultPlanetResource(planet);
+                        const chosenRes = isWild || isOrb ? (planetResourceChoices[pIdx] || defaultRes) : (planet.resource as 'money' | 'science' | 'material');
+                        const displayResource = chosenRes;
                         const check = canColonizePlanetSlot(winner, planet, chosenRes);
                         const shipCost = getColonizeColonyShipCost(winner, planet, chosenRes);
                         const canSelect = isSelected || (check.canColonize && remainingColonyShips >= shipCost);

@@ -239,10 +239,10 @@ export const CombatSimulatorModal: React.FC<CombatSimulatorModalProps> = ({
     }
   }, [toastMessage]);
 
-  // Sectors with pending combat or fleets in game
+  // Sectors with pending combat or fleets in game (split Nebula sectors into all 3 subsectors)
   const pendingCombatSectors = useMemo(() => {
     if (!gameState) return [];
-    return findSectorsWithPendingCombat(gameState);
+    return findSectorsWithPendingCombat(gameState, { includeEmptyNebulaSubsectors: true });
   }, [gameState]);
 
   // Handle Sector Import (supports Nebula subsectors)
@@ -521,8 +521,11 @@ export const CombatSimulatorModal: React.FC<CombatSimulatorModalProps> = ({
                     <option
                       key={`${s.sector.id}${s.subsector ? `_sub_${s.subsector}` : ''}`}
                       value={`${s.sector.id}${s.subsector ? `__sub_${s.subsector}` : ''}`}
+                      disabled={s.isEmpty}
                     >
-                      {s.description}
+                      {s.isEmpty
+                        ? l(`Sector ${s.sectorNumber} · Sub ${s.subsector}: Empty`, `星区 ${s.sectorNumber} · 子区 ${s.subsector}：无飞船`)
+                        : s.description}
                     </option>
                   ))}
                 </select>

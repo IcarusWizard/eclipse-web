@@ -13243,9 +13243,15 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
             onSelectSector: () => {},
           })
         );
-        expect(map156Html).toContain('Sub 1 ❓');
-        expect(map156Html).toContain('Sub 2 ❓');
-        expect(map156Html).toContain('Sub 3 👾');
+        expect(map156Html).toContain('Sub 1');
+        expect(map156Html).toContain('Sub 2');
+        expect(map156Html).toContain('Sub 3');
+        expect(map156Html).not.toContain('Sub 1 ❓');
+        expect(map156Html).not.toContain('Sub 2 ❓');
+        expect(map156Html).not.toContain('Sub 3 👾');
+        expect(map156Html).toContain('data-testid="nebula-sub-1-discovery"');
+        expect(map156Html).toContain('data-testid="nebula-sub-2-discovery"');
+        expect(map156Html).toContain('data-testid="nebula-sub-3-ancient"');
 
         // Verify SectorInspector Nebula breakdown
         const { SectorInspector } = await import('../../components/map/SectorInspector');
@@ -16204,7 +16210,7 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         expect(moveModalHtml).toContain('395');
         expect(moveModalHtml).toContain('➔ Sub <!-- -->1');
 
-        // 6. HexGalaxyMap shows subsector ship count on wedge badges
+        // 6. HexGalaxyMap renders clean subsector labels & per-subsector fleet pills (no emoji clutter)
         const mapHtml = renderToString(
           React.createElement(HexGalaxyMap, {
             state: moveRes.newState,
@@ -16212,11 +16218,13 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
             onSelectSector: () => {},
           })
         );
-        // Sub 1 has draco_scout
+        // Sub 1 has draco_scout fleet pill
         expect(mapHtml).toContain('Sub 1');
-        expect(mapHtml).toContain('(1)');
-        // Sub 3 has ancient
-        expect(mapHtml).toContain('Sub 3 👾 (1)');
+        expect(mapHtml).toContain('data-testid="nebula-sub-1-fleets"');
+        // Sub 3 has ancient box-icon fleet pill
+        expect(mapHtml).toContain('Sub 3');
+        expect(mapHtml).toContain('data-testid="nebula-sub-3-ancient"');
+        expect(mapHtml).not.toContain('Sub 3 👾 (1)');
       });
 
       it('93. verifies Spectator Role Authorization: strictly read-only restrictions, turn gating, action bar controls disabled, and modal observer banners', async () => {
@@ -42449,6 +42457,296 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       ).replace(/<!-- -->/g, '');
       expect(zhHtml).toContain('机械种族');
       expect(zhHtml).toContain('植物种族');
+    });
+
+    it('384. unlocks Advanced Wild Habitat for Hydran Progress (Advanced Labs) and uses actual planet resource instead of MONEY in CombatConquestModal', async () => {
+      const React = (await import('react')).default;
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { CombatConquestModal } = await import('../../components/combat/CombatConquestModal');
+
+      const game = createInitialGame(2, ['hydran_progress', 'terran_federation']);
+      game.phase = 'COMBAT_PHASE';
+      const hydran = game.players[0]!;
+      hydran.colonyShips.ready = 3;
+      hydran.population.money.cubesOnBoard = 7;
+      hydran.population.science.cubesOnBoard = 7;
+      hydran.population.material.cubesOnBoard = 8;
+
+      // Reproduce Sector 214: Science (basic), Material (Advanced), Wild (Advanced)
+      const sec214 = game.sectors.find((s) => s.sectorNumber === 214) || game.sectors[2]!;
+      sec214.discOwner = undefined;
+      sec214.planets = [
+        { id: 's214_p0', resource: 'science', isAdvanced: false },
+        { id: 's214_p1', resource: 'material', isAdvanced: true },
+        { id: 's214_p2', resource: 'any', isAdvanced: true },
+      ];
+      game.pendingCombatConquest = {
+        sectorId: sec214.id,
+        winnerPlayerId: hydran.id,
+        canClaimInfluence: true,
+      };
+
+      const html = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(CombatConquestModal, {
+            state: game,
+            conquest: game.pendingCombatConquest,
+            currentSeat: 0,
+            onConfirm: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+
+      // Wild Habitat [Adv] must default to Science for Hydran (who has Advanced Labs) and be READY (unlocked)
+      const wildIdx = html.indexOf('Wild Habitat');
+      expect(wildIdx).toBeGreaterThan(-1);
+      const wildCard = html.slice(wildIdx, wildIdx + 1200);
+      expect(wildCard).toContain('Ready to Colonize');
+      expect(wildCard).not.toContain('Requires Advanced tech (Economy, Labs, or Mining) or Metasynthesis.');
+
+      // Fixed Material [Adv] remains locked since Hydran only has Advanced Labs
+      const matIdx = html.indexOf('material Planet');
+      expect(matIdx).toBeGreaterThan(-1);
+      const matCard = html.slice(matIdx, matIdx + 600);
+      expect(matCard).toContain('Requires Advanced Mining or Metasynthesis');
+
+      // Source guard: fixed planets never pass default 'money' resource to label or eligibility check
+      const fs = await import('fs');
+      const path = await import('path');
+      const modalSrc = fs.readFileSync(
+        path.join(process.cwd(), 'src', 'components', 'combat', 'CombatConquestModal.tsx'),
+        'utf-8'
+      );
+      expect(modalSrc).toContain("isWild || isOrb ? (planetResourceChoices[pIdx] || defaultRes) : (planet.resource as 'money' | 'science' | 'material')");
+
+      // Engine COMBAT_CONQUEST without explicit planetResourceChoices on Advanced Wild picks 'science' for Hydran
+      const conquestRes = executeAction(game, {
+        type: 'COMBAT_CONQUEST',
+        playerId: hydran.id,
+        sectorId: sec214.id,
+        claimInfluence: true,
+        colonizePlanetIndices: [0, 2],
+      });
+      expect(conquestRes.success).toBe(true);
+      const afterSec = conquestRes.newState.sectors.find((s) => s.id === sec214.id)!;
+      expect(afterSec.planets[0]?.colonizedResource).toBe('science');
+      expect(afterSec.planets[2]?.colonizedResource).toBe('science');
+      expect(conquestRes.newState.players[0]!.population.science.cubesOnBoard).toBe(5);
+      expect(conquestRes.newState.players[0]!.population.money.cubesOnBoard).toBe(7);
+    });
+
+    it('385. renders placed Nebula subsectors as 3 independent mini-sectors with Discovery diamonds, Ancient marker, and per-wedge fleet pills', async () => {
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { createInitialGame } = await import('../rules/setup');
+      const { createGalacticEventSectorTile } = await import('../rules/galacticEvents');
+      const { HexGalaxyMap } = await import('../../components/map/HexGalaxyMap');
+      const { SectorInspector } = await import('../../components/map/SectorInspector');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony'], ['galactic_events']);
+      const p1 = game.players[0]!;
+      const nebula395 = createGalacticEventSectorTile(395);
+      nebula395.coord = { q: 0, r: 2 };
+      nebula395.rotation = 2; // matches rotated SEC 395 screenshot
+      nebula395.subsectors = [
+        { subsector: 1, discoveryTile: { id: 'disc_n1', type: 'money', victoryPoints: 2 } },
+        { subsector: 2, discoveryTile: { id: 'disc_n2', type: 'science', victoryPoints: 2 } },
+        { subsector: 3 },
+      ];
+      nebula395.ships = [
+        { id: 'anc_395', ownerId: 'ancient', type: 'ancient', damage: 0 }, // unannotated subsector -> belongs to Sub 3
+        { id: 'p1_cru_395', ownerId: p1.id, type: 'cruiser', damage: 0, subsector: 1 },
+      ];
+      game.sectors.push(nebula395);
+
+      const mapHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(HexGalaxyMap, {
+            state: game,
+            selectedSectorId: nebula395.id,
+            selectedSubsector: 2,
+            onSelectSector: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+
+      // All 3 mini-sector wedges are independently clickable with clean labels (no ?/✓/👾 emojis)
+      expect(mapHtml).toContain('data-testid="nebula-sub-1-wedge"');
+      expect(mapHtml).toContain('data-testid="nebula-sub-2-wedge"');
+      expect(mapHtml).toContain('data-testid="nebula-sub-3-wedge"');
+      expect(mapHtml).toContain('data-testid="nebula-sub-1-wedge-hit"');
+      expect(mapHtml).toContain('data-testid="nebula-sub-2-wedge-hit"');
+      expect(mapHtml).toContain('data-testid="nebula-sub-3-wedge-hit"');
+      expect(mapHtml).not.toContain('Sub 1 ❓');
+      expect(mapHtml).not.toContain('Sub 2 ❓');
+      expect(mapHtml).not.toContain('Sub 3 👾');
+      expect(mapHtml).not.toContain('Sub 1 ✓');
+
+      // Only the selected 1/3 subsector wedge receives the cyan selection outline
+      expect(mapHtml).toContain('data-testid="nebula-sub-2-selected"');
+      expect(mapHtml).not.toContain('data-testid="nebula-sub-1-selected"');
+      expect(mapHtml).not.toContain('data-testid="nebula-sub-3-selected"');
+
+      // Discovery diamonds shown in Sub 1 & Sub 2; Ancient rendered using standard 3-box SVG pill in Sub 3 (no chevron polygon)
+      expect(mapHtml).toContain('data-testid="nebula-sub-1-discovery"');
+      expect(mapHtml).toContain('data-testid="nebula-sub-2-discovery"');
+      expect(mapHtml).toContain('data-testid="nebula-sub-3-ancient"');
+      expect(mapHtml).not.toContain('points="0,-6.5 5.2,4.2 0,1.8 -5.2,4.2"');
+      expect(mapHtml).toContain('data-testid="nebula-sub-1-fleets"');
+      expect(mapHtml).not.toContain('data-testid="nebula-sub-2-fleets"');
+      expect(mapHtml).toContain('data-testid="nebula-sub-3-fleets"');
+
+      // Verify the Ancient pill inside Sub 3 contains the 3-box triangle ShipTypeSvgBoxes (<rect> x 3 inside scale)
+      const ancientIdx = mapHtml.indexOf('data-testid="nebula-sub-3-ancient"');
+      const ancientSlice = mapHtml.slice(ancientIdx, ancientIdx + 1200);
+      expect(ancientSlice).toContain('#f43f5e');
+      expect(ancientSlice).toContain('<rect');
+
+      // Full SectorInspector (no subsector filter) counts unannotated Ancient in Sub 3 and shows owner chips
+      const inspHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(SectorInspector, {
+            sector: nebula395,
+            players: game.players,
+            activePlayer: p1,
+            onClose: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      const sub1Card = inspHtml.slice(inspHtml.indexOf('data-testid="inspector-nebula-sub-1"'), inspHtml.indexOf('data-testid="inspector-nebula-sub-2"'));
+      const sub2Card = inspHtml.slice(inspHtml.indexOf('data-testid="inspector-nebula-sub-2"'), inspHtml.indexOf('data-testid="inspector-nebula-sub-3"'));
+      const sub3Card = inspHtml.slice(inspHtml.indexOf('data-testid="inspector-nebula-sub-3"'), inspHtml.indexOf('data-testid="sector-rules-nebula"'));
+      expect(sub1Card).toContain('1 ship(s)');
+      expect(sub1Card).toContain('×1');
+      expect(sub2Card).toContain('0 ship(s)');
+      expect(sub3Card).toContain('1 ship(s)');
+      expect(sub3Card).toContain('Ancient ×1');
+
+      // Scoped SectorInspector (selectedSubsector: 1) operates strictly as that 1/3 subsector
+      const inspSub1Html = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(SectorInspector, {
+            sector: nebula395,
+            selectedSubsector: 1,
+            onSelectSubsector: () => {},
+            players: game.players,
+            activePlayer: p1,
+            onClose: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      expect(inspSub1Html).toContain('data-testid="inspector-selected-subsector"');
+      expect(inspSub1Html).toContain('SUB 1');
+      expect(inspSub1Html).toContain('data-testid="inspector-sub-tab-1"');
+      expect(inspSub1Html).toContain('data-testid="inspector-sub-tab-2"');
+      expect(inspSub1Html).toContain('data-testid="inspector-sub-tab-3"');
+      expect(inspSub1Html).toContain('data-testid="inspector-nebula-sub-1"');
+      expect(inspSub1Html).not.toContain('data-testid="inspector-nebula-sub-2"');
+      expect(inspSub1Html).not.toContain('data-testid="inspector-nebula-sub-3"');
+      expect(inspSub1Html).toContain('Sub 1 Fleets (1 Ship)');
+
+      // When Sub 1 discovery is claimed and Sub 3 Ancient defeated, both markers disappear
+      nebula395.subsectors[0] = { subsector: 1 };
+      nebula395.ships = [
+        { id: 'p1_cru_395', ownerId: p1.id, type: 'cruiser', damage: 0, subsector: 1 },
+        { id: 'p1_int_395', ownerId: p1.id, type: 'interceptor', damage: 0, subsector: 3 },
+      ];
+      const afterHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(HexGalaxyMap, {
+            state: game,
+            selectedSectorId: nebula395.id,
+            selectedSubsector: 3,
+            onSelectSector: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      expect(afterHtml).not.toContain('data-testid="nebula-sub-1-discovery"');
+      expect(afterHtml).toContain('data-testid="nebula-sub-2-discovery"');
+      expect(afterHtml).not.toContain('data-testid="nebula-sub-3-ancient"');
+      expect(afterHtml).toContain('data-testid="nebula-sub-1-fleets"');
+      expect(afterHtml).toContain('data-testid="nebula-sub-3-fleets"');
+      expect(afterHtml).toContain('data-testid="nebula-sub-3-selected"');
+    });
+
+    it('386. splits Nebula sectors into 3 subsectors in Combat Simulator import and routes unannotated Ancients to Sub 3', async () => {
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { createInitialGame } = await import('../rules/setup');
+      const { createGalacticEventSectorTile } = await import('../rules/galacticEvents');
+      const { findSectorsWithPendingCombat, loadBattleFromSector } = await import('../rules/combatSimulator');
+      const { CombatSimulatorModal } = await import('../../components/simulator/CombatSimulatorModal');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony'], ['galactic_events']);
+      const p1 = game.players[0]!;
+      const nebula395 = createGalacticEventSectorTile(395);
+      nebula395.coord = { q: 0, r: 2 };
+      nebula395.ships = [
+        { id: 'anc_unannotated', ownerId: 'ancient', type: 'ancient', damage: 0 }, // missing subsector -> Sub 3
+        { id: 'p1_cru_sub1', ownerId: p1.id, type: 'cruiser', damage: 0, subsector: 1 },
+      ];
+      game.sectors.push(nebula395);
+
+      // Occupied-only list must separate Sub 1 (Terran) and Sub 3 (Ancients) with NO false combat
+      const occupiedList = findSectorsWithPendingCombat(game);
+      const nebEntries = occupiedList.filter((e) => e.sector.id === nebula395.id);
+      expect(nebEntries.map((e) => e.subsector)).toEqual([1, 3]);
+      expect(nebEntries[0]!.hasCombat).toBe(false);
+      expect(nebEntries[0]!.participants).toEqual([p1.faction.name]);
+      expect(nebEntries[1]!.hasCombat).toBe(false);
+      expect(nebEntries[1]!.participants).toEqual(['Ancients']);
+
+      // includeEmptyNebulaSubsectors returns all 3 subsectors in order 1 -> 2 -> 3
+      const fullList = findSectorsWithPendingCombat(game, { includeEmptyNebulaSubsectors: true });
+      const allNebEntries = fullList.filter((e) => e.sector.id === nebula395.id);
+      expect(allNebEntries.map((e) => e.subsector)).toEqual([1, 2, 3]);
+      expect(allNebEntries[0]!.isEmpty).toBe(false);
+      expect(allNebEntries[1]!.isEmpty).toBe(true);
+      expect(allNebEntries[2]!.isEmpty).toBe(false);
+
+      // Loading Sub 1 loads only Terran's cruiser (+ default 2-ancient simulator placeholder); loading Sub 3 loads the real 1 Ancient
+      const b1 = loadBattleFromSector(game, nebula395.id, 1);
+      expect(b1).not.toBeNull();
+      expect(b1!.attacker.factionId).toBe(p1.faction.id);
+      expect(b1!.attacker.shipCounts).toEqual({ cruiser: 1 });
+      expect(b1!.defender.shipCounts).toEqual({ ancient: 2 });
+
+      const b3 = loadBattleFromSector(game, nebula395.id, 3);
+      expect(b3).not.toBeNull();
+      expect(b3!.defender.factionId).toBe('ancient');
+      expect(b3!.defender.shipCounts).toEqual({ ancient: 1 });
+
+      // CombatSimulatorModal dropdown renders all 3 Nebula subsector entries (with empty Sub 2 disabled)
+      const modalHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(CombatSimulatorModal, {
+            isOpen: true,
+            onClose: () => {},
+            gameState: game,
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      expect(modalHtml).toContain(`value="${nebula395.id}__sub_1"`);
+      expect(modalHtml).toContain(`value="${nebula395.id}__sub_2"`);
+      expect(modalHtml).toContain(`value="${nebula395.id}__sub_3"`);
+      expect(modalHtml).toContain('Sector 395 · Sub 1:');
+      expect(modalHtml).toContain('Sector 395 · Sub 2: Empty');
+      expect(modalHtml).toContain('Sector 395 · Sub 3: Ancients');
     });
   });
 });

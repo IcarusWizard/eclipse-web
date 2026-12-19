@@ -150,6 +150,11 @@ const AppContent: React.FC = () => {
     return loaded || createInitialGame(2);
   });
   const [selectedSector, setSelectedSector] = useState<SectorTile | null>(null);
+  const [selectedSubsector, setSelectedSubsector] = useState<1 | 2 | 3 | null>(null);
+  const handleSelectSector = (sector: SectorTile | null, subsector?: 1 | 2 | 3) => {
+    setSelectedSector(sector);
+    setSelectedSubsector(sector?.isNebula ? (subsector ?? 1) : null);
+  };
   const [selectedViewIndex, setSelectedViewIndex] = useState<number>(() => {
     if (state.isLocalGame) {
       return state.activePlayerIndex || 0;
@@ -1978,7 +1983,7 @@ const AppContent: React.FC = () => {
     setCurrentSeat('all');
     setState(newGame);
     setSelectedViewIndex(0);
-    setSelectedSector(null);
+    handleSelectSector(null);
     setIsNewGameOpen(false);
   };
 
@@ -2668,7 +2673,10 @@ const AppContent: React.FC = () => {
       targetSubsector !== undefined
         ? reachableDestinations.find(
             (opt) => opt.sectorId === destSectorId && opt.targetSubsector === targetSubsector
-          )
+          ) ||
+          (currentSimSector.id !== destSectorId
+            ? reachableExternalBySectorId.get(destSectorId)
+            : undefined)
         : reachableExternalBySectorId.get(destSectorId);
 
     if (!chosenOption || chosenOption.steps.length === 0) return;
@@ -2749,13 +2757,17 @@ const AppContent: React.FC = () => {
     setSelectedMoveShipId(shipId);
   };
 
-  const handleSelectMoveShipSector = (sectorId: string) => {
-    const dedupedInSector = deduplicateMoveFleetSelector(
+  const handleSelectMoveShipSector = (sectorId: string, subsector?: 1 | 2 | 3) => {
+    const allInSector = deduplicateMoveFleetSelector(
       playerShips,
       simulatedShipSector,
       plannedMoves,
       selectedMoveShipId
     ).filter((g) => g.simSector?.id === sectorId);
+    const matchingInSub = subsector !== undefined
+      ? allInSector.filter((g) => (g.subsector || 1) === subsector)
+      : [];
+    const dedupedInSector = matchingInSub.length > 0 ? matchingInSub : allInSector;
     if (dedupedInSector.length > 0) {
       const currentIdx = dedupedInSector.findIndex((g) => g.representative.ship.id === selectedMoveShipId);
       const nextGroup = dedupedInSector[(currentIdx + 1) % dedupedInSector.length]!;
@@ -4795,7 +4807,8 @@ const AppContent: React.FC = () => {
         <HexGalaxyMap
           state={isMoveOpen && (stagedRaidBuild || stagedJotunnMoveBuild || (stagedRegroupBuilds && stagedRegroupBuilds.length > 0) || stagedJotunnPrimary?.target === 'move') ? movePlanningState : state}
           selectedSectorId={selectedSector?.id || null}
-          onSelectSector={(s) => setSelectedSector(s)}
+          selectedSubsector={selectedSubsector}
+          onSelectSector={handleSelectSector}
           isExploreMode={effectiveExploreMode}
           onExploreTarget={handleExploreTarget}
           onColonizePlanet={!isActionsLocked && !state.pendingBankruptcy ? handleColonizePlanet : undefined}
@@ -4942,6 +4955,8 @@ const AppContent: React.FC = () => {
           <div className="absolute top-4 right-4 z-20 max-h-[calc(100vh-140px)] overflow-y-auto scrollbar-thin pointer-events-auto">
             <SectorInspector
               sector={state.sectors.find((s) => s.id === selectedSector.id) || selectedSector}
+              selectedSubsector={selectedSubsector}
+              onSelectSubsector={(sub) => setSelectedSubsector(sub)}
               players={state.players}
               activePlayer={effectiveColonizingPlayer}
               neutralShipBlueprints={state.neutralShipBlueprints}
@@ -4950,7 +4965,7 @@ const AppContent: React.FC = () => {
               allSectors={state.sectors}
               onColonizePlanet={!isActionsLocked && !state.pendingBankruptcy ? handleColonizePlanet : undefined}
               onAbandonInfluence={!isActionsLocked ? handleAbandonInfluence : undefined}
-              onClose={() => setSelectedSector(null)}
+              onClose={() => handleSelectSector(null)}
               pendingBankruptcy={state.pendingBankruptcy}
               stagedAbandonedSectorIds={stagedBankruptcySectors}
               onToggleAbandonSector={!isActionsLocked ? handleToggleAbandonSectorBankruptcy : undefined}
@@ -6031,7 +6046,7 @@ const AppContent: React.FC = () => {
             sectors={state.sectors}
             onAbandonSector={handleAbandonSectorBankruptcy}
             onEmergencyTrade={handleEmergencyTradeBankruptcy}
-            onSelectSector={(s) => setSelectedSector(s)}
+            onSelectSector={(s) => handleSelectSector(s)}
             selectedSectorId={selectedSector?.id || null}
             stagedTrades={stagedBankruptcyTrades}
             stagedAbandonedSectorIds={stagedBankruptcySectors}
@@ -6229,7 +6244,7 @@ const AppContent: React.FC = () => {
             onHoverSector={(sid) => setHoveredCombatPlannerSectorId(sid)}
             onSelectSectorById={(sid) => {
               const sec = state.sectors.find((s) => s.id === sid);
-              if (sec) setSelectedSector(sec);
+              if (sec) handleSelectSector(sec);
             }}
             onClose={() => {
               setHoveredCombatPlannerSectorId(null);
