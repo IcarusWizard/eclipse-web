@@ -42748,6 +42748,128 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(modalHtml).toContain('Sector 395 · Sub 2: Empty');
       expect(modalHtml).toContain('Sector 395 · Sub 3: Ancients');
     });
+
+    it('387. renders Pulsar READY/USED status indicators on HexGalaxyMap and SectorInspector for all players', async () => {
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { createInitialGame } = await import('../rules/setup');
+      const { createGalacticEventSectorTile } = await import('../rules/galacticEvents');
+      const { HexGalaxyMap } = await import('../../components/map/HexGalaxyMap');
+      const { SectorInspector } = await import('../../components/map/SectorInspector');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony'], ['galactic_events']);
+      const p1 = game.players[0]!;
+      const p2 = game.players[1]!;
+      const pulsar394 = createGalacticEventSectorTile(394);
+      pulsar394.coord = { q: 0, r: 2 };
+      pulsar394.discOwner = p1.id;
+      pulsar394.pulsarSlot = 'move';
+      game.sectors.push(pulsar394);
+      game.galacticEvents = {
+        pulsars: { [pulsar394.id]: { currentSlot: 'move', activatedThisRound: false } },
+        supernovas: {},
+        blackHoleDelayedShips: [],
+        nebulaTokens: {},
+      };
+
+      // 1. Owned & Ready on map + inspector (including when viewed by another player p2)
+      const readyMapHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(HexGalaxyMap, {
+            state: game,
+            selectedSectorId: pulsar394.id,
+            onSelectSector: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      expect(readyMapHtml).toContain('data-testid="pulsar-status-394"');
+      expect(readyMapHtml).toContain('READY');
+      expect(readyMapHtml).toContain('animate-pulse');
+
+      const readyInspOtherHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(SectorInspector, {
+            sector: pulsar394,
+            players: game.players,
+            activePlayer: p2,
+            isPulsarActivatedThisRound: false,
+            onClose: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      expect(readyInspOtherHtml).toContain('data-testid="inspector-pulsar-status"');
+      expect(readyInspOtherHtml).toContain('>Ready<');
+      expect(readyInspOtherHtml).toContain('ready this round');
+
+      // 2. Owned & Used (after activation) dims P core and shows USED / 已用
+      game.galacticEvents.pulsars[pulsar394.id] = { currentSlot: 'build', activatedThisRound: true };
+      pulsar394.pulsarSlot = 'build';
+      const usedMapEn = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(HexGalaxyMap, {
+            state: game,
+            selectedSectorId: pulsar394.id,
+            onSelectSector: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      expect(usedMapEn).toContain('data-testid="pulsar-status-394"');
+      expect(usedMapEn).toContain('USED');
+      expect(usedMapEn).not.toContain('READY');
+      expect(usedMapEn).toContain('strokeDasharray="2 1"'.replace('strokeDasharray', 'stroke-dasharray'));
+
+      const usedMapZh = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(HexGalaxyMap, {
+            state: game,
+            selectedSectorId: pulsar394.id,
+            onSelectSector: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      expect(usedMapZh).toContain('已用');
+
+      const usedInspHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(SectorInspector, {
+            sector: pulsar394,
+            players: game.players,
+            activePlayer: p2,
+            isPulsarActivatedThisRound: true,
+            onClose: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      expect(usedInspHtml).toContain('data-testid="inspector-pulsar-status"');
+      expect(usedInspHtml).toContain('已用');
+      expect(usedInspHtml).toContain('本轮已使用');
+
+      // 3. Unowned Pulsar hides the status pill
+      pulsar394.discOwner = undefined;
+      const unownedMapHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(HexGalaxyMap, {
+            state: game,
+            selectedSectorId: pulsar394.id,
+            onSelectSector: () => {},
+          })
+        )
+      ).replace(/<!-- -->/g, '');
+      expect(unownedMapHtml).not.toContain('data-testid="pulsar-status-394"');
+    });
   });
 });
 

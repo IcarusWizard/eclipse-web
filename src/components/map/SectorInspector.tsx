@@ -1406,14 +1406,28 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
 
             {isPulsar && (
               <div className="p-3 rounded-xl bg-cyan-950/40 border border-cyan-600/60 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-cyan-300 font-bold flex items-center gap-1.5 text-xs">
                     <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
                     {l(`Pulsar Anomaly (${sector.name || `Sector ${sector.sectorNumber}`})`, `脉冲星异常区 (${sector.name || `星区 ${sector.sectorNumber}`})`)}
                   </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-900/60 text-cyan-200 font-mono font-bold border border-cyan-600 uppercase">
-                    {l('Slot:', '槽位:')} {sector.pulsarSlot || 'move'}
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {sector.discOwner && (
+                      <span
+                        data-testid="inspector-pulsar-status"
+                        className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border uppercase ${
+                          isPulsarActivatedThisRound
+                            ? 'bg-slate-800/90 text-slate-400 border-slate-600'
+                            : 'bg-emerald-950/80 text-emerald-300 border-emerald-500/70'
+                        }`}
+                      >
+                        {isPulsarActivatedThisRound ? l('Used', '已用') : l('Ready', '可用')}
+                      </span>
+                    )}
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-900/60 text-cyan-200 font-mono font-bold border border-cyan-600 uppercase">
+                      {l('Slot:', '槽位:')} {sector.pulsarSlot || 'move'}
+                    </span>
+                  </div>
                 </div>
                 <div className="text-[11px] text-slate-300">
                   {sector.discOwner ? (
@@ -1424,7 +1438,11 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
                         <span className="text-emerald-300 font-medium">{l('Ready for free action activation this round!', '本轮可执行一次免费脉冲星行动！')}</span>
                       )
                     ) : (
-                      <span className="text-slate-400">{l('Controlled by another commander.', '由其他指挥官控制。')}</span>
+                      <span className={isPulsarActivatedThisRound ? 'text-slate-400 italic' : 'text-emerald-300/90'}>
+                        {isPulsarActivatedThisRound
+                          ? l('Controlled by another commander (already used this round).', '由其他指挥官控制（本轮已使用）。')
+                          : l('Controlled by another commander (ready this round).', '由其他指挥官控制（本轮可用）。')}
+                      </span>
                     )
                   ) : (
                     <span className="text-slate-400">{l('Control this sector with an Influence Disc to shift the disc for free actions.', '用影响力圆片控制此星区即可每轮移动圆片触发免费行动。')}</span>

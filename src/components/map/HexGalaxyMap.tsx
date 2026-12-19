@@ -1797,45 +1797,109 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                 })()}
 
                 {/* Galactic Events: Pulsar Action Spaces */}
-                {sector.isPulsar && (
-                  <g transform={`translate(${x}, ${y - 4})`} className="pointer-events-none">
-                    <circle cx="0" cy="0" r="10" fill="#0369a1" stroke="#38bdf8" strokeWidth="1.5" className="animate-pulse" />
-                    <circle cx="0" cy="0" r="5" fill="#e0f2fe" />
-                    <text x="0" y="2" textAnchor="middle" fill="#0369a1" fontSize="7" fontWeight="bold">P</text>
+                {sector.isPulsar && (() => {
+                  const pulsarState = state.galacticEvents?.pulsars?.[sector.id];
+                  const isPulsarOwned = Boolean(sector.discOwner);
+                  const isPulsarUsed = Boolean(pulsarState?.activatedThisRound);
+                  const activePulsarSlot = pulsarState?.currentSlot || sector.pulsarSlot || 'move';
+                  const hasShips = sector.ships.length > 0;
+                  const statusY = hasShips ? 31 : 36;
+                  return (
+                    <g transform={`translate(${x}, ${y - 4})`} className="pointer-events-none">
+                      <circle
+                        cx="0"
+                        cy="0"
+                        r="10"
+                        fill={isPulsarOwned && isPulsarUsed ? '#1e293b' : '#0369a1'}
+                        stroke={isPulsarOwned && isPulsarUsed ? '#64748b' : '#38bdf8'}
+                        strokeWidth="1.5"
+                        className={isPulsarOwned && !isPulsarUsed ? 'animate-pulse' : undefined}
+                        opacity={isPulsarOwned && isPulsarUsed ? '0.75' : '1'}
+                      />
+                      <circle cx="0" cy="0" r="5" fill={isPulsarOwned && isPulsarUsed ? '#475569' : '#e0f2fe'} />
+                      <text
+                        x="0"
+                        y="2"
+                        textAnchor="middle"
+                        fill={isPulsarOwned && isPulsarUsed ? '#cbd5e1' : '#0369a1'}
+                        fontSize="7"
+                        fontWeight="bold"
+                      >
+                        P
+                      </text>
 
-                    {[
-                      { slot: 'move', label: 'MOV', cx: 0, cy: -24 },
-                      { slot: 'build', label: 'BUI', cx: 22, cy: 12 },
-                      { slot: 'upgrade', label: 'UPG', cx: -22, cy: 12 },
-                    ].map((sp) => {
-                      const isOccupied = (sector.pulsarSlot || 'move') === sp.slot && !!sector.discOwner;
-                      const discOwnerPlayer = state.players.find((p) => p.id === sector.discOwner);
-                      return (
-                        <g key={sp.slot} transform={`translate(${sp.cx}, ${sp.cy})`}>
+                      {[
+                        { slot: 'move', label: 'MOV', cx: 0, cy: -24 },
+                        { slot: 'build', label: 'BUI', cx: 22, cy: 12 },
+                        { slot: 'upgrade', label: 'UPG', cx: -22, cy: 12 },
+                      ].map((sp) => {
+                        const isOccupied = activePulsarSlot === sp.slot && isPulsarOwned;
+                        const discOwnerPlayer = state.players.find((p) => p.id === sector.discOwner);
+                        return (
+                          <g
+                            key={sp.slot}
+                            transform={`translate(${sp.cx}, ${sp.cy})`}
+                            opacity={isOccupied && isPulsarUsed ? 0.55 : 1}
+                          >
+                            <circle
+                              cx="0"
+                              cy="0"
+                              r="8"
+                              fill={isOccupied ? (discOwnerPlayer?.color || '#3b82f6') : '#0f172a'}
+                              stroke={isOccupied ? (isPulsarUsed ? '#94a3b8' : '#ffffff') : '#64748b'}
+                              strokeWidth="1.2"
+                              strokeDasharray={isOccupied && isPulsarUsed ? '2 1' : undefined}
+                            />
+                            <text
+                              x="0"
+                              y="2.5"
+                              textAnchor="middle"
+                              fill={isOccupied ? '#ffffff' : '#94a3b8'}
+                              fontSize="5.5"
+                              fontWeight="bold"
+                              fontFamily="monospace"
+                            >
+                              {sp.label}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {isPulsarOwned && (
+                        <g data-testid={`pulsar-status-${sector.sectorNumber}`} transform={`translate(0, ${statusY})`}>
+                          <rect
+                            x="-21"
+                            y="-5.5"
+                            width="42"
+                            height="11"
+                            rx="5.5"
+                            fill={isPulsarUsed ? 'rgba(30, 41, 59, 0.94)' : 'rgba(6, 78, 59, 0.94)'}
+                            stroke={isPulsarUsed ? '#64748b' : '#34d399'}
+                            strokeWidth="1"
+                          />
                           <circle
-                            cx="0"
+                            cx="-13.5"
                             cy="0"
-                            r="8"
-                            fill={isOccupied ? (discOwnerPlayer?.color || '#3b82f6') : '#0f172a'}
-                            stroke={isOccupied ? '#ffffff' : '#64748b'}
-                            strokeWidth="1.2"
+                            r="2.2"
+                            fill={isPulsarUsed ? '#64748b' : '#34d399'}
                           />
                           <text
-                            x="0"
-                            y="2.5"
+                            x="2.5"
+                            y="2.3"
                             textAnchor="middle"
-                            fill={isOccupied ? '#ffffff' : '#94a3b8'}
-                            fontSize="5.5"
-                            fontWeight="bold"
+                            fill={isPulsarUsed ? '#94a3b8' : '#6ee7b7'}
+                            fontSize="6"
+                            fontWeight="900"
                             fontFamily="monospace"
+                            letterSpacing="0.3"
                           >
-                            {sp.label}
+                            {isPulsarUsed ? l('USED', '已用') : l('READY', '可用')}
                           </text>
                         </g>
-                      );
-                    })}
-                  </g>
-                )}
+                      )}
+                    </g>
+                  );
+                })()}
 
                 {/* Galactic Events: Black Hole Vortex */}
                 {sector.isBlackHole && (
@@ -2080,7 +2144,7 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                     .map((planet, pIdx) => ({ planet, pIdx }))
                     .filter((entry) => !entry.planet.isRaArtifactSlot);
                   return (
-                  <g transform={`translate(${x}, ${y + (isCenter ? 10 : 6)})`}>
+                  <g transform={`translate(${x}, ${y + (isCenter ? 10 : sector.isPulsar ? 16 : 6)})`}>
                     {nativePlanets.map(({ planet, pIdx }, nativeIdx) => {
                     const { offsetX, offsetY } = getPlanetSlotOffset(nativeIdx, nativePlanets.length);
 
@@ -2525,7 +2589,7 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                   const isContested = fleetGroups.length > 1 && !isPeacefulCoexistenceOnly;
 
                   return (
-                    <g transform={`translate(${x}, ${y + (isCenter ? 38 : 34)})`}>
+                    <g transform={`translate(${x}, ${y + (isCenter ? 38 : sector.isPulsar ? 42 : 34)})`}>
                       {fleetGroups.map((group, gIdx) => {
                         const offsetY = (gIdx - (fleetGroups.length - 1) / 2) * 17;
                         return renderFleetBadge(group, offsetY, isContested, false);
