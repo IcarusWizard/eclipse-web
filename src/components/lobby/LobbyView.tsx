@@ -935,14 +935,21 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 <div className="w-12 h-12 rounded-xl bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-400 group-hover:scale-110 transition-transform">
                   <Globe className="w-6 h-6" />
                 </div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-start justify-between gap-3">
                   <h2 className="text-xl font-display font-bold text-white group-hover:text-blue-300 transition-colors">
                     {l('Join Other Games', '加入其他对局')}
                   </h2>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-blue-950 border border-blue-500/40 text-blue-300">
-                    {waitingTables.length} {l('Open', '开放中')}
-                    {ongoingTables.length > 0 ? ` · ${ongoingTables.length} ${l('Live', '进行中')}` : ''}
-                  </span>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-blue-950 border border-blue-500/40 text-blue-300 whitespace-nowrap">
+                      {waitingTables.length} {l('Open', '开放中')}
+                    </span>
+                    {ongoingTables.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-950 border border-emerald-500/40 text-emerald-300 whitespace-nowrap inline-flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        {ongoingTables.length} {l('Live', '进行中')}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <p className="text-xs text-slate-400 leading-relaxed">
                   {l(
