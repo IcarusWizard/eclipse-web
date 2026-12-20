@@ -47,6 +47,7 @@ import {
   Zap,
   Swords,
   Lock,
+  Flag,
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -72,6 +73,10 @@ interface HeaderProps {
   onChangeSeat?: (seat: number | 'all' | 'spectator') => void;
   initialDrawerOpen?: boolean;
   onlineByUserId?: Record<string, boolean>;
+  showResignOption?: boolean;
+  canResign?: boolean;
+  resignDisabledReason?: string;
+  onRequestResign?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -97,6 +102,10 @@ export const Header: React.FC<HeaderProps> = ({
   onChangeSeat,
   initialDrawerOpen = false,
   onlineByUserId,
+  showResignOption = false,
+  canResign = false,
+  resignDisabledReason,
+  onRequestResign,
 }) => {
   const { language, l } = useLanguage();
   const [isDrawerOpen, setIsDrawerOpen] = useState(initialDrawerOpen);
@@ -1025,6 +1034,50 @@ export const Header: React.FC<HeaderProps> = ({
                       </div>
                       <ChevronRight className="w-3.5 h-3.5 text-slate-500 group-hover:text-slate-300 transition" />
                     </button>
+
+                    {/* Resign (Rare / Special Case — tucked inside Operations menu drawer, own turn only) */}
+                    {showResignOption && onRequestResign && (
+                      <button
+                        type="button"
+                        data-testid="header-resign-btn"
+                        disabled={!canResign}
+                        onClick={() => {
+                          if (!canResign) return;
+                          setIsDrawerOpen(false);
+                          onRequestResign();
+                        }}
+                        className={`w-full flex items-center justify-between p-2.5 rounded-xl border transition group ${
+                          canResign
+                            ? 'bg-rose-950/25 hover:bg-rose-950/50 border-rose-800/50 hover:border-rose-500/70 text-rose-300 cursor-pointer'
+                            : 'bg-slate-900/30 border-slate-800/80 text-slate-500 cursor-not-allowed opacity-70'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <div
+                            className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${
+                              canResign
+                                ? 'bg-rose-950/80 border-rose-700/60 text-rose-400'
+                                : 'bg-slate-900 border-slate-800 text-slate-600'
+                            }`}
+                          >
+                            <Flag className="w-3.5 h-3.5" />
+                          </div>
+                          <div className="text-left">
+                            <div className={`text-xs font-bold ${canResign ? 'text-rose-300' : 'text-slate-400'}`}>
+                              {l('Resign from Game', '投降退出对局')}
+                            </div>
+                            <div className={`text-[10px] ${canResign ? 'text-rose-400/80' : 'text-slate-500'}`}>
+                              {canResign
+                                ? l('Eliminate empire & score immediately', '移除所有组件并立即计分')
+                                : resignDisabledReason || l('Only available on your turn', '仅限轮到自己回合时可用')}
+                            </div>
+                          </div>
+                        </div>
+                        {canResign && (
+                          <ChevronRight className="w-3.5 h-3.5 text-rose-400/60 group-hover:text-rose-400 transition shrink-0" />
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

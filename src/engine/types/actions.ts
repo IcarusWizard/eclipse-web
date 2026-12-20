@@ -216,6 +216,10 @@ export interface PassAction extends BaseAction {
   forceAutoPass?: boolean;
 }
 
+export interface ResignAction extends BaseAction {
+  type: 'RESIGN';
+}
+
 export interface DiscoveryChoiceAction extends BaseAction {
   type: 'DISCOVERY_CHOICE';
   sectorId: string;
@@ -494,6 +498,7 @@ export type GameAction =
   | ColonizeAction
   | TradeAction
   | PassAction
+  | ResignAction
   | DiscoveryChoiceAction
   | ExploreControlAction
   | DiplomacyExchangeAction

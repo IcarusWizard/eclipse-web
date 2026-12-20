@@ -17,6 +17,7 @@ import {
   ReturnBlackHoleShipAction,
   DraftFactionAction,
   PassAction,
+  ResignAction,
   SetAutoPassAction,
   SetPassInAdvanceAction,
   SetCombatAutoResolveAction,
@@ -4012,6 +4013,14 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
     case 'PASS':
       return { valid: true };
 
+    case 'RESIGN': {
+      const check = canPlayerResign(state, action.playerId);
+      if (!check.allowed) {
+        return { valid: false, error: check.reason || 'Cannot resign right now.' };
+      }
+      return { valid: true };
+    }
+
     case 'TRADE': {
       const { spend: ratio } = getTradeRateForResource(player, action.fromResource);
       const toRes = action.toResource || 'money';
@@ -5531,7 +5540,8 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
     action.type !== 'CLAIM_MINOR_SPECIES' &&
     action.type !== 'BETRAY_ALLIANCE' &&
     action.type !== 'RETURN_AMBASSADOR_CUBE' &&
-    action.type !== 'SET_COMBAT_PLAN'
+    action.type !== 'SET_COMBAT_PLAN' &&
+    action.type !== 'RESIGN'
   ) {
     newState.consecutivePasses = 0;
   }
@@ -6529,6 +6539,25 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
       }
       recordPlayerPassInActionPhase(newState, player, 'manual');
       break;
+    }
+
+    case 'RESIGN': {
+      const _resignAct = action as ResignAction;
+      const resignCheck = canPlayerResign(newState, _resignAct.playerId);
+      if (!resignCheck.allowed) {
+        return { success: false, newState: state, error: resignCheck.reason || 'Cannot resign right now.' };
+      }
+      eliminatePlayerFromGame(
+        newState,
+        player,
+        `🏳️ ${player.name} resigned from the game. All ships, discs, structures, and population cubes were removed and final VP scored immediately.`,
+        'economy'
+      );
+      if (!checkLastSurvivorGameOver(newState)) {
+        advanceTurnOrAutoPass(newState, true);
+      }
+      syncExilesOrbitalShips(newState);
+      return { success: true, newState };
     }
 
     case 'DISCOVERY_CHOICE': {
@@ -10818,12 +10847,55 @@ export function executeUpkeepCalculations(state: GameState): void {
   checkNextBankruptcyOrCleanup(state);
 }
 
+export function canPlayerResign(
+  state: GameState,
+  playerId?: string | null
+): { allowed: boolean; reason?: string } {
+  if (!playerId) {
+    return { allowed: false, reason: 'No active player seat.' };
+  }
+  if (state.phase !== 'ACTION_PHASE') {
+    return { allowed: false, reason: 'You can only resign during the Action Phase.' };
+  }
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player || player.isEliminated) {
+    return { allowed: false, reason: 'Player is not active in this game.' };
+  }
+  if (state.players[state.activePlayerIndex]?.id !== player.id) {
+    return { allowed: false, reason: 'You can only resign on your own turn.' };
+  }
+  if (
+    state.activeCombat ||
+    state.pendingExplore ||
+    state.pendingExploreControl ||
+    state.pendingDiscovery ||
+    (state.pendingExploreActivations && state.pendingExploreActivations > 0) ||
+    state.pendingCombatConquest ||
+    state.pendingReputationDraw ||
+    state.pendingArtifactReward ||
+    state.pendingBankruptcy ||
+    state.pendingActionConfirmation ||
+    state.pendingDiplomacyProposal ||
+    (state.pendingPopulationReturnChoices && state.pendingPopulationReturnChoices.length > 0) ||
+    (state.pendingAmbassadorCubeReturns && state.pendingAmbassadorCubeReturns.length > 0)
+  ) {
+    return { allowed: false, reason: 'Finish all pending prompts or confirmations before resigning.' };
+  }
+  return { allowed: true };
+}
+
 export function eliminatePlayerFromGame(
   state: GameState,
   target: PlayerState,
   logMessage: string,
   logType: 'economy' | 'combat' = 'economy'
 ): void {
+  // Compute next living active player BEFORE clearEliminatedTurnState strips target.id from state.turnOrder
+  // (otherwise turnOrder.indexOf(target.id) returns -1, defaulting to 0 and accidentally skipping the next player).
+  const wasActiveTurn =
+    state.phase === 'ACTION_PHASE' && state.players[state.activePlayerIndex]?.id === target.id;
+  const preComputedNextActiveIdx = wasActiveTurn ? getNextActivePlayerIndex(state) : -1;
+
   clearEliminatedTurnState(state, target);
   target.resources.money = 0;
 
@@ -10833,17 +10905,34 @@ export function eliminatePlayerFromGame(
       state.firstPlayerIndex = firstLiving;
     }
   }
-  if (state.phase === 'ACTION_PHASE' && state.players[state.activePlayerIndex]?.id === target.id) {
-    const nextIdx = getNextActivePlayerIndex(state);
-    if (state.players[nextIdx] && !state.players[nextIdx]!.isEliminated) {
-      state.activePlayerIndex = nextIdx;
+  if (wasActiveTurn) {
+    if (
+      preComputedNextActiveIdx !== -1 &&
+      state.players[preComputedNextActiveIdx] &&
+      !state.players[preComputedNextActiveIdx]!.isEliminated &&
+      state.players[preComputedNextActiveIdx]!.id !== target.id
+    ) {
+      state.activePlayerIndex = preComputedNextActiveIdx;
+    } else {
+      const firstLiving = state.players.findIndex((p) => !p.isEliminated);
+      if (firstLiving !== -1) {
+        state.activePlayerIndex = firstLiving;
+      }
     }
   }
 
   for (const sec of state.sectors) {
     sec.ships = sec.ships.filter((s) => s.ownerId !== target.id);
+    if (sec.playerEntryOrder) {
+      sec.playerEntryOrder = sec.playerEntryOrder.filter((id) => id !== target.id);
+    }
     if (sec.discOwner === target.id) {
       sec.discOwner = undefined;
+      if (sec.structures) {
+        if (sec.structures.orbital) sec.structures.orbital = false;
+        if (sec.structures.monolith) sec.structures.monolith = false;
+      }
+      if (sec.hasMonolith) sec.hasMonolith = false;
       if (sec.isPulsar) {
         sec.pulsarSlot = undefined;
         if (state.galacticEvents?.pulsars?.[sec.id]) {
@@ -10863,6 +10952,14 @@ export function eliminatePlayerFromGame(
         pl.shrineOwner = undefined;
       }
     }
+  }
+  if (state.galacticEvents?.blackHoleDelayedShips?.length) {
+    state.galacticEvents.blackHoleDelayedShips = state.galacticEvents.blackHoleDelayedShips.filter(
+      (b) => b.ownerId !== target.id
+    );
+  }
+  if (state.pendingActionConfirmation?.playerId === target.id) {
+    state.pendingActionConfirmation = null;
   }
 
   if (

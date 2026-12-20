@@ -42939,6 +42939,171 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(gcdsEntry.hasCombat).toBe(true);
       expect(gcdsEntry.description).toContain('⚔️ Sector 1: Descendants of Draco vs GCDS');
     });
+
+    it('389. supports RESIGN via Option A elimination (own turn only, component cleanup, immediate score, ambassador cube return, 2p game over, strict confirmation modal, and Menu placement)', async () => {
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { createInitialGame } = await import('../rules/setup');
+      const { executeAction, validateAction, canPlayerResign } = await import('../rules/gameReducer');
+      const { Header } = await import('../../components/layout/Header');
+      const { ResignConfirmationModal } = await import('../../components/modals/ResignConfirmationModal');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { translateChronicleMessage } = await import('../../i18n/chronicleTranslator');
+
+      // 1. 3-player game with P1 <-> P2 ambassador pact + monolith/orbital/shrine/black-hole delayed ship
+      const game3 = createInitialGame(3, ['terran_federation', 'orion_hegemony', 'planta'], ['galactic_events']);
+      const p1 = game3.players[0]!;
+      const p2 = game3.players[1]!;
+      p1.ambassadorTiles = [p2.id];
+      p2.ambassadorTiles = [p1.id];
+      p2.ambassadorCubes = { [p1.id]: 'science' };
+      const p1Home = game3.sectors.find((s) => s.discOwner === p1.id)!;
+      p1Home.structures = { orbital: true, monolith: true };
+      p1Home.hasMonolith = true;
+      p1Home.shrineOwner = p1.id;
+      p1Home.playerEntryOrder = [p1.id, p2.id];
+      game3.galacticEvents = {
+        pulsars: {},
+        supernovas: {},
+        blackHoleDelayedShips: [
+          {
+            shipId: 'bh_p1_ship',
+            ownerId: p1.id,
+            shipType: 'interceptor',
+            blackHoleSectorNumber: 396,
+            returnRound: 2,
+          },
+        ],
+        nebulaTokens: {},
+      };
+      game3.turnOrder = [p1.id, p2.id, game3.players[2]!.id];
+      game3.activePlayerIndex = 0;
+
+      // Off-turn resign is rejected
+      expect(canPlayerResign(game3, p2.id).allowed).toBe(false);
+      expect(validateAction(game3, { type: 'RESIGN', playerId: p2.id }).valid).toBe(false);
+
+      // Non-ACTION_PHASE resign is rejected
+      const upkeepClone = { ...game3, phase: 'UPKEEP_PHASE' as const };
+      expect(canPlayerResign(upkeepClone, p1.id).allowed).toBe(false);
+
+      // Pending prompt blocks resign
+      const pendingClone = {
+        ...game3,
+        pendingDiscovery: {
+          playerId: p1.id,
+          sectorId: p1Home.id,
+          discovery: { id: 'd_test', type: 'money', victoryPoints: 2 },
+        },
+      };
+      expect(canPlayerResign(pendingClone, p1.id).allowed).toBe(false);
+
+      // Valid own-turn RESIGN for P1
+      const res3 = executeAction(game3, { type: 'RESIGN', playerId: p1.id });
+      expect(res3.success).toBe(true);
+      const after3 = res3.newState;
+      const p1After = after3.players[0]!;
+      const p2After = after3.players[1]!;
+
+      expect(p1After.isEliminated).toBe(true);
+      expect(p1After.eliminatedScoreBreakdown).toBeDefined();
+      expect(p1After.eliminatedScoreBreakdown!.sectors).toBe(0);
+      expect(after3.phase).toBe('ACTION_PHASE');
+      expect(after3.players[after3.activePlayerIndex]?.id).toBe(p2.id);
+
+      // All P1 board components removed
+      const p1HomeAfter = after3.sectors.find((s) => s.id === p1Home.id)!;
+      expect(p1HomeAfter.discOwner).toBeUndefined();
+      expect(p1HomeAfter.ships.some((s) => s.ownerId === p1.id)).toBe(false);
+      expect(p1HomeAfter.planets.some((pl) => pl.colonizedBy === p1.id)).toBe(false);
+      expect(p1HomeAfter.shrineOwner).toBeUndefined();
+      expect(p1HomeAfter.structures?.orbital).toBe(false);
+      expect(p1HomeAfter.structures?.monolith).toBe(false);
+      expect(p1HomeAfter.hasMonolith).toBe(false);
+      expect(p1HomeAfter.playerEntryOrder).not.toContain(p1.id);
+      expect(after3.galacticEvents?.blackHoleDelayedShips?.length).toBe(0);
+
+      // Ally P2 loses alliance without Traitor Tile and gets queued to return Ambassador cube
+      expect(p2After.ambassadorTiles).not.toContain(p1.id);
+      expect(p2After.hasTraitorTile).toBeFalsy();
+      expect(after3.pendingAmbassadorCubeReturns?.some((r) => r.playerId === p2.id && r.formerAllyId === p1.id)).toBe(true);
+
+      // Chinese Chronicle translation
+      const zhMsg = translateChronicleMessage(after3.log.find((l) => l.message.includes('resigned from the game'))!.message, 'zh');
+      expect(zhMsg).toContain('已投降退出对局');
+      expect(zhMsg).toContain('立即结算最终分数');
+
+      // 2. 2-player game resign ends match immediately
+      const game2 = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      game2.activePlayerIndex = 0;
+      const res2 = executeAction(game2, { type: 'RESIGN', playerId: game2.players[0]!.id });
+      expect(res2.success).toBe(true);
+      expect(res2.newState.phase).toBe('GAME_OVER');
+      expect(res2.newState.pendingAmbassadorCubeReturns).toBeNull();
+
+      // 3. Header drawer renders resign button under Operations (enabled on own turn, disabled off-turn)
+      const headerEnabled = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(Header, {
+            state: game3,
+            selectedViewIndex: 0,
+            onSelectActiveViewPlayer: () => {},
+            onNewGame: () => {},
+            initialDrawerOpen: true,
+            showResignOption: true,
+            canResign: true,
+            onRequestResign: () => {},
+          })
+        )
+      );
+      expect(headerEnabled).toContain('data-testid="header-resign-btn"');
+      expect(headerEnabled).toContain('Resign from Game');
+
+      const headerDisabled = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(Header, {
+            state: game3,
+            selectedViewIndex: 1,
+            onSelectActiveViewPlayer: () => {},
+            onNewGame: () => {},
+            initialDrawerOpen: true,
+            showResignOption: true,
+            canResign: false,
+            resignDisabledReason: '仅限轮到自己回合时可用',
+            onRequestResign: () => {},
+          })
+        )
+      );
+      expect(headerDisabled).toContain('data-testid="header-resign-btn"');
+      expect(headerDisabled).toContain('disabled=""');
+      expect(headerDisabled).toContain('仅限轮到自己回合时可用');
+
+      // 4. Strict confirmation modal starts with checkbox unchecked and confirm button disabled
+      const modalHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(ResignConfirmationModal, {
+            isOpen: true,
+            playerName: p1.name,
+            remainingActivePlayers: 2,
+            hasAllies: true,
+            onConfirm: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(modalHtml).toContain('data-testid="resign-confirmation-modal"');
+      expect(modalHtml).toContain('data-testid="resign-confirm-checkbox"');
+      expect(modalHtml).toContain('data-testid="confirm-resign-btn"');
+      expect(modalHtml).toContain('disabled=""');
+      expect(modalHtml).toContain('Only 1 active civilization will remain');
+      expect(modalHtml).toContain('return their cube');
+    });
   });
 });
 

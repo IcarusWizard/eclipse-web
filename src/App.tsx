@@ -25,6 +25,7 @@ import {
   getTraitorTilePenalty,
   shouldHideReputationTiles,
   getPlayerUpcomingCombatCount,
+  canPlayerResign,
 } from './engine/rules/gameReducer';
 import { playTurnNotificationSound } from './engine/rules/soundUtils';
 import { SHIP_PARTS } from './engine/rules/partData';
@@ -82,6 +83,7 @@ import { FactionSheetModal } from './components/common/FactionSheetModal';
 import { CombatSimulatorModal } from './components/simulator/CombatSimulatorModal';
 import { GameReplayModal } from './components/replay/GameReplayModal';
 import { BugReportModal } from './components/feedback/BugReportModal';
+import { ResignConfirmationModal } from './components/modals/ResignConfirmationModal';
 import { BugReportCornerButton } from './components/feedback/BugReportCornerButton';
 import { DiplomacyModal, PopulationResourceType } from './components/diplomacy/DiplomacyModal';
 import {
@@ -248,6 +250,7 @@ const AppContent: React.FC = () => {
   const [isTradeOpen, setIsTradeOpen] = useState<boolean>(false);
   const [isNewGameOpen, setIsNewGameOpen] = useState<boolean>(false);
   const [isBugReportOpen, setIsBugReportOpen] = useState<boolean>(false);
+  const [isResignModalOpen, setIsResignModalOpen] = useState<boolean>(false);
   const [isTurnOrderOpen, setIsTurnOrderOpen] = useState<boolean>(false);
   const [isMinorSpeciesOpen, setIsMinorSpeciesOpen] = useState<boolean>(false);
   const [isCombatPlannerOpen, setIsCombatPlannerOpen] = useState<boolean>(false);
@@ -4706,6 +4709,52 @@ const AppContent: React.FC = () => {
     );
   }
 
+  const resignSeatPlayer = currentSeat === 'spectator'
+    ? null
+    : typeof currentSeat === 'number'
+    ? state.players[currentSeat] || null
+    : activePlayer;
+  const showResignOption = Boolean(
+    currentSeat !== 'spectator' &&
+    state.phase !== 'DRAFT_PHASE' &&
+    state.phase !== 'GAME_OVER' &&
+    resignSeatPlayer &&
+    !resignSeatPlayer.isEliminated &&
+    !resignSeatPlayer.isBot
+  );
+  const resignCheck = canPlayerResign(state, resignSeatPlayer?.id);
+  const resignDisabledReason = !resignCheck.allowed
+    ? state.phase !== 'ACTION_PHASE'
+      ? l('Only available during the Action Phase', '仅限行动阶段可用')
+      : state.players[state.activePlayerIndex]?.id !== resignSeatPlayer?.id
+      ? l('Only available on your own turn', '仅限轮到自己回合时可用')
+      : l('Finish pending prompts before resigning', '请先完成当前待处理结算')
+    : undefined;
+  const handleConfirmResign = () => {
+    if (!resignSeatPlayer) return;
+    if (!canActForPlayer(resignSeatPlayer.id)) {
+      showToast(l('You can only resign for your own seat.', '只能为自己的席位操作投降。'));
+      setIsResignModalOpen(false);
+      return;
+    }
+    const res = executeAction(state, {
+      type: 'RESIGN',
+      playerId: resignSeatPlayer.id,
+    });
+    if (res.success) {
+      setState(res.newState);
+      setIsResignModalOpen(false);
+      showToast(
+        l(
+          `${resignSeatPlayer.name} resigned from the game.`,
+          `${resignSeatPlayer.name} 已投降退出对局。`
+        )
+      );
+    } else {
+      showToast(res.error || l('Cannot resign right now.', '当前无法投降。'));
+    }
+  };
+
   return (
     <div className="w-screen h-screen h-dvh min-h-dvh flex flex-col bg-slate-950 text-slate-100 overflow-hidden font-sans select-none">
       {/* Top Header */}
@@ -4731,6 +4780,10 @@ const AppContent: React.FC = () => {
         currentUser={currentUser}
         onChangeSeat={handleChangeSeat}
         onOpenManageSeats={() => setIsManageSeatsOpen(true)}
+        showResignOption={showResignOption}
+        canResign={resignCheck.allowed}
+        resignDisabledReason={resignDisabledReason}
+        onRequestResign={() => setIsResignModalOpen(true)}
       />
 
       {/* Outdated Client Version Banner (shown only if mid-action deferred auto-reload or single auto-reload failed) */}
@@ -6261,6 +6314,20 @@ const AppContent: React.FC = () => {
         tableNumber={tableNum}
         currentUser={currentUser}
         onSuccess={(msg) => showToast(msg)}
+      />
+
+      <ResignConfirmationModal
+        isOpen={isResignModalOpen && Boolean(resignSeatPlayer)}
+        playerName={resignSeatPlayer ? getPlayerDisplayName(resignSeatPlayer) : ''}
+        remainingActivePlayers={state.players.filter((p) => !p.isEliminated).length}
+        hasAllies={Boolean(
+          resignSeatPlayer &&
+          state.players.some(
+            (ally) => ally.id !== resignSeatPlayer.id && !ally.isEliminated && ally.ambassadorTiles?.includes(resignSeatPlayer.id)
+          )
+        )}
+        onConfirm={handleConfirmResign}
+        onClose={() => setIsResignModalOpen(false)}
       />
 
 

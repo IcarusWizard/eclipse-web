@@ -786,6 +786,9 @@ export function translateChronicleMessage(message: string, language: AppLanguage
     return '🏆 银河胜利：所有文明均已崩溃！';
   }
 
+  m = message.match(/^🏳️ (.+?) resigned from the game\. All ships, discs, structures, and population cubes were removed and final VP scored immediately\.$/);
+  if (m) return `🏳️ ${m[1]} 已投降退出对局。其所有飞船、影响力圆片、建筑与人口方块均已移除，并已立即结算最终分数。`;
+
   m = message.match(/^(.+?) abandoned Sector (\d+) during bankruptcy, saving (\d+) upkeep!$/);
   if (m) return `${m[1]} 在破产清算中放弃了星区 ${m[2]}，节省了 ${m[3]} 信用维护费！`;
 
