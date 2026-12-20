@@ -115,6 +115,8 @@ interface LobbyViewProps {
   onOpenGallery?: () => void;
   onOpenReplay?: (tableId: string) => void;
   onOpenCombatSimulator?: () => void;
+  initialSection?: LobbySection;
+  initialJoinTab?: 'waiting' | 'ongoing';
 }
 
 export type LobbySection = 'hub' | 'create' | 'join' | 'my_games';
@@ -125,12 +127,15 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   onOpenGallery,
   onOpenReplay,
   onOpenCombatSimulator,
+  initialSection = 'hub',
+  initialJoinTab = 'waiting',
 }) => {
   const { language, l } = useLanguage();
   const isSSR = typeof window === 'undefined';
   const [currentUser, setCurrentUser] = useState<UserSession>(() => getCurrentUser());
   const [showUserModal, setShowUserModal] = useState<boolean>(false);
-  const [activeSection, setActiveSection] = useState<LobbySection>('hub');
+  const [activeSection, setActiveSection] = useState<LobbySection>(initialSection);
+  const [joinTab, setJoinTab] = useState<'waiting' | 'ongoing'>(initialJoinTab);
   const [myGamesStatusFilter, setMyGamesStatusFilter] = useState<'all' | 'need_players' | 'running' | 'done'>('all');
   const [savedTables, setSavedTables] = useState<SavedTableSummary[]>(() => listSavedTables());
   const [gameMode, setGameMode] = useState<'normal' | 'local'>(() => currentUser.role === 'guest' ? 'local' : 'normal');
@@ -636,6 +641,15 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
         return;
       }
     }
+    const isAlreadySeated = Boolean(
+      (table?.members || []).some(
+        (m) => m.userId === currentUser.id && typeof m.seat === 'number' && m.seat >= 0
+      )
+    );
+    if (!isLocal && effectiveSeat === 'spectator' && isAlreadySeated && table && getTableStatusCategory(table) === 'running') {
+      onJoinTable(tableId, 'spectator');
+      return;
+    }
     const regRes = await registerTableMember(tableId, {
       userId: currentUser.id,
       name: currentUser.name,
@@ -689,6 +703,13 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       !t.isLocalGame &&
       !isGuestCreatedOnlineTable(t) &&
       getTableStatusCategory(t) === 'need_players' &&
+      t.phase !== 'GAME_OVER'
+  );
+  const ongoingTables = savedTables.filter(
+    (t) =>
+      !t.isLocalGame &&
+      !isGuestCreatedOnlineTable(t) &&
+      getTableStatusCategory(t) === 'running' &&
       t.phase !== 'GAME_OVER'
   );
 
@@ -920,6 +941,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   </h2>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-blue-950 border border-blue-500/40 text-blue-300">
                     {waitingTables.length} {l('Open', '开放中')}
+                    {ongoingTables.length > 0 ? ` · ${ongoingTables.length} ${l('Live', '进行中')}` : ''}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 leading-relaxed">
@@ -1666,10 +1688,15 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 <div>
                   <h2 className="text-xl font-display font-bold text-white">{l('Join Other Games', '加入其他对局')}</h2>
                   <p className="text-xs text-slate-400">
-                    {l(
-                      'Tables that are waiting for players (not started yet). Select an open seat to join.',
-                      '正在等待玩家加入的未开局房间。选择一个空余席位即可入座。'
-                    )}
+                    {joinTab === 'waiting'
+                      ? l(
+                          'Tables that are waiting for players (not started yet). Select an open seat to join.',
+                          '正在等待玩家加入的未开局房间。选择一个空余席位即可入座。'
+                        )
+                      : l(
+                          'On-going multiplayer tables. Spectate any match live (guest users allowed).',
+                          '正在进行中的联机对局，仅支持观战旁观（游客同样可以观战）。'
+                        )}
                   </p>
                 </div>
               </div>
@@ -1743,8 +1770,44 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
               </div>
             )}
 
-            {/* Waiting Tables List */}
-            {waitingTables.length === 0 ? (
+            {/* Inner Tabs: Waiting Tables (default) | On-Going Tables (spectate only) */}
+            <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 self-start">
+              <button
+                type="button"
+                data-testid="join-tab-waiting"
+                onClick={() => setJoinTab('waiting')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  joinTab === 'waiting'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>{l('Waiting Tables', '等待中牌桌')}</span>
+                <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${joinTab === 'waiting' ? 'bg-blue-800/80 text-blue-100' : 'bg-slate-800 text-slate-400'}`}>
+                  {waitingTables.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="join-tab-ongoing"
+                onClick={() => setJoinTab('ongoing')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  joinTab === 'ongoing'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>{l('On-Going Tables', '进行中牌桌')}</span>
+                <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${joinTab === 'ongoing' ? 'bg-emerald-800/80 text-emerald-100' : 'bg-slate-800 text-slate-400'}`}>
+                  {ongoingTables.length}
+                </span>
+              </button>
+            </div>
+
+            {/* Waiting Tables List (Default Tab) */}
+            {joinTab === 'waiting' && (waitingTables.length === 0 ? (
               <div className="p-12 text-center flex flex-col items-center justify-center gap-3 bg-slate-950/50 rounded-2xl border border-dashed border-slate-800">
                 <Users className="w-10 h-10 text-slate-600 mb-1" />
                 <h3 className="text-base font-bold text-slate-300">{l('No Tables Waiting for Players', '暂无等待中的牌桌')}</h3>
@@ -1948,7 +2011,136 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                   );
                 })}
               </div>
-            )}
+            ))}
+
+            {/* On-Going Tables List (Spectate Only — Guests Allowed) */}
+            {joinTab === 'ongoing' && (ongoingTables.length === 0 ? (
+              <div
+                data-testid="ongoing-tables-empty"
+                className="p-12 text-center flex flex-col items-center justify-center gap-3 bg-slate-950/50 rounded-2xl border border-dashed border-slate-800"
+              >
+                <Eye className="w-10 h-10 text-slate-600 mb-1" />
+                <h3 className="text-base font-bold text-slate-300">
+                  {l('No On-Going Tables Right Now', '暂无进行中的牌桌')}
+                </h3>
+                <p className="text-xs text-slate-500 max-w-sm">
+                  {l(
+                    'Active multiplayer matches will appear here so anyone (including guests) can spectate live.',
+                    '正在进行的联机对局会显示在这里，所有用户（包括游客）均可进入观战。'
+                  )}
+                </p>
+              </div>
+            ) : (
+              <div data-testid="ongoing-tables-list" className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {ongoingTables.map((table) => {
+                  const expansions = getTableExpansions(table);
+                  const phaseLabel = table.phase ? translateGamePhase(table.phase, language) : '';
+                  return (
+                    <div
+                      key={table.id}
+                      data-testid={`ongoing-table-card-${table.id}`}
+                      className="bg-slate-950/90 border border-emerald-900/60 rounded-xl p-4 flex flex-col justify-between gap-4 shadow-md"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-display font-black text-white">
+                            {l(`Table #${getTableDisplayCode(table)}`, `#${getTableDisplayCode(table)} 号桌`)}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-900 border border-slate-700 text-slate-300">
+                              {l(`R${table.round || 1}/${table.maxRounds || 8}`, `第 ${table.round || 1}/${table.maxRounds || 8} 轮`)}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 inline-flex items-center gap-1">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                              {l('In Progress', '进行中')}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="text-[11px] text-slate-400">
+                          {table.playerNames && table.playerNames.length > 0
+                            ? table.playerNames.join(', ')
+                            : `${table.playerCount} ${l('Players', '名玩家')}`}
+                        </div>
+
+                        {(phaseLabel || table.activePlayerName) && (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400 pt-0.5">
+                            {phaseLabel && (
+                              <span>
+                                {l('Phase:', '阶段：')}{' '}
+                                <span className="text-slate-200 font-semibold">{phaseLabel}</span>
+                              </span>
+                            )}
+                            {table.activePlayerName && (
+                              <span>
+                                {l('Active:', '当前行动：')}{' '}
+                                <span className="text-cyan-300 font-semibold">{table.activePlayerName}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Enabled Expansions List */}
+                      <div className="space-y-1 pt-1.5 border-t border-slate-800/80">
+                        <span className="text-[10px] font-mono uppercase text-slate-500 font-bold block">
+                          {l('Expansions Enabled', '已启用扩展')}
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          {expansions.length === 0 ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] bg-slate-900 border border-slate-800 text-slate-400">
+                              {l('Base Game (No Expansions)', '基础版（无扩展）')}
+                            </span>
+                          ) : (
+                            expansions.map((expId) => {
+                              const def = AVAILABLE_EXPANSIONS.find((e) => e.id === expId);
+                              return (
+                                <span
+                                  key={expId}
+                                  className="px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-950/70 border border-purple-700/60 text-purple-300"
+                                  title={def ? translateExpansionDesc(def.id, def.description, language) : expId}
+                                >
+                                  {def ? translateExpansionName(def.id, def.name, language) : expId}
+                                </span>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Footer: Spectate Only (guests allowed) + Share */}
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] text-slate-500 inline-flex items-center gap-1">
+                            <Lock className="w-2.5 h-2.5" />
+                            {l('Spectator only', '仅限观战')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyShareLink(table.id)}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                          >
+                            <Share2 className="w-3 h-3" />
+                            <span>{copiedLinkTableId === table.id ? l('Copied!', '已复制！') : l('Share', '分享')}</span>
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid={`ongoing-spectate-${table.id}`}
+                          onClick={() => handleJoinFromList(table.id, 'spectator')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider transition cursor-pointer"
+                          title={l('Spectate this on-going match (guest users allowed)', '观战此进行中对局（游客也可观战）')}
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{l('Spectate', '观战')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         )}
 

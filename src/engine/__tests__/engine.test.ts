@@ -43104,6 +43104,87 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(modalHtml).toContain('Only 1 active civilization will remain');
       expect(modalHtml).toContain('return their cube');
     });
+
+    it('390. renders Waiting Tables (default) and On-Going Tables (spectate-only, guests allowed) inner tabs in Join Other Games', async () => {
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { LobbyView } = await import('../../components/lobby/LobbyView');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { getTableStatusCategory } = await import('../rules/persistence');
+
+      const waitingHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(LobbyView, {
+            onStartNewGame: () => {},
+            onJoinTable: () => {},
+            initialSection: 'join',
+          })
+        )
+      );
+      // Both inner tabs render and Waiting Tables is active by default
+      expect(waitingHtml).toContain('data-testid="join-tab-waiting"');
+      expect(waitingHtml).toContain('data-testid="join-tab-ongoing"');
+      expect(waitingHtml).toContain('Waiting Tables');
+      expect(waitingHtml).toContain('On-Going Tables');
+      expect(waitingHtml).toContain('bg-blue-600 text-white');
+      expect(waitingHtml).not.toContain('data-testid="ongoing-tables-empty"');
+      expect(waitingHtml).not.toContain('data-testid="ongoing-tables-list"');
+
+      // On-Going Tables tab shows spectate-only empty state when no running tables are cached in SSR
+      const ongoingHtmlZh = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(LobbyView, {
+            onStartNewGame: () => {},
+            onJoinTable: () => {},
+            initialSection: 'join',
+            initialJoinTab: 'ongoing',
+          })
+        )
+      );
+      expect(ongoingHtmlZh).toContain('等待中牌桌');
+      expect(ongoingHtmlZh).toContain('进行中牌桌');
+      expect(
+        ongoingHtmlZh.includes('data-testid="ongoing-tables-list"') ||
+        ongoingHtmlZh.includes('data-testid="ongoing-tables-empty"')
+      ).toBe(true);
+      if (ongoingHtmlZh.includes('data-testid="ongoing-tables-list"')) {
+        expect(ongoingHtmlZh).toContain('data-testid="ongoing-spectate-');
+        expect(ongoingHtmlZh).toContain('观战');
+        expect(ongoingHtmlZh).toContain('仅限观战');
+      }
+      expect(ongoingHtmlZh).toContain('游客同样可以观战');
+
+      // Confirm running online table classification and source guard for spectate-only card & guest bypass
+      expect(
+        getTableStatusCategory({
+          id: 'tbl_live_390',
+          savedAt: Date.now(),
+          round: 3,
+          maxRounds: 8,
+          phase: 'ACTION_PHASE',
+          playerCount: 4,
+          playerNames: ['Alice', 'Bob', 'Carol', 'Dave'],
+          activePlayerName: 'Alice',
+          isGameStarted: true,
+        } as any)
+      ).toBe('running');
+
+      const fs = await import('fs');
+      const path = await import('path');
+      const lobbySrc = fs.readFileSync(
+        path.join(process.cwd(), 'src', 'components', 'lobby', 'LobbyView.tsx'),
+        'utf-8'
+      );
+      const ongoingMatches = lobbySrc.match(/data-testid="ongoing-tables-list"/g) || [];
+      expect(ongoingMatches.length).toBe(1); // No duplicate block
+      expect(lobbySrc).toContain("handleJoinFromList(table.id, 'spectator')");
+      expect(lobbySrc).toContain("effectiveSeat === 'spectator' && isAlreadySeated && table && getTableStatusCategory(table) === 'running'");
+      expect(lobbySrc).toContain("Spectator only");
+    });
   });
 });
 
