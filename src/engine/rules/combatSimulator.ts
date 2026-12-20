@@ -782,21 +782,16 @@ export function simulateSingleBattle(
 }
 
 /**
- * Determines whether two factions are peaceful allies (e.g., Descendants of Draco & Ancients/NPCs).
- * In Eclipse rules, Descendants of Draco and Ancients/Guardians/GCDS never battle each other.
+ * Determines whether two factions are peaceful allies (Descendants of Draco or Children of Light with Ancients).
+ * In official Eclipse rules, peaceful coexistence applies strictly to neutral Ancients — NOT Guardians or GCDS.
  */
 export function isPeacefulCombatPair(factionA?: string, factionB?: string): boolean {
   if (!factionA || !factionB) return false;
-  const npcs = ['ancient', 'guardian', 'gcds'];
-  if (
-    (factionA === 'descendants_of_draco' && npcs.includes(factionB)) ||
-    (factionB === 'descendants_of_draco' && npcs.includes(factionA))
-  ) {
-    return true;
-  }
+  const isPeacefulAncientFaction = (id: string) =>
+    id === 'descendants_of_draco' || id === 'children_of_light';
   return (
-    (factionA === 'children_of_light' && factionB === 'ancient') ||
-    (factionB === 'children_of_light' && factionA === 'ancient')
+    (isPeacefulAncientFaction(factionA) && factionB === 'ancient') ||
+    (isPeacefulAncientFaction(factionB) && factionA === 'ancient')
   );
 }
 
@@ -1269,6 +1264,17 @@ function getNebulaShipSubsector(ship: { subsector?: number; ownerId: string }): 
   return 1;
 }
 
+function isOnlyPeacefulAncientCoexistence(
+  playerShipOwnerIds: string[],
+  npcParticipants: string[],
+  players: GameState['players']
+): boolean {
+  if (playerShipOwnerIds.length !== 1) return false;
+  if (npcParticipants.length !== 1 || npcParticipants[0] !== 'Ancients') return false;
+  const player = players.find((p) => p.id === playerShipOwnerIds[0]);
+  return player?.faction?.id === 'descendants_of_draco' || player?.faction?.id === 'children_of_light';
+}
+
 export function findSectorsWithPendingCombat(
   gameState: GameState,
   options?: { includeEmptyNebulaSubsectors?: boolean }
@@ -1324,8 +1330,11 @@ export function findSectorsWithPendingCombat(
         participantNames.push(...npcParticipants);
 
         const isPendingCombat =
-          (playerShipOwnerIds.length >= 2) ||
-          (playerShipOwnerIds.length >= 1 && npcParticipants.length > 0) ||
+          !isOnlyPeacefulAncientCoexistence(playerShipOwnerIds, npcParticipants, gameState.players) &&
+          (
+            (playerShipOwnerIds.length >= 2) ||
+            (playerShipOwnerIds.length >= 1 && npcParticipants.length > 0)
+          ) ||
           (gameState.activeCombat &&
             gameState.activeCombat.sectorId === sector.id &&
             (gameState.activeCombat.subsector ?? 1) === subIdx);
@@ -1379,8 +1388,11 @@ export function findSectorsWithPendingCombat(
       participantNames.push(...npcParticipants);
 
       const isPendingCombat =
-        (playerShipOwnerIds.length >= 2) ||
-        (playerShipOwnerIds.length >= 1 && npcParticipants.length > 0) ||
+        !isOnlyPeacefulAncientCoexistence(playerShipOwnerIds, npcParticipants, gameState.players) &&
+        (
+          (playerShipOwnerIds.length >= 2) ||
+          (playerShipOwnerIds.length >= 1 && npcParticipants.length > 0)
+        ) ||
         (gameState.activeCombat && gameState.activeCombat.sectorId === sector.id);
 
       if (ships.length > 0 || hasAncients || hasGuardian || hasGcds) {
@@ -1459,27 +1471,28 @@ export function loadBattleFromSector(
   if (distinctOwners.length === 0) return null;
 
   // Order owners by entry order (Rulebook page 20 & Descendants of Draco faction ability):
-  // NPCs are passive defenders and original occupants, placed before players.
+  // Draco shields neutral Ancients only — NOT Guardians or GCDS.
   const dracoPlayerInSector = gameState.players.find(
     (p) => p.faction.id === 'descendants_of_draco' && distinctOwners.includes(p.id)
   );
-  const hasNpcShips = hasAncients || hasGuardian || hasGcds;
-
   const orderedOwners: string[] = [];
 
-  if (dracoPlayerInSector && hasNpcShips) {
-    // NPCs and original discOwner are placed first; Draco is placed right after them (ahead of entrants)
-    // so that when combat pairs from the end in reverse entry order, invaders fight Draco before NPCs.
-    for (const npc of ['ancient', 'guardian', 'gcds']) {
-      if (distinctOwners.includes(npc) && !orderedOwners.includes(npc)) {
-        orderedOwners.push(npc);
-      }
+  if (dracoPlayerInSector && hasAncients) {
+    // Ancients and original discOwner are placed first; Draco is placed right after them (ahead of entrants)
+    // so that when combat pairs from the end in reverse entry order, invaders fight Draco before Ancients.
+    if (distinctOwners.includes('ancient') && !orderedOwners.includes('ancient')) {
+      orderedOwners.push('ancient');
     }
     if (sector.discOwner && distinctOwners.includes(sector.discOwner) && !orderedOwners.includes(sector.discOwner)) {
       orderedOwners.push(sector.discOwner);
     }
     if (!orderedOwners.includes(dracoPlayerInSector.id)) {
       orderedOwners.push(dracoPlayerInSector.id);
+    }
+    for (const npc of ['guardian', 'gcds']) {
+      if (distinctOwners.includes(npc) && !orderedOwners.includes(npc)) {
+        orderedOwners.push(npc);
+      }
     }
   } else {
     if (sector.discOwner && distinctOwners.includes(sector.discOwner) && !orderedOwners.includes(sector.discOwner)) {

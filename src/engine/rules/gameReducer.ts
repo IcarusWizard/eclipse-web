@@ -7070,8 +7070,7 @@ function internalExecuteAction(state: GameState, action: GameAction): ActionResu
             const remainingOwners = Array.from(new Set(relevantShips.map((s) => s.ownerId)));
             const hasMoreCombatsInSector =
               remainingOwners.length > 1 &&
-              !(remainingOwners.length === 2 && remainingOwners.includes('ancient') && remainingOwners.some((o) => coexistsPeacefullyWithNeutralAncients(newState.players.find((p) => p.id === o)))) &&
-              !(remainingOwners.length === 2 && remainingOwners.some((o) => ['ancient', 'guardian', 'gcds'].includes(o)) && remainingOwners.some((o) => newState.players.find((p) => p.id === o)?.faction.id === 'descendants_of_draco'));
+              !(remainingOwners.length === 2 && remainingOwners.includes('ancient') && remainingOwners.some((o) => coexistsPeacefullyWithNeutralAncients(newState.players.find((p) => p.id === o))));
 
             if (hasMoreCombatsInSector) {
               // Winner continues to fight the next player WITHOUT repairing ship damage!
@@ -10409,24 +10408,26 @@ export function checkAndTriggerCombat(state: GameState): void {
     // then the winner continue to attack the next player without repairing the ship. The player who control the sector is always consider the one who enter the system first."
     // Descendants of Draco faction ability:
     // "If other players enter a sector containing your ships and Ancients, they must fight you first. If they defeat your ships, they then fight the Ancients."
+    // Note: Applies strictly to Ancients — NOT Guardians or GCDS.
     const dracoPlayerInSector = state.players.find(
       (p) => p.faction.id === 'descendants_of_draco' && distinctOwners.includes(p.id)
     );
-    const hasNpcShips = distinctOwners.some((o) => ['ancient', 'guardian', 'gcds'].includes(o));
+    const hasAncientShips = distinctOwners.includes('ancient');
 
     const orderedOwners: string[] = [];
-    if (dracoPlayerInSector && hasNpcShips) {
-      // Ancients/NPCs are placed before Draco so that in reverse entry order, Draco is fought first!
-      for (const npc of ['ancient', 'guardian', 'gcds']) {
-        if (distinctOwners.includes(npc) && !orderedOwners.includes(npc)) {
-          orderedOwners.push(npc);
-        }
-      }
+    if (dracoPlayerInSector && hasAncientShips) {
+      // Ancients are placed before Draco so that in reverse entry order, Draco is fought first!
+      orderedOwners.push('ancient');
       if (sector.discOwner && distinctOwners.includes(sector.discOwner) && !orderedOwners.includes(sector.discOwner)) {
         orderedOwners.push(sector.discOwner);
       }
       if (!orderedOwners.includes(dracoPlayerInSector.id)) {
         orderedOwners.push(dracoPlayerInSector.id);
+      }
+      for (const npc of ['guardian', 'gcds']) {
+        if (distinctOwners.includes(npc) && !orderedOwners.includes(npc)) {
+          orderedOwners.push(npc);
+        }
       }
     } else {
       if (sector.discOwner && distinctOwners.includes(sector.discOwner)) {
@@ -10453,14 +10454,14 @@ export function checkAndTriggerCombat(state: GameState): void {
     let attackerOwnerId = orderedOwners[orderedOwners.length - 1];
     let defenderOwnerId = orderedOwners[orderedOwners.length - 2];
 
-    // Draco does not battle Ancients/GCDS/Guardians.
-    // Also, if other players enter a sector containing Draco's ships and Ancients, they must fight Draco first!
-    if (dracoPlayerInSector && hasNpcShips) {
-      if (['ancient', 'gcds', 'guardian'].includes(attackerOwnerId) || ['ancient', 'gcds', 'guardian'].includes(defenderOwnerId)) {
+    // Draco does not battle Ancients (but DOES battle Guardians and GCDS normally).
+    // If other players enter a sector containing Draco's ships and Ancients, they must fight Draco first!
+    if (dracoPlayerInSector && hasAncientShips) {
+      if (attackerOwnerId === 'ancient' || defenderOwnerId === 'ancient') {
         const nonDracoPlayerId = [attackerOwnerId, defenderOwnerId].find(
-          (id) => !['ancient', 'gcds', 'guardian'].includes(id) && id !== dracoPlayerInSector.id
+          (id) => id !== 'ancient' && id !== dracoPlayerInSector.id
         ) || orderedOwners.slice().reverse().find(
-          (id) => !['ancient', 'gcds', 'guardian'].includes(id) && id !== dracoPlayerInSector.id
+          (id) => id !== 'ancient' && id !== dracoPlayerInSector.id
         );
         if (nonDracoPlayerId) {
           attackerOwnerId = nonDracoPlayerId;

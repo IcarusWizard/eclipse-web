@@ -19810,10 +19810,10 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           isPeacefulCombatPair,
         } = await import('../rules/combatSimulator');
 
-        // Peaceful pair logic verification
+        // Peaceful pair logic verification (applies strictly to Ancients — NOT Guardians or GCDS)
         expect(isPeacefulCombatPair('descendants_of_draco', 'ancient')).toBe(true);
-        expect(isPeacefulCombatPair('descendants_of_draco', 'guardian')).toBe(true);
-        expect(isPeacefulCombatPair('descendants_of_draco', 'gcds')).toBe(true);
+        expect(isPeacefulCombatPair('descendants_of_draco', 'guardian')).toBe(false);
+        expect(isPeacefulCombatPair('descendants_of_draco', 'gcds')).toBe(false);
         expect(isPeacefulCombatPair('ancient', 'descendants_of_draco')).toBe(true);
         expect(isPeacefulCombatPair('planta', 'terran_federation')).toBe(false);
         expect(isPeacefulCombatPair('planta', 'ancient')).toBe(false);
@@ -42869,6 +42869,75 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         )
       ).replace(/<!-- -->/g, '');
       expect(unownedMapHtml).not.toContain('data-testid="pulsar-status-394"');
+    });
+
+    it('388. runs real combat for Draco vs Guardian/GCDS in simulator & engine, and marks Draco+Ancient sectors as non-combat in import list', async () => {
+      const { createInitialGame } = await import('../rules/setup');
+      const { createGalacticEventSectorTile } = await import('../rules/galacticEvents');
+      const {
+        createDefaultSimulatorSide,
+        runCombatSimulation,
+        isPeacefulCombatPair,
+        findSectorsWithPendingCombat,
+      } = await import('../rules/combatSimulator');
+
+      // 1. Peaceful pair strictly covers neutral Ancients only
+      expect(isPeacefulCombatPair('descendants_of_draco', 'ancient')).toBe(true);
+      expect(isPeacefulCombatPair('descendants_of_draco', 'guardian')).toBe(false);
+      expect(isPeacefulCombatPair('descendants_of_draco', 'gcds')).toBe(false);
+      expect(isPeacefulCombatPair('children_of_light', 'ancient')).toBe(true);
+      expect(isPeacefulCombatPair('children_of_light', 'guardian')).toBe(false);
+      expect(isPeacefulCombatPair('children_of_light', 'gcds')).toBe(false);
+
+      // 2. 1 Draco Interceptor vs Guardian / GCDS must NOT auto-win 100%
+      const dracoInt = createDefaultSimulatorSide('descendants_of_draco', { shipCounts: { interceptor: 1 } });
+      const guardianSide = createDefaultSimulatorSide('guardian', { isNpc: true, shipCounts: { guardian: 1 } });
+      const gcdsSide = createDefaultSimulatorSide('gcds', { isNpc: true, shipCounts: { gcds: 1 } });
+      const resGuardian = runCombatSimulation(dracoInt, guardianSide, 50);
+      const resGcds = runCombatSimulation(dracoInt, gcdsSide, 50);
+      expect(resGuardian.attackerWinRate).toBeLessThan(100);
+      expect(resGcds.attackerWinRate).toBeLessThan(100);
+
+      // 3. Import dropdown treats Draco+Ancient (normal & Nebula) as non-combat, Draco+Guardian/GCDS as combat
+      const game = createInitialGame(2, ['descendants_of_draco', 'terran_federation'], ['galactic_events']);
+      const draco = game.players[0]!;
+      const ancientSec = game.sectors.find((s) => s.sectorNumber !== 1 && !s.discOwner)!;
+      ancientSec.ancientsCount = 1;
+      ancientSec.hasGCDS = false;
+      ancientSec.ships = [
+        { id: 'anc_peaceful', ownerId: 'ancient', type: 'ancient', damage: 0 },
+        { id: 'draco_int_peaceful', ownerId: draco.id, type: 'interceptor', damage: 0 },
+      ];
+
+      const center = game.sectors.find((s) => s.sectorNumber === 1)!;
+      center.hasGCDS = true;
+      center.ships = [
+        { id: 'gcds_1', ownerId: 'gcds', type: 'gcds', damage: 0 },
+        { id: 'draco_cru_center', ownerId: draco.id, type: 'cruiser', damage: 0 },
+      ];
+
+      const neb = createGalacticEventSectorTile(395);
+      neb.coord = { q: 0, r: 2 };
+      neb.ships = [
+        { id: 'anc_neb', ownerId: 'ancient', type: 'ancient', damage: 0, subsector: 3 },
+        { id: 'draco_neb', ownerId: draco.id, type: 'interceptor', damage: 0, subsector: 3 },
+      ];
+      game.sectors.push(neb);
+
+      const list = findSectorsWithPendingCombat(game);
+      const ancientEntry = list.find((e) => e.sector.id === ancientSec.id)!;
+      expect(ancientEntry.hasCombat).toBe(false);
+      expect(ancientEntry.description).toBe(`Sector ${ancientSec.sectorNumber}: Descendants of Draco, Ancients`);
+      expect(ancientEntry.description).not.toContain('⚔️');
+      expect(ancientEntry.description).not.toContain(' vs ');
+
+      const nebEntry = list.find((e) => e.sector.id === neb.id && e.subsector === 3)!;
+      expect(nebEntry.hasCombat).toBe(false);
+      expect(nebEntry.description).toBe('Sector 395 · Sub 3: Descendants of Draco, Ancients');
+
+      const gcdsEntry = list.find((e) => e.sector.id === center.id)!;
+      expect(gcdsEntry.hasCombat).toBe(true);
+      expect(gcdsEntry.description).toContain('⚔️ Sector 1: Descendants of Draco vs GCDS');
     });
   });
 });
