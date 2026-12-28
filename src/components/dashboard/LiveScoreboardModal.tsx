@@ -66,7 +66,7 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
               <p className="text-xs text-slate-400">
                 {l(
                   'Calculates current live scoring if the game were to conclude right now, per official Second Dawn rules.',
-                  '依据《星蚀：第二黎明》官方规则，实时计算当前若立刻结算的总分数。'
+                  '依据《星蚀：黎明重现》官方规则，实时计算当前若立刻结算的总分数。'
                 )}
               </p>
             </div>
@@ -329,7 +329,7 @@ export const LiveScoreboardModal: React.FC<LiveScoreboardModalProps> = ({
           <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4 space-y-2 text-xs">
             <div className="flex items-center gap-2 text-slate-300 font-bold uppercase tracking-wider text-[11px]">
               <Info className="w-4 h-4 text-cyan-400" />
-              <span>{l('Eclipse: Second Dawn Official Scoring Breakdown', '《星蚀：第二黎明》官方计分细则')}</span>
+              <span>{l('Eclipse: Second Dawn Official Scoring Breakdown', '《星蚀：黎明重现》官方计分细则')}</span>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-slate-400 text-[11px] leading-relaxed">
               <div>

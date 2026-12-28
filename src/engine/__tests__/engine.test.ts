@@ -3452,7 +3452,7 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           expect(stats.totalPowerConsumed).toBe(1);
         }
 
-        // Orion Hegemony has Gauss Shield replacing one Hull, base initiative 5
+        // Orion Hegemony keeps both Hulls and adds Gauss Shield in the empty 5th slot, base initiative 5
         const orionBps = createFactionBlueprints('orion_hegemony');
         const orionSb = orionBps.starbase;
         expect(orionSb.maxSlots).toBe(5);
@@ -3460,12 +3460,13 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         expect(orionSb.baseInitiative).toBe(5);
         expect(orionSb.slots[0]?.id).toBe('ion_cannon');
         expect(orionSb.slots[1]?.id).toBe('electron_computer');
-        expect(orionSb.slots[2]?.id).toBe('gauss_shield');
+        expect(orionSb.slots[2]?.id).toBe('hull');
         expect(orionSb.slots[3]?.id).toBe('hull');
-        expect(orionSb.slots[4]).toBeNull();
+        expect(orionSb.slots[4]?.id).toBe('gauss_shield');
         const orionStats = calculateBlueprintStats(orionSb);
         expect(orionStats.isValid).toBe(true);
-        expect(orionStats.totalHull).toBe(2); // 1 base + 1 hull
+        expect(orionStats.totalHull).toBe(3); // 1 base + 2 hulls
+        expect(orionStats.shieldBonus).toBe(1);
         expect(orionStats.totalPowerProduced).toBe(3);
         expect(orionStats.totalPowerConsumed).toBe(1);
 
@@ -5055,8 +5056,10 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
           expect(isShipBlueprintValid(bp)).toBe(true);
         }
         const orionSb = orion.blueprints.starbase;
-        expect(orionSb.slots.filter((s) => s !== null).length).toBe(4);
-        expect(orionSb.slots[4]).toBeNull();
+        expect(orionSb.slots.filter((s) => s !== null).length).toBe(5);
+        expect(orionSb.slots[2]?.id).toBe('hull');
+        expect(orionSb.slots[3]?.id).toBe('hull');
+        expect(orionSb.slots[4]?.id).toBe('gauss_shield');
         expect(orionSb.preprintedPower).toBe(3);
         expect(orionSb.slots.some((s) => s?.id === 'gauss_shield')).toBe(true);
         expect(orionSb.slots.some((s) => s?.id === 'electron_computer')).toBe(true);
@@ -7398,7 +7401,7 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
 
         // Sector 1 badge and stroke should use platinum (#cbd5e1), not purple (#a855f7)
         expect(mapHtml).toContain('#cbd5e1');
-        expect(mapHtml).toContain('GCDS 1');
+        expect(mapHtml).toContain('SEC 1');
 
         // =====================================================================
         // Bug 109: Ancient orbital discovery choice prompt & immediate colonization
@@ -21539,7 +21542,7 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
 
         // Explored Galactic Center (coord 0, 0) displays (0, 0) in grid view
         expect(mapWithGridHtml).toContain('(0, 0)');
-        expect(mapWithGridHtml).toContain('GCDS 1');
+        expect(mapWithGridHtml).toContain('SEC 1');
 
         // Explored Terran Home Sector (e.g. coord 0, -2 or similar) displays its coordinate in grid view
         const terranHome = game.sectors.find((s) => s.discOwner === terranPlayer.id)!;
@@ -21566,7 +21569,7 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         expect(mapWithoutGridHtml).not.toContain(`>(${terranHome.coord.q}, ${terranHome.coord.r})</text>`);
         expect(mapWithoutGridHtml).not.toContain('>R1</text>');
         expect(mapWithoutGridHtml).not.toContain('>R2</text>');
-        expect(mapWithoutGridHtml).toContain('GCDS 1');
+        expect(mapWithoutGridHtml).toContain('SEC 1');
 
         // Part 3: Verify SectorInspector displays coordinate in metadata line
         const inspectorHtml = renderToString(
@@ -23654,10 +23657,10 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         expect(warpBoard?.sectorNumber).toBe(900);
         expect(warpBoard?.name).toBe('Large Warp Sector');
 
-        // 2. Center Sector 001 Graphic Preview (matches in-game GCDS 1 and Shield)
+        // 2. Center Sector 001 Graphic Preview (matches in-game SEC 1 and Shield)
         const centerEntry = catalog.find((s) => s.sectorNumber === 1)!;
         const centerHtml = renderToString(React.createElement(SectorPreviewGraphic, { sector: centerEntry, size: 'md' }));
-        expect(centerHtml).toContain('GCDS 1');
+        expect(centerHtml).toContain('SEC 1');
         expect(centerHtml).toContain('text-purple-400');
         // 6 half-wormholes matching in-game radius 13 arc
         const centerWhCount = (centerHtml.match(/M 0 -13 A 13 13/g) || []).length;
@@ -43184,6 +43187,75 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(lobbySrc).toContain("handleJoinFromList(table.id, 'spectator')");
       expect(lobbySrc).toContain("effectiveSeat === 'spectator' && isAlreadySeated && table && getTableStatusCategory(table) === 'running'");
       expect(lobbySrc).toContain("Spectator only");
+    });
+
+    it('391. renders realistic spiral galaxy backdrop and 3-layer spectral parallax starfield without old flat SVG spiral ribbons', async () => {
+      const fs = await import('fs');
+      const path = await import('path');
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { createInitialGame } = await import('../rules/setup');
+      const { HexGalaxyMap } = await import('../../components/map/HexGalaxyMap');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+
+      const imgPath = path.join(process.cwd(), 'public', 'backgrounds', 'galaxy_core.jpg');
+      expect(fs.existsSync(imgPath)).toBe(true);
+      expect(fs.statSync(imgPath).size).toBeGreaterThan(50000);
+
+      const game = createInitialGame(2, ['terran_federation', 'orion_hegemony']);
+      const mapHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(HexGalaxyMap, {
+            state: game,
+            selectedSectorId: null,
+            onSelectSector: () => {},
+          })
+        )
+      );
+      expect(mapHtml).toContain('data-testid="realistic-galaxy-backdrop"');
+      expect(mapHtml).toContain('src="/backgrounds/galaxy_core.jpg"');
+      expect(mapHtml).toContain('id="starfield_distant"');
+      expect(mapHtml).toContain('id="starfield_mid"');
+      expect(mapHtml).toContain('id="starfield_bright"');
+      expect(mapHtml).not.toContain('spiral_arm_');
+    });
+
+    it('392. acknowledges official Eclipse: Second Dawn page on BGG and Lautapelit.fi in LobbyView footer (EN & ZH)', async () => {
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { LobbyView } = await import('../../components/lobby/LobbyView');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+
+      const enHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(LobbyView, {
+            onStartNewGame: () => {},
+            onJoinTable: () => {},
+          })
+        )
+      );
+      expect(enHtml).toContain('data-testid="official-acknowledgment-footer"');
+      expect(enHtml).toContain('Touko Tahkokallio');
+      expect(enHtml).toContain('https://boardgamegeek.com/boardgame/246900/eclipse-second-dawn-for-the-galaxy');
+      expect(enHtml).toContain('https://www.lautapelit.fi/');
+
+      const zhHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'zh' },
+          React.createElement(LobbyView, {
+            onStartNewGame: () => {},
+            onJoinTable: () => {},
+          })
+        )
+      );
+      expect(zhHtml).toContain('《星蚀：黎明重现》');
+      expect(zhHtml).toContain('BGG 官方页面');
+      expect(zhHtml).toContain('Lautapelit.fi 官网');
     });
   });
 });

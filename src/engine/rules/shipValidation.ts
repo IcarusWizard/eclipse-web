@@ -645,9 +645,9 @@ function getRawFactionBlueprints(
           slots: [
             SHIP_PARTS.ion_cannon,
             SHIP_PARTS.electron_computer,
-            SHIP_PARTS.gauss_shield,
             SHIP_PARTS.hull,
-            null,
+            SHIP_PARTS.hull,
+            SHIP_PARTS.gauss_shield,
           ],
         },
       };

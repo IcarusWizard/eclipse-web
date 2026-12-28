@@ -373,7 +373,7 @@ export const SectorPreviewGraphic: React.FC<SectorPreviewGraphicProps> = ({
             fontWeight="900"
             letterSpacing="0.5"
           >
-            {isCenter ? 'GCDS 1' : `SEC ${secNum}`}
+            {`SEC ${secNum}`}
           </text>
         </g>
 

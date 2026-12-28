@@ -834,7 +834,7 @@ const AppContent: React.FC = () => {
     if (inGame && humanTurnReminder) {
       document.title =
         language === 'zh'
-          ? '⚡ 轮到你了 — 星蚀：第二黎明'
+          ? '⚡ 轮到你了 — 星蚀：黎明重现'
           : '⚡ YOUR TURN — Eclipse: Second Dawn';
     } else {
       document.title = 'Eclipse: Second Dawn';

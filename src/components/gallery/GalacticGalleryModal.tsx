@@ -623,7 +623,7 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
               <h2 className="text-lg sm:text-xl font-bold font-display text-slate-100 flex items-center gap-2">
                 <span>{l('GALACTIC COMPENDIUM & DATA GALLERY', '星海百科全书与规则图鉴')}</span>
                 <span className="text-xs px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-mono font-semibold border border-cyan-500/30">
-                  {l('Official 2nd Dawn Database', '第二黎明官方资料库')}
+                  {l('Official 2nd Dawn Database', '黎明重现官方资料库')}
                 </span>
               </h2>
               <p className="text-xs text-slate-400">
@@ -1758,7 +1758,7 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
                 <span>
                   {language === 'zh' ? (
                     <>
-                      官方《星蚀：第二黎明》发现板块袋共包含 <strong>36 枚基础板块</strong>（分属 <strong>24 种不同类型</strong>），另有已启用的扩展模块。
+                      官方《星蚀：黎明重现》发现板块袋共包含 <strong>36 枚基础板块</strong>（分属 <strong>24 种不同类型</strong>），另有已启用的扩展模块。
                     </>
                   ) : (
                     <>
@@ -1936,7 +1936,7 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
                 <p className="text-xs text-slate-300 leading-relaxed mb-4">
                   {l(
                     "In Eclipse: Second Dawn for the Galaxy, whenever your fleet engages in combat or destroys enemy ships, you draw reputation tiles from the official 33-tile bag. You choose 1 tile to place on your player board's reputation track, returning the remaining drawn tiles back to the bag.",
-                    '在《星蚀：第二黎明》中，每当你的舰队参与战斗或摧毁敌舰，即可从 33 枚官方声望袋中抽取声望板块；从中秘密挑选 1 枚放入你的声望轨，其余放回声望袋中。'
+                    '在《星蚀：黎明重现》中，每当你的舰队参与战斗或摧毁敌舰，即可从 33 枚官方声望袋中抽取声望板块；从中秘密挑选 1 枚放入你的声望轨，其余放回声望袋中。'
                   )}
                 </p>
 
@@ -1966,7 +1966,7 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
               </div>
 
               {/* Statistical & Rules Summary */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
                 <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2 text-xs text-slate-300">
                   <h4 className="font-bold text-slate-100 uppercase tracking-wider text-[11px] text-cyan-400 mb-2">
                     {l('Official Combat Draw Rules', '官方战斗抽取规则')}
@@ -1999,35 +1999,6 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
                         'If all slots on your track are occupied, you may replace a lower-value tile with the newly drawn higher-value tile (returning the old one to the bag).',
                         '当声望轨已满时，可用新抽到的高分板块替换轨上分值较低的板块（旧板块放回袋中）。'
                       )}
-                    </li>
-                  </ul>
-                </div>
-
-                <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2 text-xs text-slate-300">
-                  <h4 className="font-bold text-slate-100 uppercase tracking-wider text-[11px] text-cyan-400 mb-2">
-                    {l('Faction Reputation Slot Limits', '各派系声望槽位上限')}
-                  </h4>
-                  <ul className="list-disc pl-4 space-y-1.5 text-slate-400">
-                    <li>
-                      <strong className="text-slate-200">{l('Terran Federation & Variants:', '地球联邦及其人类变体：')}</strong> {l('5 Reputation Slots', '5 个声望槽位')}
-                    </li>
-                    <li>
-                      <strong className="text-slate-200">{l('Hydran Progress:', '海德拉学者：')}</strong> {l('4 Reputation Slots', '4 个声望槽位')}
-                    </li>
-                    <li>
-                      <strong className="text-slate-200">{l('Descendants of Draco:', '德拉科后裔：')}</strong> {l('4 Reputation Slots', '4 个声望槽位')}
-                    </li>
-                    <li>
-                      <strong className="text-slate-200">{l('Orion Hegemony:', '猎户座霸权：')}</strong> {l('5 Reputation Slots (Militaristic bonus slot)', '5 个声望槽位（军事加值槽）')}
-                    </li>
-                    <li>
-                      <strong className="text-slate-200">{l('Planta:', '植物种族：')}</strong> {l('4 Reputation Slots (Offset by +1 VP per controlled sector trait)', '4 个声望槽位（由每控 1 星区 +1 VP 补偿）')}
-                    </li>
-                    <li>
-                      <strong className="text-slate-200">{l('Eridani Empire:', '埃里达尼帝国：')}</strong> {l('4 Reputation Slots', '4 个声望槽位')}
-                    </li>
-                    <li>
-                      <strong className="text-slate-200">{l('Mechanema:', '机械种族：')}</strong> {l('4 Reputation Slots', '4 个声望槽位')}
                     </li>
                   </ul>
                 </div>
@@ -2226,7 +2197,7 @@ export const GalacticGalleryModal: React.FC<GalacticGalleryModalProps> = ({
 
         {/* Footer */}
         <div className="px-6 py-3 border-t border-slate-800 bg-slate-950/90 flex justify-between items-center text-xs text-slate-500 shrink-0 font-mono">
-          <span>{l('Eclipse: Second Dawn for the Galaxy Official Reference', '《星蚀：第二黎明》官方中文图鉴参考')}</span>
+          <span>{l('Eclipse: Second Dawn for the Galaxy Official Reference', '《星蚀：黎明重现》官方中文图鉴参考')}</span>
           <button
             onClick={onClose}
             className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer transition-all"

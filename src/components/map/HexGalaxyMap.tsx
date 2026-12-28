@@ -144,56 +144,44 @@ function getNebulaWedgeAnchor(
   };
 }
 
-// Deterministic pseudorandom generator for authentic starfield
-function createStars(count: number, width: number, height: number, seed: number) {
+// Deterministic pseudorandom generator for authentic spectral-temperature starfield
+function createStars(
+  count: number,
+  width: number,
+  height: number,
+  seed: number,
+  options?: { minR?: number; maxR?: number; minOp?: number; maxOp?: number; crossThreshold?: number }
+) {
   let s = seed;
   const next = () => {
     s = (s * 9301 + 49297) % 233280;
     return s / 233280;
   };
 
-  const colors = ['#ffffff', '#bfdbfe', '#fef08a', '#fbcfe8', '#a5f3fc', '#e2e8f0'];
+  // Realistic stellar spectral palette matching dark slate/cyan/indigo theme
+  const colors = ['#f8fafc', '#e0f2fe', '#bfdbfe', '#c7d2fe', '#e9d5ff', '#fde68a', '#fed7aa', '#fbcfe8'];
+  const minR = options?.minR ?? 0.5;
+  const maxR = options?.maxR ?? 1.8;
+  const minOp = options?.minOp ?? 0.3;
+  const maxOp = options?.maxOp ?? 0.9;
+  const crossThreshold = options?.crossThreshold ?? 0.82;
   const stars = [];
 
   for (let i = 0; i < count; i++) {
     const x = Math.floor(next() * width);
     const y = Math.floor(next() * height);
-    const r = parseFloat((next() * 1.5 + 0.6).toFixed(1));
-    const opacity = parseFloat((next() * 0.55 + 0.35).toFixed(2));
+    const r = parseFloat((minR + Math.pow(next(), 2.2) * (maxR - minR)).toFixed(2));
+    const opacity = parseFloat((minOp + next() * (maxOp - minOp)).toFixed(2));
     const color = colors[Math.floor(next() * colors.length)];
-    const hasCross = next() > 0.72;
+    const hasCross = next() > crossThreshold;
     stars.push({ x, y, r, opacity, color, hasCross });
   }
   return stars;
 }
 
-const DISTANT_STARS = createStars(100, 600, 600, 12345);
-const BRIGHT_STARS = createStars(50, 800, 800, 67890);
-
-function generateSpiralPath(startAngle: number, sweep: number, rStart: number, rEnd: number): string {
-  const steps = 24;
-  let d = '';
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const angle = startAngle + t * sweep;
-    const r = rStart + (rEnd - rStart) * Math.pow(t, 1.15);
-    const x = r * Math.cos(angle);
-    const y = r * Math.sin(angle);
-    if (i === 0) {
-      d += `M ${x.toFixed(1)} ${y.toFixed(1)}`;
-    } else {
-      d += ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
-    }
-  }
-  return d;
-}
-
-const SPIRAL_ARMS = [
-  { path: generateSpiralPath(0, 3.6, 70, 520), color: 'rgba(56, 189, 248, 0.18)', width: 34, opacity: 0.8 },
-  { path: generateSpiralPath(Math.PI, 3.6, 70, 520), color: 'rgba(168, 85, 247, 0.18)', width: 34, opacity: 0.8 },
-  { path: generateSpiralPath(Math.PI * 0.5, 3.2, 85, 480), color: 'rgba(236, 72, 153, 0.14)', width: 28, opacity: 0.65 },
-  { path: generateSpiralPath(Math.PI * 1.5, 3.2, 85, 480), color: 'rgba(99, 102, 241, 0.14)', width: 28, opacity: 0.65 },
-];
+const DISTANT_STARS = createStars(260, 720, 720, 12345, { minR: 0.4, maxR: 1.0, minOp: 0.2, maxOp: 0.65, crossThreshold: 2 });
+const MID_STARS = createStars(95, 900, 900, 54321, { minR: 0.7, maxR: 1.5, minOp: 0.35, maxOp: 0.85, crossThreshold: 0.94 });
+const BRIGHT_STARS = createStars(32, 1024, 1024, 67890, { minR: 1.1, maxR: 2.1, minOp: 0.55, maxOp: 0.95, crossThreshold: 0.68 });
 
 export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
   state,
@@ -523,24 +511,60 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
         className="absolute inset-0 pointer-events-none overflow-hidden z-0"
         style={{ backgroundColor: '#020617' }}
       >
-        {/* Layered Cosmic Nebulae Gas Clouds */}
+        {/* Layered Cosmic Nebulae Gas Clouds (outer deep space parallax) */}
         <div
-          className="absolute -inset-[35%] pointer-events-none opacity-65 transition-transform duration-75 ease-out"
+          className="absolute -inset-[35%] pointer-events-none opacity-60 transition-transform duration-75 ease-out"
           style={{
             transform: `translate(${pan.x * 0.05}px, ${pan.y * 0.05}px)`,
             backgroundImage: `
-              radial-gradient(ellipse 1000px 700px at 28% 28%, rgba(126, 34, 206, 0.18), transparent 75%),
-              radial-gradient(ellipse 1200px 800px at 72% 68%, rgba(6, 182, 212, 0.15), transparent 75%),
-              radial-gradient(circle 850px at 50% 50%, rgba(79, 70, 229, 0.13), transparent 70%),
-              radial-gradient(ellipse 900px 600px at 78% 22%, rgba(236, 72, 153, 0.11), transparent 70%),
-              radial-gradient(ellipse 800px 550px at 18% 75%, rgba(14, 165, 233, 0.12), transparent 70%)
+              radial-gradient(ellipse 1100px 760px at 26% 26%, rgba(88, 28, 135, 0.18), transparent 72%),
+              radial-gradient(ellipse 1280px 840px at 74% 70%, rgba(14, 116, 144, 0.16), transparent 72%),
+              radial-gradient(circle 920px at 50% 50%, rgba(55, 48, 163, 0.14), transparent 68%),
+              radial-gradient(ellipse 880px 580px at 80% 20%, rgba(157, 23, 77, 0.09), transparent 70%),
+              radial-gradient(ellipse 860px 600px at 18% 76%, rgba(3, 105, 161, 0.11), transparent 70%)
             `,
+          }}
+        />
+
+        {/* High-Resolution Astrophotography Spiral Galaxy Backdrop synced to (0, 0) */}
+        <div
+          data-testid="realistic-galaxy-backdrop"
+          className={`absolute left-0 top-0 pointer-events-none ${isInteracting ? '' : 'transition-transform duration-75 ease-out'}`}
+          style={{
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+            transformOrigin: '0 0',
+          }}
+        >
+          <img
+            src="/backgrounds/galaxy_core.jpg"
+            alt=""
+            draggable={false}
+            className="absolute select-none max-w-none"
+            style={{
+              width: '1320px',
+              height: '1320px',
+              left: '-660px',
+              top: '-660px',
+              opacity: 0.72,
+              mixBlendMode: 'screen',
+              filter: 'brightness(0.82) contrast(1.08) saturate(1.08)',
+              maskImage: 'radial-gradient(circle, rgba(0,0,0,1) 42%, rgba(0,0,0,0.68) 57%, rgba(0,0,0,0) 72%)',
+              WebkitMaskImage: 'radial-gradient(circle, rgba(0,0,0,1) 42%, rgba(0,0,0,0.68) 57%, rgba(0,0,0,0) 72%)',
+            }}
+          />
+        </div>
+
+        {/* Subtle Vignette for Crisp Edge Framing & UI Contrast */}
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background: 'radial-gradient(circle at 50% 50%, transparent 45%, rgba(2, 6, 23, 0.58) 100%)',
           }}
         />
 
         {/* High-Tech Tactical Astrogation Dotted Grid */}
         <div
-          className="absolute inset-0 opacity-15 pointer-events-none"
+          className="absolute inset-0 opacity-12 pointer-events-none"
           style={{
             backgroundImage: `radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.35) 1px, transparent 0)`,
             backgroundSize: '48px 48px',
@@ -685,10 +709,10 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
           {/* Distant Micro-Star Dust Pattern */}
           <pattern
             id="starfield_distant"
-            width="600"
-            height="600"
+            width="720"
+            height="720"
             patternUnits="userSpaceOnUse"
-            patternTransform={`translate(${pan.x * 0.12}, ${pan.y * 0.12})`}
+            patternTransform={`translate(${pan.x * 0.08}, ${pan.y * 0.08})`}
           >
             {DISTANT_STARS.map((star, i) => (
               <circle
@@ -702,22 +726,22 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
             ))}
           </pattern>
 
-          {/* Closer Twinkling & Bright Stars Pattern */}
+          {/* Mid-Field Spectral Star Pattern */}
           <pattern
-            id="starfield_bright"
-            width="800"
-            height="800"
+            id="starfield_mid"
+            width="900"
+            height="900"
             patternUnits="userSpaceOnUse"
-            patternTransform={`translate(${pan.x * 0.28}, ${pan.y * 0.28})`}
+            patternTransform={`translate(${pan.x * 0.16}, ${pan.y * 0.16})`}
           >
-            {BRIGHT_STARS.map((star, i) => (
-              <g key={`bright_star_${i}`}>
+            {MID_STARS.map((star, i) => (
+              <g key={`mid_star_${i}`}>
                 <circle
                   cx={star.x}
                   cy={star.y}
-                  r={star.r * 2.4}
+                  r={star.r * 1.9}
                   fill={star.color}
-                  opacity={star.opacity * 0.25}
+                  opacity={star.opacity * 0.18}
                 />
                 <circle
                   cx={star.x}
@@ -727,9 +751,50 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                   opacity={star.opacity}
                 />
                 {star.hasCross && (
-                  <g stroke={star.color} strokeWidth="0.6" opacity={star.opacity * 0.6}>
-                    <line x1={star.x - star.r * 3.5} y1={star.y} x2={star.x + star.r * 3.5} y2={star.y} />
-                    <line x1={star.x} y1={star.y - star.r * 3.5} x2={star.x} y2={star.y + star.r * 3.5} />
+                  <g stroke={star.color} strokeWidth="0.45" opacity={star.opacity * 0.45}>
+                    <line x1={star.x - star.r * 3} y1={star.y} x2={star.x + star.r * 3} y2={star.y} />
+                    <line x1={star.x} y1={star.y - star.r * 3} x2={star.x} y2={star.y + star.r * 3} />
+                  </g>
+                )}
+              </g>
+            ))}
+          </pattern>
+
+          {/* Closer Bright Hero Stars with Soft Halos & Diffraction Spikes */}
+          <pattern
+            id="starfield_bright"
+            width="1024"
+            height="1024"
+            patternUnits="userSpaceOnUse"
+            patternTransform={`translate(${pan.x * 0.28}, ${pan.y * 0.28})`}
+          >
+            {BRIGHT_STARS.map((star, i) => (
+              <g key={`bright_star_${i}`}>
+                <circle
+                  cx={star.x}
+                  cy={star.y}
+                  r={star.r * 3.4}
+                  fill={star.color}
+                  opacity={star.opacity * 0.14}
+                />
+                <circle
+                  cx={star.x}
+                  cy={star.y}
+                  r={star.r * 1.8}
+                  fill={star.color}
+                  opacity={star.opacity * 0.28}
+                />
+                <circle
+                  cx={star.x}
+                  cy={star.y}
+                  r={star.r}
+                  fill={star.color}
+                  opacity={star.opacity}
+                />
+                {star.hasCross && (
+                  <g stroke={star.color} strokeWidth="0.55" opacity={star.opacity * 0.65}>
+                    <line x1={star.x - star.r * 4.2} y1={star.y} x2={star.x + star.r * 4.2} y2={star.y} />
+                    <line x1={star.x} y1={star.y - star.r * 4.2} x2={star.x} y2={star.y + star.r * 4.2} />
                   </g>
                 )}
               </g>
@@ -751,8 +816,9 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
         </defs>
 
         {/* Infinite Seamless Parallax Starfield Layers */}
-        <rect width="100%" height="100%" fill="url(#starfield_distant)" opacity="0.85" />
-        <rect width="100%" height="100%" fill="url(#starfield_bright)" opacity="0.9" />
+        <rect width="100%" height="100%" fill="url(#starfield_distant)" opacity="0.9" />
+        <rect width="100%" height="100%" fill="url(#starfield_mid)" opacity="0.9" />
+        <rect width="100%" height="100%" fill="url(#starfield_bright)" opacity="0.95" />
 
         <g
           style={{
@@ -761,36 +827,14 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
           }}
           className={`pointer-events-auto ${isInteracting ? '' : 'transition-transform duration-75 ease-out'}`}
         >
-          {/* Galactic Center Core Radiance and Spiral Arms at (0, 0) */}
+          {/* Galactic Center Core Subtle Radiance & Astrogation Guides at (0, 0) */}
           <g className="pointer-events-none">
-            {/* Outer Galactic Halo */}
-            <circle cx="0" cy="0" r="580" fill="url(#galactic_nebula_halo)" />
-            {/* Mid Core Accretion Halo */}
-            <circle cx="0" cy="0" r="300" fill="url(#galactic_core_glow)" />
+            {/* Soft Atmospheric Outer Halo */}
+            <circle cx="0" cy="0" r="620" fill="url(#galactic_nebula_halo)" opacity="0.38" />
+            {/* Mid Core Accretion Glow */}
+            <circle cx="0" cy="0" r="240" fill="url(#galactic_core_glow)" opacity="0.45" />
             {/* Center Nucleus Soft Glow */}
-            <circle cx="0" cy="0" r="95" fill="rgba(255, 255, 255, 0.16)" filter="url(#core_blur)" />
-
-            {/* Luminous Spiral Arms */}
-            {SPIRAL_ARMS.map((arm, aIdx) => (
-              <g key={`spiral_arm_${aIdx}`}>
-                <path
-                  d={arm.path}
-                  fill="none"
-                  stroke={arm.color}
-                  strokeWidth={arm.width * 2.2}
-                  strokeOpacity={arm.opacity * 0.7}
-                  strokeLinecap="round"
-                />
-                <path
-                  d={arm.path}
-                  fill="none"
-                  stroke="#ffffff"
-                  strokeWidth={arm.width * 0.55}
-                  strokeOpacity={arm.opacity * 0.45}
-                  strokeLinecap="round"
-                />
-              </g>
-            ))}
+            <circle cx="0" cy="0" r="85" fill="rgba(224, 242, 254, 0.14)" filter="url(#core_blur)" />
 
             {/* 6 Hexagonal Cardinal Axis Guides (0°, 60°, 120°, 180°, 240°, 300°) */}
             {[0, 60, 120, 180, 240, 300].map((deg) => {
@@ -1372,7 +1416,7 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                     fontWeight="900"
                     letterSpacing="0.5"
                   >
-                    {isCenter ? 'GCDS 1' : `SEC ${sector.sectorNumber}`}
+                    {`SEC ${sector.sectorNumber}`}
                   </text>
                   {showGrid && (
                     <text

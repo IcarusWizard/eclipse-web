@@ -756,7 +756,7 @@ export const TechMarketModal: React.FC<TechMarketModalProps> = ({
                   {l('PHYSICAL TECHNOLOGY TRAY', '科技供应盘')}
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-950 text-cyan-300 border border-cyan-800">
-                  {l('Eclipse: Second Dawn', '星蚀：第二黎明')}
+                  {l('Eclipse: Second Dawn', '星蚀：黎明重现')}
                 </span>
               </div>
               <p className="text-xs text-slate-400">

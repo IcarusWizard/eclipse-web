@@ -738,7 +738,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
       <header className="relative z-10 text-center max-w-4xl mb-6 w-full">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-mono font-semibold uppercase tracking-wider mb-2">
           <Sparkles className="w-3.5 h-3.5" />
-          <span>{l('Second Dawn for the Galaxy', '银河第二黎明')}</span>
+          <span>{l('Second Dawn for the Galaxy', '黎明重现')}</span>
         </div>
         <h1 className="text-3xl sm:text-4xl lg:text-5xl font-display font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-white via-slate-100 to-slate-400 drop-shadow-sm">
           {l('ECLIPSE: WEB COMMAND', '星蚀：银河网页指挥中心')}
@@ -746,7 +746,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
         <p className="text-slate-400 text-xs sm:text-sm mt-1.5 max-w-xl mx-auto leading-relaxed">
           {l(
             'High-fidelity multiplayer web adaptation of Eclipse: Second Dawn. Create tables, browse matches waiting for players, or resume your campaigns.',
-            '《星蚀：银河第二黎明》高还原多人在线网页版。创建对局牌桌、加入等待中的房间，或继续你的银河战役。'
+            '《星蚀：黎明重现》高还原多人在线网页版。创建对局牌桌、加入等待中的房间，或继续你的银河战役。'
           )}
         </p>
 
@@ -2433,6 +2433,40 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Official Board Game Acknowledgment Footer */}
+      <footer
+        data-testid="official-acknowledgment-footer"
+        className="w-full max-w-6xl mt-8 pt-5 border-t border-slate-800/70 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-400"
+      >
+        <p className="text-center sm:text-left leading-relaxed">
+          {l(
+            'Unofficial fan-made web adaptation of Eclipse: Second Dawn for the Galaxy, designed by Touko Tahkokallio and published by Lautapelit.fi. All game trademarks and rights belong to their respective owners.',
+            '本作系桌游《星蚀：黎明重现》（Eclipse: Second Dawn for the Galaxy）的非官方粉丝网页版，原设计：Touko Tahkokallio，出版商：Lautapelit.fi。相关商标与版权归原作者及出版商所有。'
+          )}
+        </p>
+        <div className="flex items-center gap-3 shrink-0 font-semibold">
+          <a
+            href="https://boardgamegeek.com/boardgame/246900/eclipse-second-dawn-for-the-galaxy"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="official-link-bgg"
+            className="text-cyan-400 hover:text-cyan-300 underline decoration-cyan-500/40 underline-offset-2 transition whitespace-nowrap"
+          >
+            {l('BoardGameGeek ↗', 'BGG 官方页面 ↗')}
+          </a>
+          <span className="text-slate-700">|</span>
+          <a
+            href="https://www.lautapelit.fi/"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="official-link-publisher"
+            className="text-cyan-400 hover:text-cyan-300 underline decoration-cyan-500/40 underline-offset-2 transition whitespace-nowrap"
+          >
+            {l('Lautapelit.fi ↗', 'Lautapelit.fi 官网 ↗')}
+          </a>
+        </div>
+      </footer>
 
       {/* User Login Modal */}
       {showUserModal && (
