@@ -19479,7 +19479,8 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         const draftingTableState = createInitialGame(3);
         draftingTableState.id = 'table-draft-115';
         (draftingTableState as any).isDraftMode = true;
-        (draftingTableState as any).isGameStarted = false;
+        (draftingTableState as any).isGameStarted = true;
+        draftingTableState.phase = 'DRAFT_PHASE';
         draftingTableState.players[0].name = 'Alice';
         draftingTableState.players[0].faction = { id: 'unassigned', name: 'Unassigned' } as any;
         draftingTableState.players[0].factionDrafted = false;
@@ -43256,6 +43257,137 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(zhHtml).toContain('《星蚀：黎明重现》');
       expect(zhHtml).toContain('BGG 官方页面');
       expect(zhHtml).toContain('Lautapelit.fi 官网');
+    });
+
+    it('393. hides Still drafting on unstarted waiting-room tables and uses Seats & Roster grid on On-Going Tables', async () => {
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { getTableSeatsInfo, saveGameState, listSavedTables } = await import('../rules/persistence');
+      const { createInitialGame } = await import('../rules/setup');
+      const { LobbyView } = await import('../../components/lobby/LobbyView');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+
+      // 1. Unstarted waiting table (like Table #622: 3/6 seated, game not started yet)
+      const waiting622 = createInitialGame(6);
+      waiting622.id = 'table-waiting-622-test';
+      (waiting622 as any).isDraftMode = true;
+      (waiting622 as any).isGameStarted = false;
+      waiting622.phase = 'DRAFT_PHASE';
+      waiting622.players.forEach((p, idx) => {
+        p.faction = { id: 'unassigned', name: 'Unassigned' } as any;
+        p.factionDrafted = false;
+        p.name = `Player ${idx + 1}`;
+      });
+      waiting622.members = [
+        { userId: 'u1', name: 'xyz', username: 'xyz', role: 'user', seat: 0, joinedAt: 1 },
+        { userId: 'u2', name: 'Hard2Find', username: 'Hard2Find', role: 'user', seat: 1, joinedAt: 2 },
+        { userId: 'u3', name: 'Yidan', username: 'Yidan', role: 'user', seat: 2, joinedAt: 3 },
+      ];
+      saveGameState(waiting622);
+      const summary622 = listSavedTables().find((t) => t.id === 'table-waiting-622-test')!;
+      const seats622 = getTableSeatsInfo(summary622, 'u1');
+      expect(seats622[0].isDrafting).toBe(false);
+      expect(seats622[0].factionName).toBe('Seated');
+      expect(seats622[1].factionName).toBe('Seated');
+      expect(seats622[2].factionName).toBe('Seated');
+      expect(seats622[3].factionName).toBe('Open');
+      expect(seats622[4].factionName).toBe('Open');
+      expect(seats622[5].factionName).toBe('Open');
+      expect(seats622.some((s) => s.factionName === 'Still drafting')).toBe(false);
+
+      // 2. Started draft table (all 6 seats filled) DOES show Still drafting
+      const startedDraft = {
+        ...summary622,
+        id: 'table-started-draft-test',
+        isGameStarted: true,
+        members: [0, 1, 2, 3, 4, 5].map((s) => ({
+          userId: `u${s + 1}`,
+          name: `P${s + 1}`,
+          username: `p${s + 1}`,
+          role: 'user' as const,
+          seat: s,
+          joinedAt: s + 1,
+        })),
+      };
+      const startedSeats = getTableSeatsInfo(startedDraft, 'u1');
+      expect(startedSeats[0].isDrafting).toBe(true);
+      expect(startedSeats[0].factionName).toBe('Still drafting');
+
+      // 2b. Summary-only Table #622 (no stateJson, playerNames with "(Player 1..6)") stays need_players with Seated/Open badges
+      const { getTableStatusCategory, mergeTableSummaries } = await import('../rules/persistence');
+      const summaryOnly622: any = {
+        id: 'galaxy-622-sum',
+        tableNumber: 622,
+        savedAt: Date.now(),
+        round: 1,
+        maxRounds: 8,
+        phase: 'DRAFT_PHASE',
+        playerCount: 6,
+        playerNames: [
+          'xyz (Player 1)',
+          'Hard2Find1Name (Player 2)',
+          'Yidan (Player 3)',
+          'Player 4 (Player 4)',
+          'Player 5 (Player 5)',
+          'Player 6 (Player 6)',
+        ],
+        activePlayerName: 'Player 4',
+        activePlayerIndex: 3,
+        isGameStarted: true, // even if stale cache marked it true before all seats filled
+        replayStepsCount: 1,
+        members: [
+          { userId: 'u1', name: 'xyz', seat: 0, joinedAt: 1, role: 'user' },
+          { userId: 'u2', name: 'Hard2Find1Name', seat: 1, joinedAt: 2, role: 'user' },
+          { userId: 'u3', name: 'Yidan', seat: 2, joinedAt: 3, role: 'user' },
+        ],
+      };
+      expect(getTableStatusCategory(summaryOnly622)).toBe('need_players');
+      const sumSeats622 = getTableSeatsInfo(summaryOnly622, 'u1');
+      expect(sumSeats622[0].factionName).toBe('Seated');
+      expect(sumSeats622[3].factionName).toBe('Open');
+      expect(sumSeats622.some((s) => /^Player\s+\d+$/i.test(s.factionName))).toBe(false);
+
+      const merged622 = mergeTableSummaries(
+        [summaryOnly622],
+        [{ ...summaryOnly622, isGameStarted: false }]
+      );
+      expect(merged622[0].isGameStarted).toBe(false);
+
+      // 3. On-Going Tables renders the Seats & Roster grid layout
+      const ongoing309 = createInitialGame(2, ['terran_federation', 'descendants_of_draco']);
+      ongoing309.id = 'table-ongoing-309-test';
+      (ongoing309 as any).isGameStarted = true;
+      ongoing309.round = 6;
+      ongoing309.activePlayerIndex = 0;
+      ongoing309.members = [
+        { userId: 'u_yidan', name: 'Yidan', username: 'Yidan', role: 'user', seat: 0, joinedAt: 10 },
+        { userId: 'u_allen', name: 'Allen', username: 'Allen', role: 'user', seat: 1, joinedAt: 11 },
+      ];
+      saveGameState(ongoing309);
+
+      const ongoingHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(LobbyView, {
+            onStartNewGame: () => {},
+            onJoinTable: () => {},
+            initialSection: 'join',
+            initialJoinTab: 'ongoing',
+          })
+        )
+      );
+      const cardIdx = ongoingHtml.indexOf('data-testid="ongoing-table-card-table-ongoing-309-test"');
+      expect(cardIdx).toBeGreaterThan(-1);
+      const cardHtml = ongoingHtml.slice(cardIdx, cardIdx + 5500);
+      expect(cardHtml).toContain('Seats &amp; Roster');
+      expect(cardHtml).toContain('Seat 1');
+      expect(cardHtml).toContain('Seat 2');
+      expect(cardHtml).toContain('Yidan');
+      expect(cardHtml).toContain('Allen');
+      expect(cardHtml).toContain('Terran Federation');
+      expect(cardHtml).toContain('Descendants of Draco');
+      expect(cardHtml).toContain('data-testid="ongoing-spectate-table-ongoing-309-test"');
     });
   });
 });

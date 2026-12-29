@@ -2064,12 +2064,6 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="text-[11px] text-slate-400">
-                          {table.playerNames && table.playerNames.length > 0
-                            ? table.playerNames.join(', ')
-                            : `${table.playerCount} ${l('Players', '名玩家')}`}
-                        </div>
-
                         {(phaseLabel || table.activePlayerName) && (
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400 pt-0.5">
                             {phaseLabel && (
@@ -2086,6 +2080,62 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                             )}
                           </div>
                         )}
+                      </div>
+
+                      {/* Seats & Roster (same layout as My Game Tables) */}
+                      <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                        <span className="text-[10px] font-mono uppercase text-slate-500 font-bold block">
+                          {l('Seats & Roster', '席位与玩家阵容')}
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {getTableSeatsInfo(table, currentUser.id).map((seat) => {
+                            const isActiveTurnSeat =
+                              typeof table.activePlayerIndex === 'number' &&
+                              table.activePlayerIndex === seat.seatNumber - 1;
+                            const badgeText = seat.isDrafting
+                              ? l('Still drafting', '仍在轮抽')
+                              : seat.factionName === 'Seated'
+                              ? l('Seated', '已入座')
+                              : seat.factionName === 'Open'
+                              ? l('Open', '空位')
+                              : seat.factionName;
+                            return (
+                              <div
+                                key={seat.seatNumber}
+                                className={`p-2 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                                  seat.isMySeat
+                                    ? 'bg-cyan-950/50 border-cyan-500/50 text-cyan-200'
+                                    : isActiveTurnSeat
+                                    ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-100'
+                                    : 'bg-slate-900/70 border-slate-800 text-slate-300'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="shrink-0 font-mono font-bold text-[10px] px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">
+                                    {l(`Seat ${seat.seatNumber}`, `席位 ${seat.seatNumber}`)}
+                                  </span>
+                                  <span className="font-semibold truncate text-[11px]">
+                                    {seat.playerName}
+                                    {seat.isMySeat ? l(' (You)', ' (你)') : ''}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`shrink-0 text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                                    seat.isDrafting
+                                      ? 'bg-amber-500/15 border border-amber-500/30 text-amber-300'
+                                      : seat.factionName === 'Open'
+                                      ? 'bg-slate-900 border border-slate-700/60 text-slate-500'
+                                      : seat.factionName === 'Seated'
+                                      ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
+                                      : 'bg-slate-800 border border-slate-700/60 text-slate-300'
+                                  }`}
+                                >
+                                  {badgeText}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
 
                       {/* Enabled Expansions List */}
@@ -2334,10 +2384,20 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                                   className={`shrink-0 text-[10px] px-2 py-0.5 rounded-full font-semibold ${
                                     seat.isDrafting
                                       ? 'bg-amber-500/15 border border-amber-500/30 text-amber-300'
+                                      : seat.factionName === 'Open'
+                                      ? 'bg-slate-900 border border-slate-700/60 text-slate-500'
+                                      : seat.factionName === 'Seated'
+                                      ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
                                       : 'bg-slate-800 border border-slate-700/60 text-slate-300'
                                   }`}
                                 >
-                                  {seat.isDrafting ? l('Still drafting', '仍在轮抽') : seat.factionName}
+                                  {seat.isDrafting
+                                    ? l('Still drafting', '仍在轮抽')
+                                    : seat.factionName === 'Seated'
+                                    ? l('Seated', '已入座')
+                                    : seat.factionName === 'Open'
+                                    ? l('Open', '空位')
+                                    : seat.factionName}
                                 </span>
                               </div>
                             ))}

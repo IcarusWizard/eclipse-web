@@ -1249,15 +1249,20 @@ export function mergeTableSummaries(
     const localSavedAt = Number(local.savedAt) || 0;
     const remoteSavedAt = Number(remote.savedAt) || 0;
 
-    const isGameStarted =
-      remote.isGameStarted === true ||
-      local.isGameStarted === true ||
-      (remote.round || 1) > 1 ||
-      (local.round || 1) > 1
-        ? true
-        : remote.isGameStarted === false || local.isGameStarted === false
-        ? false
-        : undefined;
+    const isRemoteClearlyUnstarted =
+      remote.isGameStarted === false &&
+      (remote.round || 1) <= 1 &&
+      (remote.replayStepsCount || 0) <= 1;
+    const isGameStarted = isRemoteClearlyUnstarted
+      ? false
+      : remote.isGameStarted === true ||
+        local.isGameStarted === true ||
+        (remote.round || 1) > 1 ||
+        (local.round || 1) > 1
+      ? true
+      : remote.isGameStarted === false || local.isGameStarted === false
+      ? false
+      : undefined;
 
     // Merge members by user ID and seat so players from both server and local are retained (spectators are never stored)
     const memberMap = new Map<string, TableMember>();
@@ -2573,14 +2578,23 @@ export function getTableStatusCategory(table: SavedTableSummary): TableStatusCat
   if ((table as any).isGameStarted === false) {
     return 'need_players';
   }
+  const occupied = getTableOccupiedSeats(table);
+  const pCount = table.playerCount || (table as any).players?.length || 2;
+  if (
+    !table.isLocalGame &&
+    table.phase === 'DRAFT_PHASE' &&
+    (table.round || 1) <= 1 &&
+    ((table as any).replayStepsCount || 0) <= 1 &&
+    occupied.size < pCount
+  ) {
+    return 'need_players';
+  }
   if ((table as any).isGameStarted === true) {
     return 'running';
   }
   if (table.round > 1 || ((table as any).replayStepsCount && (table as any).replayStepsCount > 1)) {
     return 'running';
   }
-  const occupied = getTableOccupiedSeats(table);
-  const pCount = table.playerCount || (table as any).players?.length || 2;
   if (occupied.size < pCount) {
     return 'need_players';
   }
@@ -2710,6 +2724,7 @@ export function getTableSeatsInfo(table: SavedTableSummary, currentUserId?: stri
 
   const pCount = table.playerCount || parsedState?.players?.length || 2;
   const isDraftMode = Boolean(parsedState?.isDraftMode);
+  const isWaitingToStart = getTableStatusCategory(table) === 'need_players';
 
   return Array.from({ length: pCount }).map((_, sIdx) => {
     const occupant = (table.members || []).find((m) => m.seat === sIdx);
@@ -2733,8 +2748,10 @@ export function getTableSeatsInfo(table: SavedTableSummary, currentUserId?: stri
         !parsedPlayer.faction.name ||
         parsedPlayer.faction.name.toLowerCase().includes('unassigned');
       if (parsedPlayer.factionDrafted === false || isUnassigned) {
-        isDrafting = true;
-        factionName = 'Still drafting';
+        if (!isWaitingToStart) {
+          isDrafting = true;
+          factionName = 'Still drafting';
+        }
       } else if (parsedPlayer.faction?.name) {
         factionName = parsedPlayer.faction.name;
       }
@@ -2748,25 +2765,33 @@ export function getTableSeatsInfo(table: SavedTableSummary, currentUserId?: stri
           const inParen = match[1].trim();
           if (
             inParen.toLowerCase().includes('draft') ||
-            inParen.toLowerCase().includes('unassigned')
+            inParen.toLowerCase().includes('unassigned') ||
+            /^player\s*\d+$/i.test(inParen)
           ) {
-            isDrafting = true;
-            factionName = 'Still drafting';
+            if (!isWaitingToStart) {
+              isDrafting = true;
+              factionName = 'Still drafting';
+            }
           } else {
             factionName = inParen;
           }
-        } else if (isDraftMode || table.isGameStarted === false) {
+        } else if (isDraftMode && !isWaitingToStart) {
           isDrafting = true;
           factionName = 'Still drafting';
         }
-      } else if (isDraftMode || table.isGameStarted === false) {
+      } else if (isDraftMode && !isWaitingToStart) {
         isDrafting = true;
         factionName = 'Still drafting';
       }
     }
 
     if (!factionName) {
-      factionName = isOccupied ? 'Still drafting' : 'Open';
+      if (isWaitingToStart) {
+        factionName = isOccupied ? 'Seated' : 'Open';
+      } else {
+        factionName = isOccupied ? 'Still drafting' : 'Open';
+        if (isOccupied) isDrafting = true;
+      }
     }
 
     return {
