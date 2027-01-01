@@ -315,7 +315,7 @@ export const ALIEN_HOME_SECTORS: Record<string, Partial<SectorTile>> = {
     sectorNumber: 236,
     name: 'Sector 236 (The Desolation)',
     ring: 2,
-    victoryPoints: 3,
+    victoryPoints: 0,
     hasArtifact: true,
     wormholes: [true, false, true, true, false, true],
     planets: [

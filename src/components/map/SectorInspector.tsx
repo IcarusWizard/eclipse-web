@@ -25,7 +25,11 @@ export function getSubsectorEdgesDescription(subIdx: 1 | 2 | 3, rotation: number
 }
 import { calculateBlueprintStats, inferModularExternalGroup } from '../../engine/rules/shipValidation';
 import { getEffectiveShipPart } from '../../engine/rules/partData';
-import { getPlayerDisplayName, getPlayerShortName } from '../../engine/rules/gameReducer';
+import {
+  getPlayerDisplayName,
+  getPlayerShortName,
+  hasOpponentShipsForUpkeepColonize,
+} from '../../engine/rules/gameReducer';
 import { getAllowedReturnTracksForPlanet, getFlexibleColonizedPlanets } from '../../engine/rules/economyEngine';
 import { ShipTypeIcon, shouldShowShipTypeIcon } from '../common/ShipTypeIcon';
 import { ShipBlueprintSlotsLayout } from '../blueprints/ShipBlueprintSlotsLayout';
@@ -100,6 +104,7 @@ interface SectorInspectorProps {
   onOpenCombatSimulatorForSector?: (sectorSelectionKey: string) => void;
   selectedSubsector?: 1 | 2 | 3 | null;
   onSelectSubsector?: (sub: 1 | 2 | 3) => void;
+  gamePhase?: string;
 }
 
 export const SectorInspector: React.FC<SectorInspectorProps> = ({
@@ -126,6 +131,7 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
   onOpenCombatSimulatorForSector,
   selectedSubsector = null,
   onSelectSubsector,
+  gamePhase,
 }) => {
   const { language, l } = useLanguage();
   const isStagedForAbandonment = stagedAbandonedSectorIds.includes(sector.id);
@@ -1002,6 +1008,23 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
               <Layers className="w-3.5 h-3.5 text-yellow-400" />
               {l(`Planetary Population Squares (${sector.planets.length})`, `星球人口方格 (${sector.planets.length})`)}
             </h4>
+            {gamePhase === 'UPKEEP_PHASE' &&
+              sector.discOwner === activePlayer.id &&
+              sector.planets.some((p) => !p.colonizedBy) &&
+              hasOpponentShipsForUpkeepColonize(sector, activePlayer) && (
+                <div
+                  data-testid="upkeep-colonize-blocked-warning"
+                  className="mb-2 px-2.5 py-1.5 rounded-lg bg-amber-950/50 border border-amber-500/40 text-amber-200 text-[10px] leading-snug flex items-center gap-1.5"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>
+                    {l(
+                      'Upkeep Phase: Cannot colonize while opponent ships are in this sector.',
+                      '维护阶段：该星区存在敌方飞船时无法使用殖民船。'
+                    )}
+                  </span>
+                </div>
+              )}
 
           {sector.planets.length === 0 ? (
             <div className="p-3 bg-slate-900/40 border border-slate-900 rounded-xl text-center text-slate-500 text-[11px] italic">
@@ -1047,8 +1070,11 @@ export const SectorInspector: React.FC<SectorInspectorProps> = ({
                     ? hasAdvancedMining
                     : true);
 
+                const isUpkeepBlockedByOpponent =
+                  gamePhase === 'UPKEEP_PHASE' && hasOpponentShipsForUpkeepColonize(sector, activePlayer);
                 const canColonize =
                   !pendingBankruptcy &&
+                  !isUpkeepBlockedByOpponent &&
                   !planet.colonizedBy &&
                   sector.discOwner === activePlayer.id &&
                   activePlayer.colonyShips.ready > 0;

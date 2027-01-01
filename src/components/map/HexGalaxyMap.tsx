@@ -16,7 +16,12 @@ import {
   getExplorableHexes,
   getEdgeBetween,
 } from '../../engine/rules/hexMath';
-import { playerHasWormholeGenerator, getPlayerShortName, getSeatedPlayerName } from '../../engine/rules/gameReducer';
+import {
+  playerHasWormholeGenerator,
+  getPlayerShortName,
+  getSeatedPlayerName,
+  hasOpponentShipsForUpkeepColonize,
+} from '../../engine/rules/gameReducer';
 import { getWarpConduitForSectorEdge, getWarpConduitSpline } from '../../engine/rules/warpedUniverse';
 import { getNebulaSubsectorForOuterEdge, getSubsectorCenterPixel } from '../../engine/rules/galacticEvents';
 import {
@@ -1657,6 +1662,7 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                     !state.pendingBankruptcy &&
                     Boolean(raPlanet && !raPlanet.colonizedBy) &&
                     sector.discOwner === colonizingPlayer?.id &&
+                    !(state.phase === 'UPKEEP_PHASE' && hasOpponentShipsForUpkeepColonize(sector, colonizingPlayer)) &&
                     Boolean(colonizingPlayer && colonizingPlayer.colonyShips && colonizingPlayer.colonyShips.ready > 0);
                   const raResColor =
                     raPlanet?.colonizedResource === 'money'
@@ -2210,10 +2216,13 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                       (planet.resource === 'material' && colonizingPlayer?.techTrack.researched.some((t) => t.id === 'advanced_mining')) ||
                       Boolean(colonizingPlayer?.techTrack.researched.some((t) => t.id === 'metasynthesis'));
                     const neededColonyShips = !hasPlanetTech && colonizingPlayer?.faction.id === 'techno_mages' ? 2 : 1;
+                    const isUpkeepBlockedByOpponent =
+                      state.phase === 'UPKEEP_PHASE' && hasOpponentShipsForUpkeepColonize(sector, colonizingPlayer);
                     const isColonizableNow =
                       !state.pendingBankruptcy &&
                       !planet.colonizedBy &&
                       sector.discOwner === colonizingPlayer?.id &&
+                      !isUpkeepBlockedByOpponent &&
                       Boolean(colonizingPlayer && colonizingPlayer.colonyShips && colonizingPlayer.colonyShips.ready >= neededColonyShips) &&
                       (hasPlanetTech || colonizingPlayer?.faction.id === 'techno_mages');
 
@@ -2224,7 +2233,7 @@ export const HexGalaxyMap: React.FC<HexGalaxyMapProps> = ({
                         onClick={(e) => {
                           if (!planet.colonizedBy && sector.discOwner === colonizingPlayer?.id) {
                             e.stopPropagation();
-                            if (state.pendingBankruptcy || planet.isOrbital || planet.resource === 'any') {
+                            if (state.pendingBankruptcy || isUpkeepBlockedByOpponent || planet.isOrbital || planet.resource === 'any') {
                               onSelectSector(sector);
                             } else {
                               onColonizePlanet?.(sector.id, pIdx, planet.resource as any);

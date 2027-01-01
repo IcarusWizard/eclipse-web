@@ -9966,10 +9966,11 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
         expect(rho.faction.name).toBe('Rho Indi Syndicate');
 
         // 1. Initial Setup:
-        // Sector 236
+        // Sector 236 (0 VP)
         const homeSec = game.sectors.find((s) => s.sectorNumber === 236)!;
         expect(homeSec).toBeDefined();
         expect(homeSec.discOwner).toBe(rho.id);
+        expect(homeSec.victoryPoints).toBe(0);
 
         // Starting ships: 2 Interceptors
         const interceptors = homeSec.ships.filter((s) => s.ownerId === rho.id && s.type === 'interceptor');
@@ -43388,6 +43389,167 @@ describe('Ship Supply Limits & Starbase Restrictions', () => {
       expect(cardHtml).toContain('Terran Federation');
       expect(cardHtml).toContain('Descendants of Draco');
       expect(cardHtml).toContain('data-testid="ongoing-spectate-table-ongoing-309-test"');
+    });
+
+    it('394. Pre-upkeep colonization blocks sectors with opponent ships (except neutral Ancients for Draco/Children of Light) without restricting Action Phase', async () => {
+      const React = await import('react');
+      const { renderToString } = await import('react-dom/server');
+      const { LanguageProvider } = await import('../../i18n/LanguageContext');
+      const { SectorInspector } = await import('../../components/map/SectorInspector');
+      const {
+        validateAction,
+        executeAction,
+        getColonizablePlanetsForPlayer,
+        hasOpponentShipsForUpkeepColonize,
+        transitionToUpkeep,
+      } = await import('../rules/gameReducer');
+
+      const game = createInitialGame(3, ['descendants_of_draco', 'terran_federation', 'children_of_light']);
+      const draco = game.players[0]!;
+      const terran = game.players[1]!;
+      const col = game.players[2]!;
+
+      // Prepare a clean controlled sector for Draco with 1 uncolonized money planet and no other colonizable planets
+      for (const s of game.sectors) {
+        if (s.discOwner === draco.id) {
+          for (const p of s.planets) {
+            if (!p.colonizedBy) p.colonizedBy = draco.id;
+          }
+        }
+      }
+      const targetSec = game.sectors.find((s) => s.discOwner === draco.id && s.planets.length > 0)!;
+      targetSec.ships = [];
+      targetSec.ancientsCount = 0;
+      targetSec.planets = [
+        { id: 'test_p_money', resource: 'money', isAdvanced: false },
+      ];
+      draco.colonyShips.ready = 2;
+      draco.population.money.cubesOnBoard = 5;
+
+      // 1. ACTION_PHASE: opponent ship does NOT block colonization
+      game.phase = 'ACTION_PHASE';
+      game.activePlayerIndex = 0;
+      targetSec.ships.push({
+        id: 'enemy_int_1',
+        ownerId: terran.id,
+        type: 'interceptor',
+        damage: 0,
+      });
+      expect(hasOpponentShipsForUpkeepColonize(targetSec, draco)).toBe(true);
+      expect(
+        validateAction(game, {
+          type: 'COLONIZE',
+          playerId: draco.id,
+          sectorId: targetSec.id,
+          planetIndex: 0,
+          chosenResource: 'money',
+        }).valid
+      ).toBe(true);
+      expect(
+        getColonizablePlanetsForPlayer(game, draco.id).some((t) => t.sectorId === targetSec.id)
+      ).toBe(true);
+
+      // SectorInspector still shows Colonize button during ACTION_PHASE
+      const actionInspectorHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(SectorInspector, {
+            sector: targetSec,
+            players: game.players,
+            activePlayer: draco,
+            gamePhase: 'ACTION_PHASE',
+            onColonizePlanet: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(actionInspectorHtml).not.toContain('upkeep-colonize-blocked-warning');
+      expect(actionInspectorHtml).toContain('>Colonize<');
+
+      // 2. UPKEEP_PHASE: opponent player ship blocks colonization
+      game.phase = 'UPKEEP_PHASE';
+      game.upkeepReadyPlayers = { [draco.id]: false, [terran.id]: true, [col.id]: true };
+      const blockedRes = executeAction(game, {
+        type: 'COLONIZE',
+        playerId: draco.id,
+        sectorId: targetSec.id,
+        planetIndex: 0,
+        chosenResource: 'money',
+      });
+      expect(blockedRes.success).toBe(false);
+      expect(blockedRes.error).toContain('opponent ships');
+      expect(getColonizablePlanetsForPlayer(game, draco.id)).toEqual([]);
+
+      // SectorInspector hides Colonize button and displays warning during UPKEEP_PHASE
+      const upkeepInspectorHtml = renderToString(
+        React.createElement(
+          LanguageProvider,
+          { initialLanguage: 'en' },
+          React.createElement(SectorInspector, {
+            sector: targetSec,
+            players: game.players,
+            activePlayer: draco,
+            gamePhase: 'UPKEEP_PHASE',
+            onColonizePlanet: () => {},
+            onClose: () => {},
+          })
+        )
+      );
+      expect(upkeepInspectorHtml).toContain('upkeep-colonize-blocked-warning');
+      expect(upkeepInspectorHtml).not.toContain('>Colonize<');
+
+      // 3. UPKEEP_PHASE: Guardian and GCDS still block Draco
+      for (const npc of ['guardian', 'gcds'] as const) {
+        targetSec.ships = [{ id: `npc_${npc}`, ownerId: npc, type: npc, damage: 0 }];
+        expect(hasOpponentShipsForUpkeepColonize(targetSec, draco)).toBe(true);
+        expect(
+          validateAction(game, {
+            type: 'COLONIZE',
+            playerId: draco.id,
+            sectorId: targetSec.id,
+            planetIndex: 0,
+            chosenResource: 'money',
+          }).valid
+        ).toBe(false);
+      }
+
+      // 4. UPKEEP_PHASE: Neutral Ancients do NOT block Draco or Children of Light, but DO block Terran
+      targetSec.ships = [{ id: 'anc_1', ownerId: 'ancient', type: 'ancient', damage: 0 }];
+      targetSec.ancientsCount = 1;
+      expect(hasOpponentShipsForUpkeepColonize(targetSec, draco)).toBe(false);
+      expect(hasOpponentShipsForUpkeepColonize(targetSec, col)).toBe(false);
+      expect(hasOpponentShipsForUpkeepColonize(targetSec, terran)).toBe(true);
+      expect(
+        getColonizablePlanetsForPlayer(game, draco.id).some((t) => t.sectorId === targetSec.id)
+      ).toBe(true);
+      expect(
+        validateAction(game, {
+          type: 'COLONIZE',
+          playerId: draco.id,
+          sectorId: targetSec.id,
+          planetIndex: 0,
+          chosenResource: 'money',
+        }).valid
+      ).toBe(true);
+
+      // 5. UPKEEP_PHASE: Neutral Ancients + opponent player ship DOES block Draco
+      targetSec.ships.push({ id: 'enemy_int_2', ownerId: terran.id, type: 'interceptor', damage: 0 });
+      expect(hasOpponentShipsForUpkeepColonize(targetSec, draco)).toBe(true);
+      expect(getColonizablePlanetsForPlayer(game, draco.id)).toEqual([]);
+
+      // 6. transitionToUpkeep skips pre-upkeep window when the only uncolonized sector has opponent ships
+      for (const s of game.sectors) {
+        if (s.discOwner !== draco.id) {
+          for (const p of s.planets) {
+            if (!p.colonizedBy) p.colonizedBy = s.discOwner || terran.id;
+          }
+        }
+      }
+      const roundBefore = game.round;
+      transitionToUpkeep(game);
+      // Since no player has any valid upkeep colonization target, upkeep auto-executes and moves past UPKEEP_PHASE
+      expect(game.round > roundBefore || game.phase !== 'UPKEEP_PHASE').toBe(true);
     });
   });
 });

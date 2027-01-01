@@ -1102,6 +1102,27 @@ export function coexistsPeacefullyWithNeutralAncients(player?: PlayerState | nul
   return player?.faction.id === 'descendants_of_draco' || player?.faction.id === 'children_of_light';
 }
 
+/**
+ * Returns true if the sector contains any opponent ships that block pre-upkeep colonization.
+ * Neutral Ancients do not block factions that coexist peacefully with them (Descendants of Draco & Children of Light).
+ * Note: Applies only during UPKEEP_PHASE; Action Phase colonization is unaffected.
+ */
+export function hasOpponentShipsForUpkeepColonize(
+  sector: SectorTile,
+  player?: PlayerState | null
+): boolean {
+  if (!player) return false;
+  const ignoreNeutralAncients = coexistsPeacefullyWithNeutralAncients(player);
+  const hasBlockingShip = (sector.ships || []).some((s) => {
+    if (s.ownerId === player.id) return false;
+    if (s.ownerId === 'ancient' && ignoreNeutralAncients) return false;
+    return true;
+  });
+  if (hasBlockingShip) return true;
+  if (!ignoreNeutralAncients && !sector.isNebula && (sector.ancientsCount || 0) > 0) return true;
+  return false;
+}
+
 function getNeutralAncientCountInSector(sec: SectorTile): number {
   if (sec.isNebula) {
     return sec.ships.filter((s) => s.ownerId === 'ancient').length;
@@ -3931,6 +3952,12 @@ export function validateAction(state: GameState, action: GameAction): { valid: b
       if (!sector) return { valid: false, error: 'Sector not found.' };
       if (sector.discOwner !== action.playerId) {
         return { valid: false, error: 'Can only colonize planets in sectors controlled by your influence disc.' };
+      }
+      if (state.phase === 'UPKEEP_PHASE' && hasOpponentShipsForUpkeepColonize(sector, player)) {
+        return {
+          valid: false,
+          error: 'Cannot colonize a sector containing opponent ships during the Upkeep Phase.',
+        };
       }
       const planet = sector.planets[action.planetIndex];
       if (!planet) return { valid: false, error: 'Planet not found.' };
@@ -10749,6 +10776,7 @@ export function getColonizablePlanetsForPlayer(
   const colonizable: { sectorId: string; planetIndex: number }[] = [];
   for (const sector of state.sectors) {
     if (sector.discOwner !== playerId) continue;
+    if (state.phase === 'UPKEEP_PHASE' && hasOpponentShipsForUpkeepColonize(sector, player)) continue;
     for (let i = 0; i < sector.planets.length; i++) {
       const planet = sector.planets[i];
       if (planet.colonizedBy) continue;

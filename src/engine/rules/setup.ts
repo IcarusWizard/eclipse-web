@@ -1262,7 +1262,7 @@ export function buildPlayerAndHomeSector(
     wormholes: homeConfig.wormholes || [true, false, true, true, false, true],
     planets,
     structures: homeConfig.structures ? { ...homeConfig.structures } : undefined,
-    victoryPoints: homeConfig.victoryPoints || 3,
+    victoryPoints: homeConfig.victoryPoints ?? 3,
     hasArtifact: homeConfig.hasArtifact ?? true,
     hasDiscovery: false,
     ancientsCount: 0,

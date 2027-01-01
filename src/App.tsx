@@ -5008,6 +5008,7 @@ const AppContent: React.FC = () => {
           <div className="absolute top-4 right-4 z-20 max-h-[calc(100vh-140px)] overflow-y-auto scrollbar-thin pointer-events-auto">
             <SectorInspector
               sector={state.sectors.find((s) => s.id === selectedSector.id) || selectedSector}
+              gamePhase={state.phase}
               selectedSubsector={selectedSubsector}
               onSelectSubsector={(sub) => setSelectedSubsector(sub)}
               players={state.players}
